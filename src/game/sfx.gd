@@ -1,0 +1,204 @@
+class_name Sfx
+extends Node
+## Procedural sound: every effect is synthesized at startup into an
+## AudioStreamWAV, so the build needs no audio files yet. Replace a sound by
+## dropping a file at res://assets/audio/sfx/<name>.wav or .ogg; it wins over
+## the synthesized one.
+##
+## Usage: `game.sfx.play("gun", global_position)` (positional) or
+## `game.sfx.play_ui("pickup")`. Loops: [method set_loop_volume].
+
+const RATE := 22050
+const POOL_SIZE := 24
+
+var _streams: Dictionary = {}
+var _pool: Array[AudioStreamPlayer2D] = []
+var _ui: Array[AudioStreamPlayer] = []
+var _loops: Dictionary = {}
+var _next := 0
+var _rng := RandomNumberGenerator.new()
+var _volume_db := 0.0
+
+
+func _ready() -> void:
+	_rng.seed = 7
+	_build_all()
+	for k in POOL_SIZE:
+		var p := AudioStreamPlayer2D.new()
+		p.max_distance = 1400.0
+		p.attenuation = 1.4
+		add_child(p)
+		_pool.append(p)
+	for k in 6:
+		var u := AudioStreamPlayer.new()
+		add_child(u)
+		_ui.append(u)
+	for loop_name in ["rain", "drone", "heartbeat"]:
+		var lp := AudioStreamPlayer.new()
+		lp.stream = _streams[loop_name]
+		lp.volume_db = -80.0
+		add_child(lp)
+		lp.play()
+		_loops[loop_name] = lp
+
+
+## Plays [param sound] at world position [param pos]. [param volume_db] is added
+## to the sound's level; pitch is randomized by ±[param pitch_jitter].
+func play(sound: String, pos: Vector2, volume_db: float = 0.0, pitch_jitter: float = 0.08) -> void:
+	if not _streams.has(sound):
+		return
+	var p := _pool[_next]
+	_next = (_next + 1) % _pool.size()
+	p.stream = _streams[sound]
+	p.global_position = pos
+	p.volume_db = volume_db + _volume_db
+	p.pitch_scale = 1.0 + _rng.randf_range(-pitch_jitter, pitch_jitter)
+	p.play()
+
+
+## Plays [param sound] without position (UI, stingers).
+func play_ui(sound: String, volume_db: float = 0.0) -> void:
+	if not _streams.has(sound):
+		return
+	for u in _ui:
+		if not u.playing:
+			u.stream = _streams[sound]
+			u.volume_db = volume_db
+			u.play()
+			return
+
+
+## Fades loop [param loop_name] ("rain", "drone", "heartbeat") toward
+## [param volume_db]; -80 is silent.
+func set_loop_volume(loop_name: String, volume_db: float, delta: float) -> void:
+	var lp: AudioStreamPlayer = _loops.get(loop_name)
+	if lp:
+		lp.volume_db = move_toward(lp.volume_db, volume_db, 40.0 * delta)
+
+
+# --- Synthesis -------------------------------------------------------------
+
+func _build_all() -> void:
+	_streams["swing"] = _make(0.16, func(t: float, _i: int) -> float:
+		return _noise() * _env(t, 0.03, 0.16) * 0.5, 0.25)
+	_streams["hit"] = _make(0.16, func(t: float, _i: int) -> float:
+		var f := lerpf(140.0, 50.0, t / 0.16)
+		return (sin(TAU * f * t) * 0.9 + _noise() * 0.35 * _env(t, 0.002, 0.04)) * _env(t, 0.002, 0.16), 0.5)
+	_streams["kill"] = _make(0.35, func(t: float, _i: int) -> float:
+		var f := lerpf(110.0, 40.0, t / 0.35)
+		return (sin(TAU * f * t) + _noise() * 0.5) * _env(t, 0.003, 0.35) * 0.8, 0.35)
+	_streams["gun"] = _make(0.45, func(t: float, _i: int) -> float:
+		var crack := _noise() * _env(t, 0.001, 0.09)
+		var boom := sin(TAU * lerpf(90.0, 35.0, t / 0.45) * t) * _env(t, 0.002, 0.45)
+		return clampf(crack * 1.2 + boom * 0.9, -1.0, 1.0), 0.7)
+	_streams["empty"] = _make(0.06, func(t: float, _i: int) -> float:
+		return sin(TAU * 1800.0 * t) * _env(t, 0.001, 0.05) * 0.4, 1.0)
+	_streams["groan"] = _make(0.9, func(t: float, _i: int) -> float:
+		var f := 85.0 + 12.0 * sin(TAU * 5.0 * t) + 20.0 * t
+		return _saw(f * t) * _env(t, 0.15, 0.9) * 0.45, 0.12)
+	_streams["groan2"] = _make(1.1, func(t: float, _i: int) -> float:
+		var f := 120.0 - 30.0 * t + 8.0 * sin(TAU * 7.0 * t)
+		return (_saw(f * t) * 0.7 + _noise() * 0.15) * _env(t, 0.2, 1.1) * 0.45, 0.1)
+	_streams["scream"] = _make(1.2, func(t: float, _i: int) -> float:
+		var f := 620.0 + 260.0 * t + 40.0 * sin(TAU * 9.0 * t)
+		return (_saw(f * t) * 0.6 + _noise() * 0.4) * _env(t, 0.05, 1.2) * 0.7, 0.45)
+	_streams["hammer"] = _make(0.12, func(t: float, _i: int) -> float:
+		return (sin(TAU * 230.0 * t) * 0.8 + _noise() * 0.6) * _env(t, 0.001, 0.1), 0.6)
+	_streams["thud"] = _make(0.2, func(t: float, _i: int) -> float:
+		return (sin(TAU * lerpf(120.0, 60.0, t / 0.2) * t) + _noise() * 0.3) * _env(t, 0.002, 0.2) * 0.9, 0.3)
+	_streams["break"] = _make(0.6, func(t: float, _i: int) -> float:
+		var crack := _noise() * _env(t, 0.001, 0.25) * (0.6 + 0.4 * sin(TAU * 31.0 * t))
+		var thud := sin(TAU * lerpf(100.0, 40.0, t / 0.6) * t) * _env(t, 0.003, 0.6)
+		return clampf(crack + thud, -1.0, 1.0), 0.5)
+	_streams["pickup"] = _make(0.22, func(t: float, _i: int) -> float:
+		var f := 880.0 if t < 0.09 else 1320.0
+		return sin(TAU * f * t) * _env(fmod(t, 0.11), 0.004, 0.11) * 0.35, 1.0)
+	_streams["search"] = _make(0.3, func(t: float, _i: int) -> float:
+		return _noise() * _env(t, 0.02, 0.3) * 0.25 * (0.5 + 0.5 * sin(TAU * 18.0 * t)), 0.3)
+	_streams["hurt"] = _make(0.22, func(t: float, _i: int) -> float:
+		var f := lerpf(220.0, 150.0, t / 0.22)
+		return (_saw(f * t) * 0.6 + _noise() * 0.3) * _env(t, 0.005, 0.22) * 0.6, 0.35)
+	_streams["down"] = _make(0.9, func(t: float, _i: int) -> float:
+		var f := lerpf(330.0, 110.0, t / 0.9)
+		return sin(TAU * f * t) * _env(t, 0.01, 0.9) * 0.5, 1.0)
+	_streams["revive"] = _make(0.6, func(t: float, _i: int) -> float:
+		var n := [523.0, 659.0, 784.0]
+		var k := mini(int(t / 0.15), 2)
+		return sin(TAU * n[k] * t) * _env(t - k * 0.15, 0.005, 0.3) * 0.35, 1.0)
+	_streams["night"] = _make(3.0, func(t: float, _i: int) -> float:
+		var s := 0.0
+		for f in [65.0, 98.5, 131.7, 174.3]:
+			s += sin(TAU * f * t) / 4.0
+		return s * _env(t, 0.01, 3.0) * 0.9, 1.0)
+	_streams["dawn"] = _make(2.5, func(t: float, _i: int) -> float:
+		var s := 0.0
+		for f in [261.6, 329.6, 392.0, 523.3]:
+			s += sin(TAU * f * t) / 4.0
+		return s * _env(t, 0.4, 2.5) * 0.7, 1.0)
+	_streams["warning"] = _make(0.8, func(t: float, _i: int) -> float:
+		var f := 440.0 if fmod(t, 0.4) < 0.2 else 349.0
+		return sin(TAU * f * t) * _env(fmod(t, 0.4), 0.01, 0.38) * 0.3, 1.0)
+	_streams["rain"] = _make_loop(2.0, func(_t: float, _i: int) -> float:
+		return _noise() * 0.35, 0.18)
+	_streams["drone"] = _make_loop(4.0, func(t: float, _i: int) -> float:
+		return (sin(TAU * 55.0 * t) + sin(TAU * 58.25 * t) * 0.8 + sin(TAU * 82.5 * t) * 0.3) * 0.25, 1.0)
+	_streams["heartbeat"] = _make_loop(0.8, func(t: float, _i: int) -> float:
+		var a := _env(t, 0.005, 0.12) + _env(t - 0.22, 0.005, 0.12) * 0.7
+		return sin(TAU * 52.0 * t) * a * 0.9, 1.0)
+	_load_overrides()
+
+
+func _load_overrides() -> void:
+	for key in _streams.keys():
+		for ext in ["wav", "ogg"]:
+			var path := "res://assets/audio/sfx/%s.%s" % [key, ext]
+			if ResourceLoader.exists(path):
+				_streams[key] = load(path)
+
+
+func _noise() -> float:
+	return _rng.randf_range(-1.0, 1.0)
+
+
+func _saw(phase: float) -> float:
+	return 2.0 * (phase - floorf(phase + 0.5))
+
+
+## Attack/decay envelope: 0 → 1 over [param attack], then down to 0 at [param length].
+func _env(t: float, attack: float, length: float) -> float:
+	if t < 0.0 or t > length:
+		return 0.0
+	if t < attack:
+		return t / attack
+	return pow(1.0 - (t - attack) / maxf(length - attack, 0.0001), 2.0)
+
+
+## Renders [param gen](t, i) for [param seconds], through a one-pole low-pass
+## with coefficient [param lp] (1 = no filtering).
+func _render(seconds: float, gen: Callable, lp: float) -> PackedByteArray:
+	var n := int(seconds * RATE)
+	var data := PackedByteArray()
+	data.resize(n * 2)
+	var y := 0.0
+	for i in n:
+		var x: float = gen.call(float(i) / RATE, i)
+		y += (x - y) * lp
+		data.encode_s16(i * 2, int(clampf(y, -1.0, 1.0) * 30000.0))
+	return data
+
+
+func _make(seconds: float, gen: Callable, lp: float) -> AudioStreamWAV:
+	var w := AudioStreamWAV.new()
+	w.format = AudioStreamWAV.FORMAT_16_BITS
+	w.mix_rate = RATE
+	w.stereo = false
+	w.data = _render(seconds, gen, lp)
+	return w
+
+
+func _make_loop(seconds: float, gen: Callable, lp: float) -> AudioStreamWAV:
+	var w := _make(seconds, gen, lp)
+	w.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	w.loop_begin = 0
+	w.loop_end = int(seconds * RATE)
+	return w

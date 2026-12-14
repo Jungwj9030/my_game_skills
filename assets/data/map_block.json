@@ -1,25 +1,286 @@
 {
   "_note": "한 블록 맵 배치. rect = [x, y, 너비, 높이] 픽셀. 건물은 막힌 덩어리이고 loot_side 쪽 문 앞에서 뒤진다.",
-  "size": [2400, 1600],
-  "player_spawn_offset": [0, 0],
+  "size": [
+    2400,
+    1600
+  ],
+  "player_spawn_offset": [
+    0,
+    0
+  ],
   "safehouse": {
     "name": "행복상가",
-    "rect": [1020, 680, 360, 240],
+    "rect": [
+      1020,
+      680,
+      360,
+      240
+    ],
     "wall": 16,
     "openings": [
-      { "id": "door", "label": "정문", "side": "south", "offset": 0.5, "width": 72 },
-      { "id": "north", "label": "북쪽 창", "side": "north", "offset": 0.5, "width": 60 },
-      { "id": "west", "label": "서쪽 창", "side": "west", "offset": 0.5, "width": 60 },
-      { "id": "east", "label": "동쪽 창", "side": "east", "offset": 0.5, "width": 60 }
+      {
+        "id": "door",
+        "label": "정문",
+        "side": "south",
+        "offset": 0.5,
+        "width": 72
+      },
+      {
+        "id": "north",
+        "label": "북쪽 창",
+        "side": "north",
+        "offset": 0.5,
+        "width": 60
+      },
+      {
+        "id": "west",
+        "label": "서쪽 창",
+        "side": "west",
+        "offset": 0.5,
+        "width": 60
+      },
+      {
+        "id": "east",
+        "label": "동쪽 창",
+        "side": "east",
+        "offset": 0.5,
+        "width": 60
+      }
     ]
   },
   "buildings": [
-    { "name": "편의점", "kind": "convenience", "rect": [460, 330, 280, 170], "color": "d9d6cc", "sign_color": "2fa84f", "loot_side": "south" },
-    { "name": "약국", "kind": "pharmacy", "rect": [1700, 340, 230, 160], "color": "e3e0d6", "sign_color": "c8323c", "loot_side": "south" },
-    { "name": "아파트 101동", "kind": "apartment", "rect": [300, 1060, 340, 230], "color": "d8c8a8", "sign_color": "7a6a50", "loot_side": "north" },
-    { "name": "아파트 102동", "kind": "apartment", "rect": [1780, 1080, 340, 230], "color": "d8c8a8", "sign_color": "7a6a50", "loot_side": "north" },
-    { "name": "마을버스", "kind": "car", "rect": [1080, 1250, 240, 70], "color": "3f9b5a", "sign_color": "f2f2f2", "loot_side": "north" },
-    { "name": "버려진 차", "kind": "car", "rect": [1240, 300, 120, 60], "color": "6d7480", "sign_color": "f2f2f2", "loot_side": "south" },
-    { "name": "버려진 차", "kind": "car", "rect": [800, 1000, 120, 60], "color": "8a5148", "sign_color": "f2f2f2", "loot_side": "east" }
+    {
+      "name": "편의점",
+      "kind": "convenience",
+      "rect": [
+        460,
+        330,
+        280,
+        170
+      ],
+      "color": "d9d6cc",
+      "sign_color": "2fa84f",
+      "loot_side": "south"
+    },
+    {
+      "name": "약국",
+      "kind": "pharmacy",
+      "rect": [
+        1700,
+        340,
+        230,
+        160
+      ],
+      "color": "e3e0d6",
+      "sign_color": "c8323c",
+      "loot_side": "south"
+    },
+    {
+      "name": "아파트 101동",
+      "kind": "apartment",
+      "rect": [
+        300,
+        1060,
+        340,
+        230
+      ],
+      "color": "d8c8a8",
+      "sign_color": "7a6a50",
+      "loot_side": "north"
+    },
+    {
+      "name": "아파트 102동",
+      "kind": "apartment",
+      "rect": [
+        1780,
+        1080,
+        340,
+        230
+      ],
+      "color": "d8c8a8",
+      "sign_color": "7a6a50",
+      "loot_side": "north"
+    },
+    {
+      "name": "마을버스",
+      "kind": "car",
+      "rect": [
+        1080,
+        1250,
+        240,
+        70
+      ],
+      "color": "3f9b5a",
+      "sign_color": "f2f2f2",
+      "loot_side": "north"
+    },
+    {
+      "name": "버려진 차",
+      "kind": "car",
+      "rect": [
+        1240,
+        300,
+        120,
+        60
+      ],
+      "color": "6d7480",
+      "sign_color": "f2f2f2",
+      "loot_side": "south"
+    },
+    {
+      "name": "버려진 차",
+      "kind": "car",
+      "rect": [
+        800,
+        1000,
+        120,
+        60
+      ],
+      "color": "8a5148",
+      "sign_color": "f2f2f2",
+      "loot_side": "east"
+    }
+  ],
+  "streetlights": [
+    [
+      880,
+      520
+    ],
+    [
+      880,
+      1060
+    ],
+    [
+      1560,
+      520
+    ],
+    [
+      1560,
+      1060
+    ],
+    [
+      300,
+      520
+    ],
+    [
+      2100,
+      520
+    ],
+    [
+      300,
+      1060
+    ],
+    [
+      2100,
+      1060
+    ],
+    [
+      1200,
+      1060
+    ],
+    [
+      1200,
+      520
+    ]
+  ],
+  "props": [
+    {
+      "kind": "trash",
+      "pos": [
+        760,
+        520
+      ]
+    },
+    {
+      "kind": "trash",
+      "pos": [
+        1650,
+        1050
+      ]
+    },
+    {
+      "kind": "cone",
+      "pos": [
+        1000,
+        1000
+      ]
+    },
+    {
+      "kind": "cone",
+      "pos": [
+        1030,
+        990
+      ]
+    },
+    {
+      "kind": "manhole",
+      "pos": [
+        880,
+        780
+      ]
+    },
+    {
+      "kind": "manhole",
+      "pos": [
+        1560,
+        300
+      ]
+    },
+    {
+      "kind": "crack",
+      "pos": [
+        600,
+        800
+      ]
+    },
+    {
+      "kind": "crack",
+      "pos": [
+        1900,
+        700
+      ]
+    },
+    {
+      "kind": "crack",
+      "pos": [
+        1300,
+        1500
+      ]
+    },
+    {
+      "kind": "trash",
+      "pos": [
+        420,
+        1000
+      ]
+    },
+    {
+      "kind": "bike",
+      "pos": [
+        1460,
+        560
+      ]
+    },
+    {
+      "kind": "crate",
+      "pos": [
+        1060,
+        720
+      ]
+    },
+    {
+      "kind": "crate",
+      "pos": [
+        1335,
+        875
+      ]
+    },
+    {
+      "kind": "counter",
+      "pos": [
+        1200,
+        710
+      ]
+    }
   ]
 }

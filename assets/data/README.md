@@ -30,6 +30,7 @@ Design record: `design/game-brief.md`.
 | `day_zombies` | Wandering zombies spawned at the start of day 1, 2, 3 |
 | `nights` | Zombies per type for night 1, 2, 3 |
 | `night_spawn_fraction` | Share of the night over which that night's zombies arrive |
+| `night_group_size` | Night zombies come in hordes of this many, each horde from one side of the map |
 | `bots.damage_multiplier` | Bot damage relative to the player |
 | `bots.aim_error_degrees` | Bot shooting spread |
 | `bots.eat_below_hunger`, `heal_below_hp` | When bots eat or use a med |
