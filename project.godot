@@ -1,0 +1,13 @@
+; Engine configuration file.
+; run/main_scene is not set yet: /dev-story or the user sets it once a scene exists.
+
+config_version=5
+
+[application]
+
+config/name="서울, 세 번의 밤"
+config/features=PackedStringArray("4.7", "Forward Plus")
+
+[rendering]
+
+renderer/rendering_method="forward_plus"
