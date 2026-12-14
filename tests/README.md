@@ -38,7 +38,9 @@ godot --path . -- --autoplay --timescale=4 --seed=1
 
 All four survivors are bots; the run ends on the result screen. Add
 `--shots=/some/dir --shot-every=20 --quit-at=770` to save screenshots and print a
-one-line summary, or `--night=3` to jump straight to the third night.
+one-line summary, `--night=3` to jump straight to the third night, or `--idle`
+instead of `--autoplay` to leave the player standing still (balance check: the
+three bots alone should lose by night 3).
 
 ## Naming
 

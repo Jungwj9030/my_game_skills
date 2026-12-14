@@ -36,6 +36,8 @@ var _interact_progress := 0.0
 var _tracer_to := Vector2.ZERO
 var _tracer_time := 0.0
 var _swing_time := 0.0
+var _recoil := 0.0
+var _walk := 0.0
 var _light: PointLight2D
 
 static var _cone_texture: Texture2D
@@ -119,6 +121,7 @@ func _physics_process(delta: float) -> void:
 	_cooldown = maxf(_cooldown - delta, 0.0)
 	_tracer_time = maxf(_tracer_time - delta, 0.0)
 	_swing_time = maxf(_swing_time - delta, 0.0)
+	_recoil = maxf(_recoil - delta, 0.0)
 	if stats.is_downed:
 		velocity = Vector2.ZERO
 		_clear_interact()
@@ -133,6 +136,7 @@ func _physics_process(delta: float) -> void:
 		_clear_interact()
 	velocity = Vector2.ZERO if interacting else move_dir.limit_length(1.0) * _speed
 	move_and_slide()
+	_walk += get_real_velocity().length() * delta * 0.09
 	if want_attack and _cooldown <= 0.0 and not interacting:
 		_attack()
 	queue_redraw()
@@ -167,6 +171,7 @@ func _handle_interact(delta: float) -> bool:
 			var other := _interact_target as Survivor
 			if other.stats.add_revive(delta):
 				stats.revives_given += 1
+				game.sfx.play("revive", other.global_position)
 				game.toast("%s → %s 부활!" % [display_name, other.display_name])
 				_clear_interact()
 		"repair":
@@ -176,7 +181,11 @@ func _handle_interact(delta: float) -> bool:
 				var b := _interact_target as Barricade
 				if b.state.can_repair() and game.stash.take("planks"):
 					b.state.add_plank()
+					game.sfx.play("hammer", b.center(), 0.0, 0.15)
+					game.fx.splinters(b.center(), 4)
 		"search":
+			if fmod(_interact_progress, 0.5) + delta >= 0.5:
+				game.sfx.play("search", global_position, -6.0 if not is_bot else -14.0, 0.2)
 			_interact_progress += delta
 			if _interact_progress >= game.balance.f("survivor.search_seconds", 1.6):
 				_interact_progress = 0.0
@@ -185,6 +194,7 @@ func _handle_interact(delta: float) -> bool:
 				for item in found:
 					game.stash.add(item)
 				stats.items_found += found.size()
+				game.sfx.play("pickup", global_position, -2.0 if not is_bot else -10.0)
 				game.toast("%s: %s에서 %s" % [display_name, spot.label, Game.items_text(found)])
 	return true
 
@@ -234,9 +244,15 @@ func _attack() -> void:
 	if weapon == "pistol":
 		if not game.stash.take("ammo"):
 			weapon = "bat"
+			game.sfx.play("empty", global_position)
 			if not is_bot:
 				game.toast("탄약이 없다! 방망이로 바꿈")
 			return
+		game.sfx.play("gun", global_position, 0.0 if not is_bot else -3.0)
+		game.fx.muzzle(global_position, dir)
+		_recoil = 0.12
+		if not is_bot:
+			game.fx.shake(0.18)
 		var rng := game.balance.f(wb + ".range", 500.0)
 		var end := global_position + dir * rng
 		var space := get_world_2d().direct_space_state
@@ -255,49 +271,85 @@ func _attack() -> void:
 					best = z
 		if best:
 			end = global_position + dir * best_t
-			if best.take_hit(dmg, dir):
-				stats.kills += 1
+			_on_hit(best.take_hit(dmg, dir))
 		_tracer_to = end - global_position
 		_tracer_time = 0.07
 		game.make_noise(global_position)
 	else:
 		_swing_time = 0.15
+		game.sfx.play("swing", global_position, -4.0, 0.15)
 		var reach := game.balance.f(wb + ".range", 50.0)
 		var half_arc := deg_to_rad(game.balance.f(wb + ".arc_degrees", 100.0)) * 0.5
 		for z: Zombie in game.zombies.duplicate():
 			var to := z.global_position - global_position
 			if to.length() <= reach + z.radius and absf(dir.angle_to(to)) <= half_arc:
-				if z.take_hit(dmg, dir):
-					stats.kills += 1
+				_on_hit(z.take_hit(dmg, dir))
+				if not is_bot:
+					game.fx.hitstop(0.035)
+					game.fx.shake(0.12)
+
+
+func _on_hit(killed: bool) -> void:
+	if killed:
+		stats.kills += 1
+		if not is_bot:
+			game.fx.hitstop(0.06)
 
 
 func _draw() -> void:
+	var skin := Color("e0b896")
 	if stats.is_downed:
+		draw_set_transform(Vector2(3, 5), 0.0, Vector2(1.6, 0.9))
+		draw_circle(Vector2.ZERO, 12, Color(0, 0, 0, 0.3))
 		draw_set_transform(Vector2.ZERO, 0.0, Vector2(1.4, 0.8))
 		draw_circle(Vector2.ZERO, 12, vest_color.darkened(0.45))
 		draw_set_transform(Vector2.ZERO)
-		draw_circle(Vector2(10, -2), 6, Color("e0b896").darkened(0.3))
+		draw_circle(Vector2(12, -2), 6, skin.darkened(0.3))
+		draw_circle(Vector2(-4, 6), 6, Color(0.45, 0.05, 0.05, 0.8))
 		var ratio := stats.revive_progress / stats.revive_seconds
-		draw_arc(Vector2.ZERO, 22, -PI / 2, -PI / 2 + TAU * ratio, 32, Color("7cf07c"), 4.0)
-		draw_arc(Vector2.ZERO, 22, 0, TAU, 32, Color(1, 0.3, 0.3, 0.6), 1.5)
+		var pulse := 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.008)
+		draw_arc(Vector2.ZERO, 24, 0, TAU, 32, Color(1, 0.3, 0.3, 0.4 + 0.5 * pulse), 2.0)
+		draw_arc(Vector2.ZERO, 24, -PI / 2, -PI / 2 + TAU * ratio, 32, Color("7cf07c"), 4.0)
 	else:
 		var a := aim_dir.angle()
-		# Weapon.
+		var bob := sin(_walk) * 1.5
+		var kick := -aim_dir * _recoil * 30.0
+		draw_set_transform(Vector2(3, 5), 0.0, Vector2(1.0, 0.8))
+		draw_circle(Vector2.ZERO, 13, Color(0, 0, 0, 0.3))
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2(1.0, 0.7))
+		draw_arc(Vector2(0, 8), 17, 0, TAU, 28, Color(vest_color.lightened(0.35), 0.85 if not is_bot else 0.45), 2.5)
+		draw_set_transform(kick, a, Vector2.ONE)
+		# Backpack, shoulders (vest), arms and weapon, head with hair.
+		draw_rect(Rect2(-14, -7, 7, 14), Color("4a3f30"))
 		if weapon == "pistol":
-			draw_line(Vector2.ZERO, Vector2.from_angle(a) * 20, Color("222222"), 5.0)
+			draw_line(Vector2(2, 6), Vector2(16, 2), skin, 4.0)
+			draw_line(Vector2(2, -6), Vector2(16, 0), skin, 4.0)
+			draw_line(Vector2(14, 1), Vector2(26, 1), Color("1e1e1e"), 5.0)
 		else:
-			var swing := 0.9 if _swing_time > 0.0 else -0.6
-			draw_line(Vector2.from_angle(a + 0.3) * 8, Vector2.from_angle(a + swing) * 26, Color("c9a26b"), 4.0)
-		draw_circle(Vector2.ZERO, 12, Color("2b2b2b"))
-		draw_circle(Vector2.ZERO, 10.5, vest_color)
-		draw_circle(Vector2.from_angle(a) * 3, 6, Color("e0b896"))
+			var swing := 1.3 if _swing_time > 0.0 else -0.7
+			var hand := Vector2.from_angle(swing) * 14
+			draw_line(Vector2(0, 7), hand, skin, 4.0)
+			draw_line(hand, hand + Vector2.from_angle(swing) * 24, Color("b98d55"), 5.0)
+			draw_line(hand + Vector2.from_angle(swing) * 14, hand + Vector2.from_angle(swing) * 24, Color("8e6a3c"), 6.0)
+			draw_line(Vector2(0, -7), Vector2(10, -4 + bob), skin, 4.0)
+		draw_set_transform(kick, a, Vector2(0.8, 1.25))
+		draw_circle(Vector2.ZERO, 11.5, Color("1f1f1f"))
+		draw_circle(Vector2.ZERO, 10, vest_color)
+		draw_circle(Vector2(-2, 0), 6, vest_color.darkened(0.2))
+		draw_set_transform(kick, a, Vector2.ONE)
+		draw_circle(Vector2(2, 0), 6.5, Color("1f1f1f"))
+		draw_circle(Vector2(2, 0), 5.5, skin)
+		draw_circle(Vector2(0, 0), 5.2, Color("2a221c"))
+		draw_set_transform(Vector2.ZERO)
 		if _tracer_time > 0.0:
-			draw_line(Vector2.ZERO, _tracer_to, Color(1, 0.95, 0.6, 0.9), 2.0)
+			draw_line(aim_dir * 24, _tracer_to, Color(1, 0.95, 0.6, 0.9), 2.0)
 		if _interact_kind != "" and _interact_kind != "revive":
-			draw_arc(Vector2.ZERO, 20, -PI / 2, -PI / 2 + TAU * interact_ratio(), 24, Color("f2d14b"), 3.0)
+			draw_arc(Vector2.ZERO, 22, -PI / 2, -PI / 2 + TAU * interact_ratio(), 24, Color("f2d14b"), 3.0)
 	var font := game.font
 	if font:
 		var tag := display_name + (" [BOT]" if is_bot else "")
-		draw_string(font, Vector2(-60, -22), tag, HORIZONTAL_ALIGNMENT_CENTER, 120, 13, Color(1, 1, 1, 0.9))
+		draw_string_outline(font, Vector2(-60, -24), tag, HORIZONTAL_ALIGNMENT_CENTER, 120, 13, 3, Color(0, 0, 0, 0.6))
+		draw_string(font, Vector2(-60, -24), tag, HORIZONTAL_ALIGNMENT_CENTER, 120, 13, vest_color.lightened(0.5))
 		if stats.is_downed:
-			draw_string(font, Vector2(-60, 38), "쓰러짐!", HORIZONTAL_ALIGNMENT_CENTER, 120, 13, Color("ff6b6b"))
+			draw_string_outline(font, Vector2(-60, 40), "쓰러짐! E로 살리기", HORIZONTAL_ALIGNMENT_CENTER, 120, 13, 3, Color(0, 0, 0, 0.7))
+			draw_string(font, Vector2(-60, 40), "쓰러짐! E로 살리기", HORIZONTAL_ALIGNMENT_CENTER, 120, 13, Color("ff6b6b"))

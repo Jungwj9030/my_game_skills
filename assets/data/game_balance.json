@@ -24,7 +24,7 @@
     "bat": { "damage": 34.0, "range": 52.0, "arc_degrees": 110.0, "cooldown": 0.45 },
     "pistol": { "damage": 40.0, "range": 520.0, "cooldown": 0.32 }
   },
-  "start_stash": { "food": 2, "med": 1, "planks": 4, "ammo": 12 },
+  "start_stash": { "food": 2, "med": 1, "planks": 3, "ammo": 10 },
   "barricade": {
     "hp_per_plank": 60.0,
     "max_planks": 4
@@ -41,22 +41,23 @@
     "restock_per_day": 2
   },
   "zombies": {
-    "normal":   { "hp": 60.0,  "speed": 55.0,  "damage": 8.0,  "barricade_damage": 6.0,  "attack_cooldown": 1.0, "sight": 260.0, "radius": 11.0, "color": "6f8f66" },
-    "runner":   { "hp": 45.0,  "speed": 135.0, "damage": 6.0,  "barricade_damage": 4.0,  "attack_cooldown": 0.7, "sight": 340.0, "radius": 10.0, "color": "9aa36a" },
-    "brute":    { "hp": 260.0, "speed": 45.0,  "damage": 18.0, "barricade_damage": 40.0, "attack_cooldown": 1.4, "sight": 240.0, "radius": 17.0, "color": "566b52" },
+    "normal":   { "hp": 60.0,  "speed": 55.0,  "damage": 10.0,  "barricade_damage": 6.0,  "attack_cooldown": 1.0, "sight": 260.0, "radius": 11.0, "color": "6f8f66" },
+    "runner":   { "hp": 45.0,  "speed": 135.0, "damage": 8.0,  "barricade_damage": 4.0,  "attack_cooldown": 0.7, "sight": 340.0, "radius": 10.0, "color": "9aa36a" },
+    "brute":    { "hp": 260.0, "speed": 45.0,  "damage": 24.0, "barricade_damage": 40.0, "attack_cooldown": 1.4, "sight": 240.0, "radius": 17.0, "color": "566b52" },
     "screamer": { "hp": 50.0,  "speed": 70.0,  "damage": 5.0,  "barricade_damage": 3.0,  "attack_cooldown": 1.0, "sight": 320.0, "radius": 11.0, "color": "8d7a9c",
                   "scream_radius": 520.0, "scream_cooldown": 9.0, "scream_spawn": 2 }
   },
   "day_zombies": [ 6, 8, 10 ],
   "nights": [
-    { "normal": 22, "runner": 0, "brute": 0, "screamer": 0 },
-    { "normal": 22, "runner": 10, "brute": 0, "screamer": 0 },
-    { "normal": 24, "runner": 10, "brute": 3, "screamer": 3 }
+    { "normal": 28, "runner": 4, "brute": 0, "screamer": 0 },
+    { "normal": 30, "runner": 14, "brute": 2, "screamer": 1 },
+    { "normal": 40, "runner": 20, "brute": 6, "screamer": 5 }
   ],
   "night_spawn_fraction": 0.75,
+  "night_group_size": 6,
   "bots": {
-    "damage_multiplier": 0.7,
-    "aim_error_degrees": 12.0,
+    "damage_multiplier": 0.45,
+    "aim_error_degrees": 18.0,
     "eat_below_hunger": 35.0,
     "heal_below_hp": 40.0,
     "ping_follow_seconds": 12.0,
