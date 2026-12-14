@@ -13,7 +13,7 @@
 - **Engine**: Godot 4.8
 - **Language**: GDScript
 - **Rendering**: Forward+
-- **Physics**: Godot Physics 2D
+- **Physics**: Engine default 3D physics (Jolt since 4.6; not overridden in project.godot)
 
 ## Input & Platform
 
@@ -25,7 +25,7 @@
 - **Primary Input**: Keyboard/Mouse (WASD move, mouse aim)
 - **Gamepad Support**: Partial
 - **Touch Support**: None
-- **Platform Notes**: 2D top-down, up to 4-player online co-op. Planned networking: listen server (host plays and is authoritative) with Steam lobby/relay; add the Steam addon to Allowed Libraries when that work begins.
+- **Platform Notes**: 3D low-poly quarter view (gameplay on the ground plane; switched from 2D top-down 2026-12-14), up to 4-player online co-op. Planned networking: listen server (host plays and is authoritative) with Steam lobby/relay; add the Steam addon to Allowed Libraries when that work begins.
 
 ## Naming Conventions
 

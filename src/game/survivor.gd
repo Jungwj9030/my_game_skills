@@ -1,16 +1,18 @@
 class_name Survivor
-extends CharacterBody2D
+extends CharacterBody3D
 ## One of the four survivors. Human and bot survivors are the same node; only
 ## the controller differs ([PlayerController] or [BotBrain]).
 ##
-## Controllers write intent each frame ([member move_dir], [member aim_dir],
-## [member want_attack], [member want_interact]); the survivor applies it.
-## This split is deliberate: the future listen-server build replaces the
-## controller with networked input without touching this script.
+## Controllers write intent each frame on the ground plane ([member move_dir],
+## [member aim_dir], [member want_attack], [member want_interact]); the
+## survivor applies it. The future listen-server build replaces the controller
+## with networked input without touching this script.
 ## Design: design/game-brief.md (Core loop, Features).
 
 signal went_down(survivor: Survivor)
 signal stood_up(survivor: Survivor)
+
+const RADIUS := 0.34
 
 var display_name := ""
 var vest_color := Color.RED
@@ -18,29 +20,41 @@ var is_bot := false
 var index := 0
 var game: Game
 var stats: SurvivorStats
+var loadout: Loadout
 var controller: RefCounted
 
-# Intent written by the controller.
+# Intent written by the controller (plane vectors).
 var move_dir := Vector2.ZERO
-var aim_dir := Vector2.RIGHT
+var aim_dir := Vector2.DOWN
 var want_attack := false
 var want_interact := false
 
-var weapon := "bat"
+## Active slot: "melee" or "gun".
+var weapon := "melee"
 var _cooldown := 0.0
-var _speed := 160.0
-var _interact_range := 48.0
+var _speed := 5.0
+var _interact_range := 1.5
 var _interact_target: Object = null
 var _interact_kind := ""
 var _interact_progress := 0.0
-var _tracer_to := Vector2.ZERO
-var _tracer_time := 0.0
-var _swing_time := 0.0
+var _swing := 0.0
 var _recoil := 0.0
 var _walk := 0.0
-var _light: PointLight2D
 
-static var _cone_texture: Texture2D
+var _rig: Node3D
+var _arm_r: Node3D
+var _arm_l: Node3D
+var _leg_r: Node3D
+var _leg_l: Node3D
+var _melee_mesh: MeshInstance3D
+var _gun_mesh: MeshInstance3D
+var _light: SpotLight3D
+var _name_label: Label3D
+var _down_label: Label3D
+var _ring: MeshInstance3D
+var _ring_mat: StandardMaterial3D
+var _shown_melee := ""
+var _shown_gun := ""
 
 
 ## Configures the survivor. Call before adding to the tree.
@@ -51,43 +65,113 @@ func setup(p_game: Game, p_index: int, p_name: String, p_color: Color, p_is_bot:
 	vest_color = p_color
 	is_bot = p_is_bot
 	stats = SurvivorStats.from_balance(game.balance)
-	_speed = game.balance.f("survivor.move_speed", 160.0)
-	_interact_range = game.balance.f("survivor.interact_range", 48.0)
+	loadout = Loadout.new(game.balance.dict("weapons"))
+	_speed = game.balance.f("survivor.move_speed", 5.0)
+	_interact_range = game.balance.f("survivor.interact_range", 1.5)
 	collision_layer = World.LAYER_SURVIVOR
 	collision_mask = World.LAYER_WALL
-	var shape := CollisionShape2D.new()
-	var circle := CircleShape2D.new()
-	circle.radius = 11.0
-	shape.shape = circle
+	var shape := CollisionShape3D.new()
+	var cap := CapsuleShape3D.new()
+	cap.radius = RADIUS
+	cap.height = 1.7
+	shape.shape = cap
+	shape.position.y = 0.85
 	add_child(shape)
-	_light = PointLight2D.new()
-	_light.texture = _get_cone_texture()
-	_light.texture_scale = 1.0
-	_light.offset = Vector2(150, 0)
-	_light.energy = 0.0
-	_light.color = Color("fff2c8")
-	add_child(_light)
+	_build_model()
 	stats.downed.connect(func() -> void: went_down.emit(self))
 	stats.revived.connect(func() -> void: stood_up.emit(self))
 
 
-static func _get_cone_texture() -> Texture2D:
-	if _cone_texture:
-		return _cone_texture
-	var img := Image.create(320, 220, false, Image.FORMAT_RGBA8)
-	for y in 220:
-		for x in 320:
-			# Cone pointing +x from the left-centre of the image.
-			var p := Vector2(x, y - 110)
-			var ang := absf(p.angle())
-			var d := p.length()
-			var a := 0.0
-			if ang < 0.42 and d < 320:
-				a = (1.0 - d / 320.0) * clampf((0.42 - ang) / 0.15, 0.0, 1.0)
-			a = maxf(a, clampf(1.0 - d / 60.0, 0.0, 1.0) * 0.6)
-			img.set_pixel(x, y, Color(1, 1, 1, a))
-	_cone_texture = ImageTexture.create_from_image(img)
-	return _cone_texture
+func _part(parent: Node3D, sz: Vector3, pos: Vector3, col: Color) -> MeshInstance3D:
+	return game.world.box(sz, pos, col, 0.8, parent)
+
+
+func _make_label(text: String, col: Color, y: float) -> Label3D:
+	var l := Label3D.new()
+	l.text = text
+	l.font = game.font
+	l.font_size = 40
+	l.pixel_size = 0.01
+	l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	l.no_depth_test = true
+	l.modulate = col
+	l.outline_size = 8
+	l.position = Vector3(0, y, 0)
+	add_child(l)
+	return l
+
+
+func _build_model() -> void:
+	var skin := Color("e0b896")
+	var pants := Color("30343c")
+	_rig = Node3D.new()
+	add_child(_rig)
+	# Legs pivot at the hip so they can swing.
+	_leg_l = Node3D.new()
+	_leg_l.position = Vector3(-0.12, 0.8, 0)
+	_rig.add_child(_leg_l)
+	_part(_leg_l, Vector3(0.16, 0.8, 0.18), Vector3(0, -0.4, 0), pants)
+	_leg_r = Node3D.new()
+	_leg_r.position = Vector3(0.12, 0.8, 0)
+	_rig.add_child(_leg_r)
+	_part(_leg_r, Vector3(0.16, 0.8, 0.18), Vector3(0, -0.4, 0), pants)
+	_part(_rig, Vector3(0.48, 0.6, 0.3), Vector3(0, 1.1, 0), vest_color)
+	_part(_rig, Vector3(0.5, 0.12, 0.32), Vector3(0, 0.86, 0), Color("3a3a3a"))
+	_part(_rig, Vector3(0.36, 0.42, 0.16), Vector3(0, 1.12, -0.22), Color("4a3f30"))
+	var head := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 0.17
+	sm.height = 0.34
+	sm.radial_segments = 8
+	sm.rings = 5
+	head.mesh = sm
+	head.material_override = game.world.mat(skin, 0.8)
+	head.position = Vector3(0, 1.58, 0)
+	_rig.add_child(head)
+	_part(_rig, Vector3(0.34, 0.1, 0.34), Vector3(0, 1.72, -0.02), Color("2a221c"))
+	# Arms pivot at the shoulder.
+	_arm_l = Node3D.new()
+	_arm_l.position = Vector3(-0.31, 1.35, 0)
+	_rig.add_child(_arm_l)
+	_part(_arm_l, Vector3(0.13, 0.55, 0.13), Vector3(0, -0.27, 0), skin)
+	_arm_r = Node3D.new()
+	_arm_r.position = Vector3(0.31, 1.35, 0)
+	_rig.add_child(_arm_r)
+	_part(_arm_r, Vector3(0.13, 0.55, 0.13), Vector3(0, -0.27, 0), skin)
+	_melee_mesh = _part(_arm_r, Vector3(0.08, 0.8, 0.08), Vector3(0, -0.85, 0), Color("c9a26b"))
+	_gun_mesh = _part(_arm_r, Vector3(0.09, 0.4, 0.12), Vector3(0, -0.7, 0), Color("1e1e1e"))
+	# Flashlight: a SpotLight3D shines along its local -Z; the rig faces +Z.
+	_light = SpotLight3D.new()
+	_light.position = Vector3(0, 1.3, 0.25)
+	_light.rotation.y = PI
+	_light.rotation.x = deg_to_rad(-12.0)
+	_light.spot_range = 16.0
+	_light.spot_angle = 28.0
+	_light.spot_attenuation = 0.8
+	_light.light_color = Color("fff2c8")
+	_light.light_energy = 0.0
+	_light.shadow_enabled = true
+	_rig.add_child(_light)
+	_name_label = _make_label(display_name + (" [BOT]" if is_bot else ""), vest_color.lightened(0.45), 2.2)
+	_down_label = _make_label("쓰러짐! E로 살리기", Color("ff6b6b"), 1.2)
+	_down_label.visible = false
+	_ring = MeshInstance3D.new()
+	var tm := TorusMesh.new()
+	tm.inner_radius = 0.5
+	tm.outer_radius = 0.58
+	_ring.mesh = tm
+	_ring_mat = StandardMaterial3D.new()
+	_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_ring.material_override = _ring_mat
+	_ring.scale = Vector3(1, 0.1, 1)
+	_ring.position.y = 0.05
+	add_child(_ring)
+
+
+## Plane position (x, z).
+func plane_pos() -> Vector2:
+	return World.to2(global_position)
 
 
 ## Name and kind of what holding interact would act on now ("" if nothing).
@@ -96,7 +180,11 @@ func interact_label() -> String:
 	match t.get("kind", ""):
 		"revive": return "E 길게: %s 살리기" % (t["node"] as Survivor).display_name
 		"repair": return "E 길게: %s 판자 막기 (판자 %d개)" % [(t["node"] as Barricade).label, game.stash.count("planks")]
-		"search": return "E 길게: %s 뒤지기 (남은 %d번)" % [(t["node"] as LootSpot).label, (t["node"] as LootSpot).searches_left]
+		"search":
+			var spot := t["node"] as LootSpot
+			if spot is SupplyCrate:
+				return "E 길게: 보급 상자 열기"
+			return "E 길게: %s 뒤지기 (남은 %d번)" % [spot.label, spot.searches_left]
 	return ""
 
 
@@ -105,13 +193,19 @@ func interact_ratio() -> float:
 	match _interact_kind:
 		"revive": return (_interact_target as Survivor).stats.revive_progress / stats.revive_seconds
 		"repair": return _interact_progress / game.balance.f("survivor.repair_seconds", 1.2)
-		"search": return _interact_progress / game.balance.f("survivor.search_seconds", 1.6)
+		"search": return _interact_progress / _search_seconds(_interact_target as LootSpot)
 	return 0.0
 
 
-## Sets night lighting: the flashlight is on at night.
+func _search_seconds(spot: LootSpot) -> float:
+	if spot is SupplyCrate:
+		return game.balance.f("supply_drop.search_seconds", 2.5)
+	return game.balance.f("survivor.search_seconds", 1.6)
+
+
+## Night lighting: the flashlight is on at night.
 func set_flashlight(on: bool) -> void:
-	_light.energy = 0.65 if on else 0.0
+	_light.light_energy = 3.0 if on else 0.0
 
 
 func _physics_process(delta: float) -> void:
@@ -119,40 +213,81 @@ func _physics_process(delta: float) -> void:
 		return
 	stats.tick(delta)
 	_cooldown = maxf(_cooldown - delta, 0.0)
-	_tracer_time = maxf(_tracer_time - delta, 0.0)
-	_swing_time = maxf(_swing_time - delta, 0.0)
+	_swing = maxf(_swing - delta, 0.0)
 	_recoil = maxf(_recoil - delta, 0.0)
 	if stats.is_downed:
-		velocity = Vector2.ZERO
+		velocity = Vector3.ZERO
 		_clear_interact()
-		queue_redraw()
+		_animate()
 		return
 	if controller:
 		controller.call("update", self, delta)
-	if aim_dir.length_squared() > 0.0:
-		_light.rotation = aim_dir.angle()
 	var interacting := want_interact and _handle_interact(delta)
 	if not want_interact:
 		_clear_interact()
-	velocity = Vector2.ZERO if interacting else move_dir.limit_length(1.0) * _speed
+	var mv := Vector2.ZERO if interacting else move_dir.limit_length(1.0) * _speed
+	velocity = Vector3(mv.x, 0.0, mv.y)
 	move_and_slide()
-	_walk += get_real_velocity().length() * delta * 0.09
+	global_position.y = 0.0
+	_walk += get_real_velocity().length() * delta * 2.2
 	if want_attack and _cooldown <= 0.0 and not interacting:
 		_attack()
-	queue_redraw()
+	_animate()
+
+
+func _animate() -> void:
+	if loadout.melee != _shown_melee:
+		_shown_melee = loadout.melee
+		var col := Color(str(game.balance.dict("weapons." + loadout.melee).get("color", "c9a26b")))
+		_melee_mesh.material_override = game.world.mat(col, 0.6)
+		_melee_mesh.scale = Vector3(1.8, 1.1, 1.8) if loadout.melee == "axe" else Vector3.ONE
+	if loadout.gun != _shown_gun:
+		_shown_gun = loadout.gun
+		_gun_mesh.scale = Vector3(1, 2.2, 1) if loadout.gun == "shotgun" else Vector3.ONE
+	_down_label.visible = stats.is_downed
+	_name_label.visible = not stats.is_downed
+	if stats.is_downed:
+		_rig.rotation = Vector3(-PI / 2, _rig.rotation.y, 0)
+		_rig.position = Vector3(0, 0.2, 0)
+		var pulse := 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.008)
+		_ring.scale = Vector3(1.4 + pulse * 0.2, 0.1, 1.4 + pulse * 0.2)
+		_ring_mat.albedo_color = Color(1, 0.3, 0.3).lerp(Color("7cf07c"), stats.revive_progress / stats.revive_seconds)
+		return
+	_ring.scale = Vector3(1, 0.1, 1)
+	_ring_mat.albedo_color = Color(vest_color.lightened(0.3), 0.9 if not is_bot else 0.45)
+	_rig.position = Vector3(0, absf(sin(_walk)) * 0.05, 0)
+	# Face the aim direction: plane (x, z) → yaw, with the rig's front on +Z.
+	_rig.rotation = Vector3(0, atan2(aim_dir.x, aim_dir.y), 0)
+	var stride := sin(_walk) * 0.6
+	_leg_l.rotation.x = stride
+	_leg_r.rotation.x = -stride
+	_melee_mesh.visible = weapon == "melee"
+	_gun_mesh.visible = weapon == "gun"
+	if weapon == "gun":
+		# Arms forward (rotate about x so the arm points along +Z).
+		_arm_r.rotation = Vector3(-PI / 2 + _recoil * 4.0, 0, 0)
+		_arm_l.rotation = Vector3(-PI / 2 + _recoil * 3.0, 0.5, 0)
+	elif _swing > 0.0:
+		var k := 1.0 - _swing / 0.18
+		_arm_r.rotation = Vector3(-PI / 2, lerpf(1.3, -1.3, k), 0)
+		_arm_l.rotation = Vector3(-stride * 0.6, 0, 0)
+	else:
+		_arm_r.rotation = Vector3(-0.9 + stride * 0.3, 0, 0)
+		_arm_l.rotation = Vector3(-stride * 0.6, 0, 0)
 
 
 func _find_interact_target() -> Dictionary:
+	var me := plane_pos()
 	var r2 := _interact_range * _interact_range
 	for s in game.survivors:
-		if s != self and s.stats.is_downed and global_position.distance_squared_to(s.global_position) <= r2 * 1.2:
+		if s != self and s.stats.is_downed and me.distance_squared_to(s.plane_pos()) <= r2 * 1.3:
 			return {"kind": "revive", "node": s}
 	if game.stash.count("planks") > 0:
 		for b in game.world.barricades:
-			if b.state.can_repair() and b.rect.grow(_interact_range).has_point(global_position):
+			if b.state.can_repair() and b.rect.grow(_interact_range).has_point(me):
 				return {"kind": "repair", "node": b}
-	for spot in game.world.loot_spots:
-		if spot.has_loot() and global_position.distance_squared_to(spot.global_position) <= r2:
+	for spot in game.all_loot_spots():
+		if spot.has_loot() and me.distance_squared_to(spot.plane_pos()) <= r2:
 			return {"kind": "search", "node": spot}
 	return {}
 
@@ -175,27 +310,25 @@ func _handle_interact(delta: float) -> bool:
 				game.toast("%s → %s 부활!" % [display_name, other.display_name])
 				_clear_interact()
 		"repair":
+			if fmod(_interact_progress, 0.4) + delta >= 0.4:
+				game.sfx.play("hammer", global_position, -8.0 if is_bot else -2.0, 0.2)
 			_interact_progress += delta
 			if _interact_progress >= game.balance.f("survivor.repair_seconds", 1.2):
 				_interact_progress = 0.0
 				var b := _interact_target as Barricade
 				if b.state.can_repair() and game.stash.take("planks"):
 					b.state.add_plank()
-					game.sfx.play("hammer", b.center(), 0.0, 0.15)
-					game.fx.splinters(b.center(), 4)
+					game.sfx.play("hammer", World.to3(b.center(), 1.0), 2.0, 0.1)
+					game.fx.splinters(World.to3(b.center(), 0.8), 5)
+					game.on_barricade_changed()
 		"search":
 			if fmod(_interact_progress, 0.5) + delta >= 0.5:
 				game.sfx.play("search", global_position, -6.0 if not is_bot else -14.0, 0.2)
 			_interact_progress += delta
-			if _interact_progress >= game.balance.f("survivor.search_seconds", 1.6):
+			var spot := _interact_target as LootSpot
+			if _interact_progress >= _search_seconds(spot):
 				_interact_progress = 0.0
-				var spot := _interact_target as LootSpot
-				var found := spot.search()
-				for item in found:
-					game.stash.add(item)
-				stats.items_found += found.size()
-				game.sfx.play("pickup", global_position, -2.0 if not is_bot else -10.0)
-				game.toast("%s: %s에서 %s" % [display_name, spot.label, Game.items_text(found)])
+				game.on_searched(self, spot)
 	return true
 
 
@@ -227,9 +360,14 @@ func use_med() -> bool:
 	return false
 
 
-## Switches weapon ("bat" or "pistol").
-func set_weapon(w: String) -> void:
-	weapon = w
+## Switches the active slot ("melee" or "gun").
+func set_weapon(slot: String) -> void:
+	weapon = slot
+
+
+## Stat [param key] of the weapon in [param slot] (active slot when empty).
+func weapon_stat(key: String, slot: String = "", fallback: float = 0.0) -> float:
+	return loadout.stat(slot if slot != "" else weapon, key, fallback)
 
 
 func _damage_mul() -> float:
@@ -237,119 +375,68 @@ func _damage_mul() -> float:
 
 
 func _attack() -> void:
-	var wb := "weapons." + weapon
-	_cooldown = game.balance.f(wb + ".cooldown", 0.4)
-	var dmg := game.balance.f(wb + ".damage", 30.0) * _damage_mul()
+	_cooldown = weapon_stat("cooldown", "", 0.4)
+	var dmg := weapon_stat("damage", "", 30.0) * _damage_mul()
 	var dir := aim_dir.normalized()
-	if weapon == "pistol":
+	var me := plane_pos()
+	if weapon == "gun":
 		if not game.stash.take("ammo"):
-			weapon = "bat"
+			weapon = "melee"
 			game.sfx.play("empty", global_position)
 			if not is_bot:
-				game.toast("탄약이 없다! 방망이로 바꿈")
+				game.toast("탄약이 없다! 근접 무기로 바꿈")
 			return
-		game.sfx.play("gun", global_position, 0.0 if not is_bot else -3.0)
-		game.fx.muzzle(global_position, dir)
-		_recoil = 0.12
+		var shotgun := loadout.gun == "shotgun"
+		game.sfx.play("gun", global_position, (3.0 if shotgun else 0.0) - (3.0 if is_bot else 0.0), 0.08)
+		game.fx.muzzle(World.to3(me + dir * 0.7, 1.1), World.to3(dir))
+		_recoil = 0.2 if shotgun else 0.12
 		if not is_bot:
-			game.fx.shake(0.18)
-		var rng := game.balance.f(wb + ".range", 500.0)
-		var end := global_position + dir * rng
-		var space := get_world_2d().direct_space_state
-		var q := PhysicsRayQueryParameters2D.create(global_position, end, World.LAYER_WALL)
-		var hit := space.intersect_ray(q)
-		if not hit.is_empty():
-			end = hit["position"]
-		var best: Zombie = null
-		var best_t := INF
-		for z in game.zombies:
-			var closest := Geometry2D.get_closest_point_to_segment(z.global_position, global_position, end)
-			if closest.distance_to(z.global_position) <= z.radius + 3.0:
-				var t := global_position.distance_to(closest)
-				if t < best_t:
-					best_t = t
-					best = z
-		if best:
-			end = global_position + dir * best_t
-			_on_hit(best.take_hit(dmg, dir))
-		_tracer_to = end - global_position
-		_tracer_time = 0.07
-		game.make_noise(global_position)
+			game.fx.shake(0.32 if shotgun else 0.18)
+		var pellets := maxi(int(weapon_stat("pellets", "", 1)), 1)
+		var spread := deg_to_rad(weapon_stat("spread_degrees", "", 0.0))
+		for k in pellets:
+			var off := lerpf(-spread * 0.5, spread * 0.5, (k + 0.5) / pellets) if pellets > 1 else 0.0
+			_fire_ray(me, dir.rotated(off), dmg)
+		game.make_noise(me)
 	else:
-		_swing_time = 0.15
+		_swing = 0.18
 		game.sfx.play("swing", global_position, -4.0, 0.15)
-		var reach := game.balance.f(wb + ".range", 50.0)
-		var half_arc := deg_to_rad(game.balance.f(wb + ".arc_degrees", 100.0)) * 0.5
+		var reach := weapon_stat("range", "", 1.6)
+		var half_arc := deg_to_rad(weapon_stat("arc_degrees", "", 100.0)) * 0.5
+		var axe := loadout.melee == "axe"
 		for z: Zombie in game.zombies.duplicate():
-			var to := z.global_position - global_position
+			var to := z.plane_pos() - me
 			if to.length() <= reach + z.radius and absf(dir.angle_to(to)) <= half_arc:
 				_on_hit(z.take_hit(dmg, dir))
 				if not is_bot:
-					game.fx.hitstop(0.035)
-					game.fx.shake(0.12)
+					game.fx.hitstop(0.07 if axe else 0.04)
+					game.fx.shake(0.22 if axe else 0.12)
+
+
+func _fire_ray(me: Vector2, dir: Vector2, dmg: float) -> void:
+	var end := me + dir * weapon_stat("range", "", 15.0)
+	var q := PhysicsRayQueryParameters3D.create(World.to3(me, 1.1), World.to3(end, 1.1), World.LAYER_WALL)
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	if not hit.is_empty():
+		end = World.to2(hit["position"])
+	var best: Zombie = null
+	var best_t := INF
+	for z in game.zombies:
+		var closest := Geometry2D.get_closest_point_to_segment(z.plane_pos(), me, end)
+		if closest.distance_to(z.plane_pos()) <= z.radius + 0.1:
+			var t := me.distance_to(closest)
+			if t < best_t:
+				best_t = t
+				best = z
+	if best:
+		end = me + dir * best_t
+		_on_hit(best.take_hit(dmg, dir))
+	game.fx.tracer(World.to3(me + dir * 0.7, 1.1), World.to3(end, 1.1))
 
 
 func _on_hit(killed: bool) -> void:
 	if killed:
 		stats.kills += 1
+		game.on_kill(self)
 		if not is_bot:
 			game.fx.hitstop(0.06)
-
-
-func _draw() -> void:
-	var skin := Color("e0b896")
-	if stats.is_downed:
-		draw_set_transform(Vector2(3, 5), 0.0, Vector2(1.6, 0.9))
-		draw_circle(Vector2.ZERO, 12, Color(0, 0, 0, 0.3))
-		draw_set_transform(Vector2.ZERO, 0.0, Vector2(1.4, 0.8))
-		draw_circle(Vector2.ZERO, 12, vest_color.darkened(0.45))
-		draw_set_transform(Vector2.ZERO)
-		draw_circle(Vector2(12, -2), 6, skin.darkened(0.3))
-		draw_circle(Vector2(-4, 6), 6, Color(0.45, 0.05, 0.05, 0.8))
-		var ratio := stats.revive_progress / stats.revive_seconds
-		var pulse := 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.008)
-		draw_arc(Vector2.ZERO, 24, 0, TAU, 32, Color(1, 0.3, 0.3, 0.4 + 0.5 * pulse), 2.0)
-		draw_arc(Vector2.ZERO, 24, -PI / 2, -PI / 2 + TAU * ratio, 32, Color("7cf07c"), 4.0)
-	else:
-		var a := aim_dir.angle()
-		var bob := sin(_walk) * 1.5
-		var kick := -aim_dir * _recoil * 30.0
-		draw_set_transform(Vector2(3, 5), 0.0, Vector2(1.0, 0.8))
-		draw_circle(Vector2.ZERO, 13, Color(0, 0, 0, 0.3))
-		draw_set_transform(Vector2.ZERO, 0.0, Vector2(1.0, 0.7))
-		draw_arc(Vector2(0, 8), 17, 0, TAU, 28, Color(vest_color.lightened(0.35), 0.85 if not is_bot else 0.45), 2.5)
-		draw_set_transform(kick, a, Vector2.ONE)
-		# Backpack, shoulders (vest), arms and weapon, head with hair.
-		draw_rect(Rect2(-14, -7, 7, 14), Color("4a3f30"))
-		if weapon == "pistol":
-			draw_line(Vector2(2, 6), Vector2(16, 2), skin, 4.0)
-			draw_line(Vector2(2, -6), Vector2(16, 0), skin, 4.0)
-			draw_line(Vector2(14, 1), Vector2(26, 1), Color("1e1e1e"), 5.0)
-		else:
-			var swing := 1.3 if _swing_time > 0.0 else -0.7
-			var hand := Vector2.from_angle(swing) * 14
-			draw_line(Vector2(0, 7), hand, skin, 4.0)
-			draw_line(hand, hand + Vector2.from_angle(swing) * 24, Color("b98d55"), 5.0)
-			draw_line(hand + Vector2.from_angle(swing) * 14, hand + Vector2.from_angle(swing) * 24, Color("8e6a3c"), 6.0)
-			draw_line(Vector2(0, -7), Vector2(10, -4 + bob), skin, 4.0)
-		draw_set_transform(kick, a, Vector2(0.8, 1.25))
-		draw_circle(Vector2.ZERO, 11.5, Color("1f1f1f"))
-		draw_circle(Vector2.ZERO, 10, vest_color)
-		draw_circle(Vector2(-2, 0), 6, vest_color.darkened(0.2))
-		draw_set_transform(kick, a, Vector2.ONE)
-		draw_circle(Vector2(2, 0), 6.5, Color("1f1f1f"))
-		draw_circle(Vector2(2, 0), 5.5, skin)
-		draw_circle(Vector2(0, 0), 5.2, Color("2a221c"))
-		draw_set_transform(Vector2.ZERO)
-		if _tracer_time > 0.0:
-			draw_line(aim_dir * 24, _tracer_to, Color(1, 0.95, 0.6, 0.9), 2.0)
-		if _interact_kind != "" and _interact_kind != "revive":
-			draw_arc(Vector2.ZERO, 22, -PI / 2, -PI / 2 + TAU * interact_ratio(), 24, Color("f2d14b"), 3.0)
-	var font := game.font
-	if font:
-		var tag := display_name + (" [BOT]" if is_bot else "")
-		draw_string_outline(font, Vector2(-60, -24), tag, HORIZONTAL_ALIGNMENT_CENTER, 120, 13, 3, Color(0, 0, 0, 0.6))
-		draw_string(font, Vector2(-60, -24), tag, HORIZONTAL_ALIGNMENT_CENTER, 120, 13, vest_color.lightened(0.5))
-		if stats.is_downed:
-			draw_string_outline(font, Vector2(-60, 40), "쓰러짐! E로 살리기", HORIZONTAL_ALIGNMENT_CENTER, 120, 13, 3, Color(0, 0, 0, 0.7))
-			draw_string(font, Vector2(-60, 40), "쓰러짐! E로 살리기", HORIZONTAL_ALIGNMENT_CENTER, 120, 13, Color("ff6b6b"))

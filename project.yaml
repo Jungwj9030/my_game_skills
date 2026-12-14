@@ -31,7 +31,7 @@ engine:
   version: "4.8"
   language: "GDScript"
   rendering: "Forward+"
-  physics: "Godot Physics 2D"
+  physics: "Engine default 3D physics (Jolt since 4.6; not overridden in project.godot)"
 
 specialists:
   code: "godot-gdscript-specialist"

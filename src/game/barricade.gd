@@ -1,72 +1,87 @@
 class_name Barricade
-extends StaticBody2D
+extends Node3D
 ## One safehouse opening (door or window) that survivors board up with planks.
 ##
 ## Blocks zombies only (layer [constant World.LAYER_BARRICADE]); survivors walk
 ## through so they can always get in and out. Rules live in [BarricadeState].
+## Geometry is on the ground plane: [member rect] and [member normal] are plane
+## values (x, z).
 
 var id := ""
 var label := ""
 var rect := Rect2()
-## Points away from the safehouse interior.
+## Points away from the safehouse interior (plane).
 var normal := Vector2.DOWN
 var state: BarricadeState
-var _shape: CollisionShape2D
+var _shape: CollisionShape3D
+var _planks: Node3D
+var _world: World
+var _visuals := true
 
 
-## Configures the opening. [param p_rect] is in world space.
-func setup(p_id: String, p_label: String, p_rect: Rect2, p_normal: Vector2, p_state: BarricadeState) -> void:
+## Configures the opening. [param p_rect] is a plane rect.
+func setup(p_id: String, p_label: String, p_rect: Rect2, p_normal: Vector2, p_state: BarricadeState,
+		world: World, visuals: bool = true) -> void:
 	id = p_id
 	label = p_label
 	rect = p_rect
 	normal = p_normal
 	state = p_state
-	collision_layer = World.LAYER_BARRICADE
-	collision_mask = 0
-	_shape = CollisionShape2D.new()
-	var rs := RectangleShape2D.new()
-	rs.size = rect.size
-	_shape.shape = rs
-	_shape.position = rect.get_center()
+	_world = world
+	_visuals = visuals
+	var body := StaticBody3D.new()
+	body.collision_layer = World.LAYER_BARRICADE
+	body.collision_mask = 0
+	_shape = CollisionShape3D.new()
+	var bs := BoxShape3D.new()
+	bs.size = Vector3(rect.size.x, 2.0, rect.size.y)
+	_shape.shape = bs
+	_shape.position = World.to3(rect.get_center(), 1.0)
 	_shape.disabled = true
-	add_child(_shape)
+	body.add_child(_shape)
+	add_child(body)
+	_planks = Node3D.new()
+	add_child(_planks)
 	state.changed.connect(_on_changed)
 
 
-## World-space centre of the opening.
+## Plane centre of the opening.
 func center() -> Vector2:
 	return rect.get_center()
 
 
 ## Where an outside walker lines up before passing through.
 func outer_point() -> Vector2:
-	return center() + normal * 34.0
+	return center() + normal * 1.1
 
 
 ## Where an inside walker lines up before passing through.
 func inner_point() -> Vector2:
-	return center() - normal * 34.0
+	return center() - normal * 1.1
 
 
 func _on_changed() -> void:
 	_shape.set_deferred("disabled", not state.is_intact())
-	queue_redraw()
+	if _visuals:
+		_rebuild()
 
 
-func _draw() -> void:
+func _rebuild() -> void:
+	for c in _planks.get_children():
+		c.queue_free()
 	var planks := state.planks()
 	if planks == 0:
 		return
-	var horizontal := absf(normal.y) > 0.5
 	var ratio := state.hp / state.max_hp()
-	var wood := Color("a0703c").lerp(Color("5a3c1e"), 1.0 - ratio)
+	var wood := Color("b07a40").lerp(Color("4a3018"), 1.0 - ratio)
+	var horizontal := absf(normal.y) > 0.5
+	var length := (rect.size.x if horizontal else rect.size.y) + 0.5
 	for k in planks:
-		var t := (k + 0.5) / float(state.max_planks)
+		var y := 0.35 + k * 0.32
+		var mi := _world.box(Vector3(length if horizontal else 0.12, 0.22, 0.12 if horizontal else length),
+			World.to3(center() + normal * 0.3, y), wood, 0.9, _planks)
+		var tilt := 0.18 if k % 2 == 0 else -0.14
 		if horizontal:
-			var x := rect.position.x + rect.size.x * t
-			draw_line(Vector2(x - 8, rect.position.y - 6), Vector2(x + 8, rect.end.y + 6), wood, 7.0)
+			mi.rotation.z = tilt
 		else:
-			var y := rect.position.y + rect.size.y * t
-			draw_line(Vector2(rect.position.x - 6, y - 8), Vector2(rect.end.x + 6, y + 8), wood, 7.0)
-	# Plank count, so damage reads at a glance.
-	draw_rect(Rect2(center() + normal * 22 - Vector2(16, 3), Vector2(32 * ratio, 6)), Color("e0b040"))
+			mi.rotation.x = tilt

@@ -5,14 +5,14 @@ extends Node
 ## dropping a file at res://assets/audio/sfx/<name>.wav or .ogg; it wins over
 ## the synthesized one.
 ##
-## Usage: `game.sfx.play("gun", global_position)` (positional) or
+## Usage: `game.sfx.play("gun", global_position)` (3D positional) or
 ## `game.sfx.play_ui("pickup")`. Loops: [method set_loop_volume].
 
 const RATE := 22050
 const POOL_SIZE := 24
 
 var _streams: Dictionary = {}
-var _pool: Array[AudioStreamPlayer2D] = []
+var _pool: Array[AudioStreamPlayer3D] = []
 var _ui: Array[AudioStreamPlayer] = []
 var _loops: Dictionary = {}
 var _next := 0
@@ -24,9 +24,9 @@ func _ready() -> void:
 	_rng.seed = 7
 	_build_all()
 	for k in POOL_SIZE:
-		var p := AudioStreamPlayer2D.new()
-		p.max_distance = 1400.0
-		p.attenuation = 1.4
+		var p := AudioStreamPlayer3D.new()
+		p.max_distance = 45.0
+		p.unit_size = 8.0
 		add_child(p)
 		_pool.append(p)
 	for k in 6:
@@ -42,9 +42,9 @@ func _ready() -> void:
 		_loops[loop_name] = lp
 
 
-## Plays [param sound] at world position [param pos]. [param volume_db] is added
+## Plays [param sound] at 3D world position [param pos]. [param volume_db] is added
 ## to the sound's level; pitch is randomized by ±[param pitch_jitter].
-func play(sound: String, pos: Vector2, volume_db: float = 0.0, pitch_jitter: float = 0.08) -> void:
+func play(sound: String, pos: Vector3, volume_db: float = 0.0, pitch_jitter: float = 0.08) -> void:
 	if not _streams.has(sound):
 		return
 	var p := _pool[_next]

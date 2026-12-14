@@ -1,11 +1,12 @@
 class_name Game
-extends Node2D
-## Root of one run of "서울, 세 번의 밤": owns the clock, the team stash, the
-## survivors and zombies, and decides win (survive night 3) and loss (all four
-## survivors downed). Design: design/game-brief.md.
+extends Node3D
+## Root of one run of "서울, 세 번의 밤" (low-poly 3D, quarter view): owns the
+## clock, the team stash, today's goals, the survivors and zombies, and decides
+## win (survive night 3) and loss (all four survivors downed).
+## Design: design/game-brief.md.
 ##
 ## Command-line options (after `--`):
-## [br]`--autoplay`  the player's survivor is driven by a bot (for demos/smoke runs)
+## [br]`--autoplay`  the player's survivor is driven by a bot (demos/smoke runs)
 ## [br]`--idle`      the player's survivor does nothing (balance check: bots alone)
 ## [br]`--night=N`   start at night N with every opening half boarded (testing)
 ## [br]`--seed=N`    fixed random seed
@@ -17,10 +18,12 @@ signal ended_run(won: bool)
 
 const VEST_COLORS := [Color("d9443c"), Color("3d7bd9"), Color("e6c23a"), Color("43b05c")]
 const NAMES := ["나", "민준", "서연", "지훈"]
+const CAM_PITCH := 58.0
 
 var balance: Balance
 var cycle: DayNightCycle
 var stash: TeamStash
+var goals: DayGoals
 var world: World
 var survivors: Array[Survivor] = []
 var zombies: Array[Zombie] = []
@@ -33,38 +36,45 @@ var ping_time_left := 0.0
 var player: Survivor
 var fx: Fx
 var sfx: Sfx
+var camera: Camera3D
+## Today's air-dropped crate, or null.
+var crate: SupplyCrate = null
 
 var _wave: WavePlan
 var _night_elapsed := 0.0
-var _zombie_layer: Node2D
-var _camera: Camera2D
-var _modulate: CanvasModulate
-var _safehouse_light: PointLight2D
+var _zombie_layer: Node3D
 var _hud: Hud
 var _autoplay := false
-var _ping_marker: Node2D
 var _args := {}
 var _run_time := 0.0
 var _next_shot := 0.0
-var _rain: CPUParticles2D
+var _env: Environment
+var _sun: DirectionalLight3D
+var _moon_fill: DirectionalLight3D
+var _safehouse_light: OmniLight3D
+var _street_lights: Array[OmniLight3D] = []
+var _rain: CPUParticles3D
+var _listener: AudioListener3D
 var _vignette: TextureRect
 var _hurt: TextureRect
 var _hurt_flash := 0.0
-var _street_lights: Array[PointLight2D] = []
 var _group_side: Dictionary = {}
 var _spawned_this_night := 0
+var _crate_dropped := false
+var _cam_target := Vector2.ZERO
+var _cam_dist := 16.0
+var _ping_marker: MeshInstance3D
 
 
 func _ready() -> void:
 	InputSetup.ensure_actions()
 	font = load("res://assets/fonts/NanumSquareRoundB.ttf")
 	balance = Balance.load_file()
-	var args := _parse_args()
-	_args = args
+	_args = _parse_args()
+	rng.seed = int(_args.get("seed", Time.get_ticks_usec()))
+	_autoplay = _args.has("autoplay")
 	sfx = Sfx.new()
 	add_child(sfx)
-	rng.seed = int(args.get("seed", Time.get_ticks_usec()))
-	_autoplay = args.has("autoplay")
 	cycle = DayNightCycle.from_balance(balance)
 	stash = TeamStash.from_balance(balance)
 	world = World.new()
@@ -72,28 +82,32 @@ func _ready() -> void:
 	world.build(World.load_map(), balance, rng, font)
 	fx = Fx.new()
 	add_child(fx)
-	if args.has("timescale"):
-		fx.base_time_scale = float(args["timescale"])
+	if _args.has("timescale"):
+		fx.base_time_scale = float(_args["timescale"])
 		Engine.time_scale = fx.base_time_scale
-	_zombie_layer = Node2D.new()
+	_zombie_layer = Node3D.new()
 	add_child(_zombie_layer)
+	_setup_environment()
 	_spawn_survivors()
 	_setup_view()
 	cycle.phase_changed.connect(_on_phase_changed)
 	cycle.dusk_started.connect(func(_n: int) -> void:
 		sfx.play_ui("warning", -4.0)
-		toast("해가 진다! 안전가옥으로 돌아가 창문을 막아라"))
+		alert(str(balance.get_value("alerts.dusk", "해가 진다!"))))
 	cycle.run_won.connect(func() -> void: _end(true))
-	if args.has("night"):
-		var n := clampi(int(args["night"]), 1, cycle.nights_to_win)
-		cycle.night_index = n
+	if _args.has("night"):
+		cycle.night_index = clampi(int(_args["night"]), 1, cycle.nights_to_win)
 		for b in world.barricades:
 			b.state.add_plank()
 			b.state.add_plank()
+		_start_goals()
 		cycle.skip_phase()
 	else:
-		_spawn_day_zombies()
-		toast("1일차 낮. 해 지기 전에 물자를 모아라 (E 길게: 뒤지기)")
+		_start_day()
+		for _i in balance.i("opening_zombies", 0):
+			var b := world.barricades[rng.randi_range(0, world.barricades.size() - 1)]
+			_spawn_zombie("normal", b.outer_point() + b.normal * rng.randf_range(4.0, 7.0), true)
+		alert(str(balance.get_value("alerts.start", "")))
 
 
 func _parse_args() -> Dictionary:
@@ -106,80 +120,103 @@ func _parse_args() -> Dictionary:
 
 func _spawn_survivors() -> void:
 	var center := world.safehouse_rect.get_center()
-	var offsets := [Vector2(-40, -20), Vector2(40, -20), Vector2(-40, 30), Vector2(40, 30)]
+	var offsets := [Vector2(-1.3, -0.7), Vector2(1.3, -0.7), Vector2(-1.3, 1.0), Vector2(1.3, 1.0)]
 	for k in 4:
 		var s := Survivor.new()
-		var bot := k != 0 or _autoplay
 		s.setup(self, k, NAMES[k], VEST_COLORS[k], k != 0)
-		s.controller = BotBrain.new(rng) if bot else PlayerController.new()
+		s.controller = BotBrain.new(rng) if (k != 0 or _autoplay) else PlayerController.new()
 		if k == 0 and _args.has("idle"):
 			s.controller = null
-		s.position = center + offsets[k]
+		s.position = World.to3(center + offsets[k])
 		s.went_down.connect(_on_survivor_down)
 		add_child(s)
 		survivors.append(s)
 	player = survivors[0]
 
 
-func _setup_view() -> void:
-	_camera = Camera2D.new()
-	_camera.position = player.position
-	_camera.position_smoothing_enabled = true
-	_camera.limit_left = -200
-	_camera.limit_top = -200
-	_camera.limit_right = int(world.size.x) + 200
-	_camera.limit_bottom = int(world.size.y) + 200
-	add_child(_camera)
-	_modulate = CanvasModulate.new()
-	add_child(_modulate)
-	_safehouse_light = PointLight2D.new()
-	var g := Gradient.new()
-	g.set_color(0, Color(1, 1, 1, 1))
-	g.set_color(1, Color(1, 1, 1, 0))
-	var gt := GradientTexture2D.new()
-	gt.gradient = g
-	gt.fill = GradientTexture2D.FILL_RADIAL
-	gt.fill_from = Vector2(0.5, 0.5)
-	gt.fill_to = Vector2(1.0, 0.5)
-	gt.width = 512
-	gt.height = 512
-	_safehouse_light.texture = gt
-	_safehouse_light.texture_scale = 1.0
-	_safehouse_light.color = Color("d8f0ff")
-	_safehouse_light.position = world.safehouse_rect.get_center()
+func _setup_environment() -> void:
+	_env = Environment.new()
+	_env.background_mode = Environment.BG_COLOR
+	_env.background_color = Color("6d7682")
+	_env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	_env.ambient_light_color = Color("9aa4b0")
+	_env.ambient_light_energy = 0.35
+	_env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	_env.fog_enabled = true
+	_env.fog_light_color = Color("7a8494")
+	_env.fog_density = 0.004
+	_env.ssao_enabled = true
+	_env.glow_enabled = true
+	_env.glow_intensity = 0.5
+	var we := WorldEnvironment.new()
+	we.environment = _env
+	add_child(we)
+	_sun = DirectionalLight3D.new()
+	_sun.shadow_enabled = true
+	_sun.directional_shadow_max_distance = 60.0
+	add_child(_sun)
+	_moon_fill = DirectionalLight3D.new()
+	_moon_fill.light_color = Color("6a80c0")
+	_moon_fill.rotation_degrees = Vector3(-70, 30, 0)
+	add_child(_moon_fill)
+	_safehouse_light = OmniLight3D.new()
+	_safehouse_light.light_color = Color("d8f0ff")
+	_safehouse_light.omni_range = 9.0
+	_safehouse_light.shadow_enabled = true
+	_safehouse_light.position = World.to3(world.safehouse_rect.get_center(), 3.0)
 	add_child(_safehouse_light)
-	_ping_marker = Node2D.new()
-	_ping_marker.z_index = 5
-	_ping_marker.draw.connect(_draw_ping)
-	add_child(_ping_marker)
-	for pos in world.streetlights:
-		var l := PointLight2D.new()
-		l.texture = gt
-		l.texture_scale = 0.75
-		l.color = Color("ffb35c")
-		l.position = pos + Vector2(0, -26)
-		l.energy = 0.0
+	for p in world.streetlights:
+		var l := OmniLight3D.new()
+		l.light_color = Color("ffb35c")
+		l.omni_range = 9.0
+		l.omni_attenuation = 1.2
+		l.position = World.to3(p + Vector2(0.7, 0), 3.3)
 		add_child(l)
 		_street_lights.append(l)
-	_rain = CPUParticles2D.new()
-	var img := Image.create(2, 18, false, Image.FORMAT_RGBA8)
-	for y in 18:
-		for x in 2:
-			img.set_pixel(x, y, Color(0.8, 0.85, 1.0, float(y) / 18.0 * 0.6))
-	_rain.texture = ImageTexture.create_from_image(img)
-	_rain.amount = 500
-	_rain.lifetime = 0.55
-	_rain.emission_shape = CPUParticles2D.EMISSION_SHAPE_RECTANGLE
-	_rain.emission_rect_extents = Vector2(1300, 800)
-	_rain.direction = Vector2(-0.25, 1.0)
+
+
+func _setup_view() -> void:
+	camera = Camera3D.new()
+	camera.fov = 42.0
+	camera.far = 200.0
+	add_child(camera)
+	_cam_target = player.plane_pos()
+	_listener = AudioListener3D.new()
+	add_child(_listener)
+	_listener.make_current()
+	_rain = CPUParticles3D.new()
+	var rm := BoxMesh.new()
+	rm.size = Vector3(0.02, 0.6, 0.02)
+	_rain.mesh = rm
+	var rmat := StandardMaterial3D.new()
+	rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	rmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	rmat.albedo_color = Color(0.75, 0.82, 0.95, 0.35)
+	_rain.material_override = rmat
+	_rain.amount = 1400
+	_rain.lifetime = 0.9
+	_rain.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	_rain.emission_box_extents = Vector3(22, 0.5, 16)
+	_rain.direction = Vector3(-0.15, -1, 0.1)
 	_rain.spread = 2.0
-	_rain.gravity = Vector2.ZERO
-	_rain.initial_velocity_min = 900.0
-	_rain.initial_velocity_max = 1100.0
+	_rain.gravity = Vector3.ZERO
+	_rain.initial_velocity_min = 16.0
+	_rain.initial_velocity_max = 20.0
 	_rain.particle_flag_align_y = true
-	_rain.z_index = 20
-	_rain.z_as_relative = false
 	add_child(_rain)
+	_ping_marker = MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.15
+	cm.bottom_radius = 0.15
+	cm.height = 3.0
+	_ping_marker.mesh = cm
+	var pm := StandardMaterial3D.new()
+	pm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	pm.albedo_color = Color(0.4, 0.9, 1.0, 0.7)
+	pm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_ping_marker.material_override = pm
+	_ping_marker.visible = false
+	add_child(_ping_marker)
 	var overlay := CanvasLayer.new()
 	overlay.layer = 1
 	add_child(overlay)
@@ -192,6 +229,7 @@ func _setup_view() -> void:
 	_hud.layer = 2
 	_hud.game = self
 	add_child(_hud)
+	_update_camera(1.0)
 
 
 func _edge_rect(col: Color) -> TextureRect:
@@ -215,15 +253,41 @@ func _edge_rect(col: Color) -> TextureRect:
 	return tr
 
 
+## Every searchable spot, including today's supply crate.
+func all_loot_spots() -> Array[LootSpot]:
+	var out: Array[LootSpot] = world.loot_spots.duplicate()
+	if crate and is_instance_valid(crate):
+		out.append(crate)
+	return out
+
+
+## Plane point under the mouse cursor (ground plane at chest height).
+func mouse_plane_point() -> Vector2:
+	var mp := get_viewport().get_mouse_position()
+	var from := camera.project_ray_origin(mp)
+	var dir := camera.project_ray_normal(mp)
+	if absf(dir.y) < 0.0001:
+		return player.plane_pos()
+	var t := (1.0 - from.y) / dir.y
+	return World.to2(from + dir * t)
+
+
 func _process(delta: float) -> void:
 	_run_time += delta
 	_hurt_flash = maxf(_hurt_flash - delta * 1.5, 0.0)
-	_hurt.modulate.a = maxf(_hurt_flash, 0.0 if player.stats.is_downed or player.stats.hp > player.stats.max_hp * 0.35 else 0.35 + 0.15 * sin(_run_time * 6.0))
+	var low := not player.stats.is_downed and player.stats.hp < player.stats.max_hp * 0.35 and not ended
+	_hurt.modulate.a = maxf(_hurt_flash, (0.35 + 0.15 * sin(_run_time * 6.0)) if low else 0.0)
 	var night := cycle.phase == DayNightCycle.Phase.NIGHT
 	sfx.set_loop_volume("rain", -10.0 if night else -16.0, delta)
 	sfx.set_loop_volume("drone", -8.0 if night else (-16.0 if cycle.is_dusk() else -80.0), delta)
-	var low := not player.stats.is_downed and player.stats.hp < player.stats.max_hp * 0.35 and not ended
 	sfx.set_loop_volume("heartbeat", -2.0 if low else -80.0, delta)
+	if ping_time_left > 0.0:
+		_ping_marker.visible = true
+		_ping_marker.position = World.to3(ping_pos, 1.5)
+		_ping_marker.scale = Vector3.ONE * (1.0 + 0.3 * sin(_run_time * 8.0))
+	else:
+		_ping_marker.visible = false
+	_update_camera(delta)
 	if _args.has("shots") and _run_time >= _next_shot:
 		_next_shot += float(_args.get("shot-every", 30.0))
 		var img := get_viewport().get_texture().get_image()
@@ -243,9 +307,12 @@ func run_summary() -> String:
 	var bars: Array[String] = []
 	for b in world.barricades:
 		bars.append("%s=%d" % [b.id, int(b.state.hp)])
-	return "RUN t=%.0f phase=%s night=%d ended=%s won=%s downed=%d zombies=%d stash=%s barricades=%s" % [
+	var weapons: Array[String] = []
+	for s in survivors:
+		weapons.append("%s/%s" % [s.loadout.melee, s.loadout.gun])
+	return "RUN t=%.0f phase=%s night=%d ended=%s won=%s downed=%d zombies=%d goals=%d stash=%s weapons=%s barricades=%s" % [
 		_run_time, DayNightCycle.Phase.keys()[cycle.phase], cycle.night_index, ended, won, downed, zombies.size(),
-		stash.counts, ", ".join(bars)]
+		goals.done_count() if goals else 0, stash.counts, ",".join(weapons), ", ".join(bars)]
 
 
 func _physics_process(delta: float) -> void:
@@ -257,17 +324,10 @@ func _physics_process(delta: float) -> void:
 		_night_elapsed += delta
 		for e in _wave.pop_due(_night_elapsed):
 			_spawn_wave_zombie(e["type"])
+	if cycle.phase == DayNightCycle.Phase.DAY and not _crate_dropped \
+			and cycle.phase_progress() >= balance.f("supply_drop.at_day_progress", 0.3):
+		_drop_crate()
 	_update_lighting()
-	_update_camera(delta)
-	_ping_marker.queue_redraw()
-
-
-func _draw_ping() -> void:
-	if ping_time_left <= 0.0:
-		return
-	var pulse := fmod(ping_time_left, 1.0)
-	_ping_marker.draw_arc(ping_pos, 12 + 18 * (1.0 - pulse), 0, TAU, 32, Color(0.4, 0.9, 1.0, pulse), 3.0)
-	_ping_marker.draw_circle(ping_pos, 5, Color(0.4, 0.9, 1.0))
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -276,48 +336,59 @@ func _unhandled_input(event: InputEvent) -> void:
 		_hud.set_paused(get_tree().paused)
 	elif event.is_action_pressed("restart") and ended:
 		get_tree().paused = false
+		Engine.time_scale = fx.base_time_scale
 		get_tree().reload_current_scene()
 	elif event.is_action_pressed("debug_skip") and not ended:
 		cycle.skip_phase()
 
 
 func _update_lighting() -> void:
-	var day_col := Color(1, 1, 1)
-	var dusk_col := Color(1.0, 0.72, 0.55)
-	var night_col := Color(0.16, 0.2, 0.36)
-	var col := day_col
-	var lights_on := false
+	# 0 = full day, 1 = full night; dusk blends over its warning window.
+	var k := 0.0
 	if cycle.phase == DayNightCycle.Phase.NIGHT:
-		col = night_col
-		lights_on = true
+		k = 1.0
 	elif cycle.is_dusk():
-		var k := 1.0 - cycle.time_left / cycle.dusk_warning_seconds
-		col = day_col.lerp(dusk_col, clampf(k * 2.0, 0.0, 1.0)).lerp(night_col, clampf(k * 2.0 - 1.0, 0.0, 1.0))
-		lights_on = k > 0.5
-	_modulate.color = col
-	_safehouse_light.energy = 0.8 if lights_on else 0.0
-	var flicker := 0.55 + 0.45 * float(int(_run_time * 7.0) % 9 != 0)
-	for k in _street_lights.size():
-		_street_lights[k].energy = (0.9 * (flicker if k == 3 else 1.0)) if lights_on else 0.0
+		k = clampf(1.0 - cycle.time_left / cycle.dusk_warning_seconds, 0.0, 1.0)
+	var dusk := sin(k * PI)
+	_sun.rotation_degrees = Vector3(lerpf(-55.0, -12.0, k), -35.0, 0)
+	_sun.light_color = Color("fff1dc").lerp(Color("ff8a4a"), dusk)
+	_sun.light_energy = lerpf(0.95, 0.0, k) + dusk * 0.3
+	_moon_fill.light_energy = lerpf(0.0, 0.12, k)
+	_env.ambient_light_energy = lerpf(0.35, 0.1, k)
+	_env.ambient_light_color = Color("9aa4b0").lerp(Color("2a3450"), k)
+	_env.background_color = Color("6d7682").lerp(Color("ff9a60"), dusk * 0.5).lerp(Color("070a12"), k)
+	_env.fog_light_color = Color("7a8494").lerp(Color("0c1220"), k)
+	_env.fog_density = lerpf(0.004, 0.03, k)
+	var lights_on := k > 0.5
+	var flicker := 0.4 + 0.6 * float(int(_run_time * 7.0) % 9 != 0)
+	for i in _street_lights.size():
+		_street_lights[i].light_energy = (2.2 * (flicker if i == 3 else 1.0)) if lights_on else 0.0
+	_safehouse_light.light_energy = 1.4 if lights_on else 0.0
 	for s in survivors:
 		s.set_flashlight(lights_on and not s.stats.is_downed)
-	var night := cycle.phase == DayNightCycle.Phase.NIGHT
-	_vignette.modulate.a = lerpf(_vignette.modulate.a, 0.85 if lights_on else 0.4, 0.03)
-	_rain.modulate.a = 0.55 if night else 0.3
-	_rain.global_position = _camera.get_screen_center_position() + Vector2(150, -100)
+	_vignette.modulate.a = lerpf(_vignette.modulate.a, 0.85 if lights_on else 0.35, 0.03)
 
 
-func _update_camera(_delta: float) -> void:
-	var view := get_viewport_rect().size
-	var box := Rect2(player.global_position, Vector2.ZERO)
+func _update_camera(delta: float) -> void:
+	var box := Rect2(player.plane_pos(), Vector2.ZERO)
 	for s in survivors:
-		box = box.expand(s.global_position)
-	box = box.grow(160)
-	var fit := minf(view.x / box.size.x, view.y / box.size.y)
-	var z := clampf(fit, 0.55, 1.0)
-	_camera.zoom = _camera.zoom.lerp(Vector2(z, z), 0.05)
-	_camera.position = box.get_center() if fit >= 0.55 else player.global_position
-	_camera.offset = fx.shake_offset()
+		box = box.expand(s.plane_pos())
+	# Follow the player; widen to keep teammates in view, up to a limit.
+	var spread := maxf(box.size.x * 0.6, box.size.y)
+	var want_dist := clampf(14.0 + spread * 0.6, 17.0, 27.0)
+	var want := player.plane_pos().lerp(box.get_center(), 0.35 if spread < 26.0 else 0.0)
+	var t := clampf(delta * 3.0, 0.0, 1.0)
+	_cam_target = _cam_target.lerp(want, t)
+	_cam_dist = lerpf(_cam_dist, want_dist, t * 0.5)
+	var pitch := deg_to_rad(CAM_PITCH)
+	var focus := World.to3(_cam_target, 0.5)
+	camera.position = focus + Vector3(0, sin(pitch), cos(pitch)) * _cam_dist
+	camera.look_at(focus, Vector3.UP)
+	var sh := fx.shake_offset()
+	camera.h_offset = sh.x
+	camera.v_offset = sh.y
+	_listener.global_position = focus + Vector3(0, 6, 4)
+	_rain.global_position = focus + Vector3(0, 12, 2)
 
 
 func _on_phase_changed(phase: DayNightCycle.Phase, night_index: int) -> void:
@@ -341,9 +412,118 @@ func _on_phase_changed(phase: DayNightCycle.Phase, night_index: int) -> void:
 				s.stats.add_revive(s.stats.revive_seconds)
 		for spot in world.loot_spots:
 			spot.restock(balance.i("loot.restock_per_day", 2))
-		toast("%d일차 아침. 살아남았다! 건물에 물자가 다시 생겼다" % night_index)
 		sfx.play_ui("dawn", -2.0)
-		_spawn_day_zombies()
+		toast("%d일차 아침. 살아남았다! 건물에 물자가 다시 생겼다" % night_index)
+		_start_day()
+
+
+func _start_day() -> void:
+	_start_goals()
+	_crate_dropped = false
+	if crate and is_instance_valid(crate):
+		crate.queue_free()
+	crate = null
+	_spawn_day_zombies()
+
+
+func _start_goals() -> void:
+	var days: Array = balance.get_value("day_goals", [])
+	var defs: Array = days[mini(cycle.night_index - 1, days.size() - 1)] if not days.is_empty() else []
+	goals = DayGoals.from_defs(defs)
+	goals.goal_completed.connect(_on_goal_completed)
+
+
+func _on_goal_completed(goal: Dictionary) -> void:
+	var reward: Dictionary = goal.get("reward", {})
+	var parts: Array[String] = []
+	for item in reward:
+		stash.add(item, int(reward[item]))
+		for k in int(reward[item]):
+			parts.append(item)
+	sfx.play_ui("revive", -2.0)
+	toast("목표 달성: %s → 보상 %s" % [goal.get("text", ""), Game.items_text(parts)])
+
+
+## A survivor finished one search at [param spot].
+func on_searched(s: Survivor, spot: LootSpot) -> void:
+	var found := spot.search()
+	for item in found:
+		stash.add(item)
+		goals.on_found(item)
+	s.stats.items_found += found.size()
+	sfx.play("pickup", s.global_position, -2.0 if not s.is_bot else -10.0)
+	if spot is SupplyCrate:
+		goals.on_supply_opened()
+		sfx.play_ui("revive")
+		toast("%s: 보급 상자 → %s" % [s.display_name, Game.items_text(found)])
+		if rng.randf() < balance.f("supply_drop.weapon_chance", 1.0):
+			_offer_weapon(s, (spot as SupplyCrate).bonus_weapon)
+		return
+	toast("%s: %s에서 %s" % [s.display_name, spot.label, Game.items_text(found)])
+	var pool: Array = balance.get_value("loot.weapon_pools." + spot.kind, [])
+	if not pool.is_empty() and rng.randf() < balance.f("loot.weapon_chance", 0.0):
+		_offer_weapon(s, str(pool[rng.randi_range(0, pool.size() - 1)]))
+	if rng.randf() < balance.f("loot.ambush_chance", 0.0):
+		var range_arr: Array = balance.get_value("loot.ambush_zombies", [1, 1])
+		var n := rng.randi_range(int(range_arr[0]), int(range_arr[1]))
+		var away := (spot.plane_pos() - s.plane_pos()).normalized()
+		for k in n:
+			var p := spot.plane_pos() + away.rotated(rng.randf_range(-1.0, 1.0)) * rng.randf_range(0.8, 1.6)
+			_spawn_zombie("normal", p, false).alert(s)
+		sfx.play("groan2", World.to3(spot.plane_pos()), 6.0, 0.1)
+		fx.shake(0.15 if s == player else 0.0)
+		toast("%s 안에 좀비가 숨어 있었다!" % spot.label)
+
+
+## Gives weapon [param id] to [param finder] if it is an upgrade, otherwise to
+## the teammate it helps most.
+func _offer_weapon(finder: Survivor, id: String) -> void:
+	if id == "":
+		return
+	var wname := str(balance.dict("weapons." + id).get("name", id))
+	var order: Array[Survivor] = [finder]
+	for s in survivors:
+		if s != finder:
+			order.append(s)
+	for s in order:
+		if s.loadout.offer(id):
+			sfx.play_ui("pickup", 2.0)
+			if s == finder:
+				toast("%s: %s 획득!" % [s.display_name, wname])
+			else:
+				toast("%s: %s을(를) %s에게 넘겼다" % [finder.display_name, wname, s.display_name])
+			return
+	toast("%s을(를) 찾았지만 다들 더 좋은 무기가 있다" % wname)
+
+
+## A survivor killed a zombie.
+func on_kill(_s: Survivor) -> void:
+	if goals:
+		goals.on_kill()
+
+
+## A plank went up (re-checks the board goal).
+func on_barricade_changed() -> void:
+	if goals == null or cycle.phase != DayNightCycle.Phase.DAY:
+		return
+	var least := 99
+	for b in world.barricades:
+		least = mini(least, b.state.planks())
+	goals.on_boarded(least)
+
+
+func _drop_crate() -> void:
+	_crate_dropped = true
+	var data := balance.dict("supply_drop")
+	var p := world.random_open_point(rng, float(data.get("min_distance", 17.0)))
+	crate = SupplyCrate.new()
+	crate.setup_crate(data)
+	add_child(crate)
+	crate.position = World.to3(p)
+	for k in int(data.get("guard_zombies", 4)):
+		_spawn_zombie("normal", p + Vector2.from_angle(rng.randf() * TAU) * rng.randf_range(1.5, 4.0), false)
+	sfx.play_ui("warning", -2.0)
+	alert(str(balance.get_value("alerts.supply", "보급품 투하")))
 
 
 ## Night zombies arrive in hordes of "night_group_size", each from one side.
@@ -356,21 +536,31 @@ func _spawn_wave_zombie(type: String) -> void:
 		toast("%s에서 무리가 몰려온다!" % names[_group_side[group]])
 		var side_pos := [Vector2(world.size.x * 0.5, 0), Vector2(world.size.x * 0.5, world.size.y),
 			Vector2(0, world.size.y * 0.5), Vector2(world.size.x, world.size.y * 0.5)]
-		sfx.play("groan2", side_pos[_group_side[group]].lerp(player.global_position, 0.6), 4.0, 0.1)
+		var toward: Vector2 = (side_pos[_group_side[group]] as Vector2).lerp(player.plane_pos(), 0.6)
+		sfx.play("groan2", World.to3(toward), 4.0, 0.1)
 	_spawn_zombie(type, world.random_edge_point(rng, _group_side[group]), true)
 
 
 func _spawn_day_zombies() -> void:
 	var counts: Array = balance.get_value("day_zombies", [6])
 	var n := int(counts[mini(cycle.night_index - 1, counts.size() - 1)])
-	for _i in n:
-		_spawn_zombie("normal", world.random_open_point(rng, 420.0), false)
+	var clustered := int(round(n * balance.f("day_zombie_cluster_ratio", 0.0)))
+	for i in n:
+		var p: Vector2
+		if i < clustered and not world.loot_spots.is_empty():
+			var spot := world.loot_spots[rng.randi_range(0, world.loot_spots.size() - 1)]
+			p = spot.plane_pos() + Vector2.from_angle(rng.randf() * TAU) * rng.randf_range(2.0, 4.5)
+			if world.is_blocked(p):
+				p = world.random_open_point(rng, 13.0)
+		else:
+			p = world.random_open_point(rng, 13.0)
+		_spawn_zombie("normal", p, false)
 
 
 func _spawn_zombie(type: String, pos: Vector2, aggressive: bool) -> Zombie:
 	var z := Zombie.new()
 	z.setup(self, type)
-	z.position = pos
+	z.position = World.to3(pos)
 	z.aggressive = aggressive
 	z.died.connect(_on_zombie_died)
 	_zombie_layer.add_child(z)
@@ -393,16 +583,15 @@ func _on_survivor_down(s: Survivor) -> void:
 	_end(false)
 
 
-## Adds screen shake for an event at [param pos], fading with distance
-## from the camera.
-func shake_at(pos: Vector2, amount: float) -> void:
-	var d := pos.distance_to(_camera.get_screen_center_position())
-	fx.shake(amount * clampf(1.0 - d / 900.0, 0.0, 1.0))
+## Adds screen shake for an event at [param pos], fading with distance.
+func shake_at(pos: Vector3, amount: float) -> void:
+	var d := World.to2(pos).distance_to(_cam_target)
+	fx.shake(amount * clampf(1.0 - d / 28.0, 0.0, 1.0))
 
 
-## A zombie hit [param s] from direction [param dir].
+## A zombie hit [param s] from plane direction [param dir].
 func on_survivor_hit(s: Survivor, dir: Vector2) -> void:
-	fx.blood(s.global_position, dir, 5, Color("8a1a1a"))
+	fx.blood(s.global_position + Vector3(0, 1.1, 0), World.to3(dir), 6, Color("8a1a1a"))
 	sfx.play("hurt", s.global_position, 0.0 if s == player else -6.0, 0.15)
 	if s == player:
 		fx.shake(0.3)
@@ -411,31 +600,29 @@ func on_survivor_hit(s: Survivor, dir: Vector2) -> void:
 
 ## Called by a screamer: nearby zombies hunt its target, and more arrive.
 func on_scream(z: Zombie) -> void:
-	var r := float(balance.dict("zombies.screamer").get("scream_radius", 500.0))
+	var r := float(balance.dict("zombies.screamer").get("scream_radius", 16.0))
 	for o in zombies:
-		if o != z and o.global_position.distance_to(z.global_position) <= r:
+		if o != z and o.plane_pos().distance_to(z.plane_pos()) <= r:
 			o.alert(z.target)
-	var extra := int(balance.dict("zombies.screamer").get("scream_spawn", 2))
-	for _i in extra:
-		var p := world.random_edge_point(rng)
-		_spawn_zombie("normal", p, true).alert(z.target)
+	for _i in int(balance.dict("zombies.screamer").get("scream_spawn", 2)):
+		_spawn_zombie("normal", world.random_edge_point(rng), true).alert(z.target)
 	toast("비명 좀비가 소리를 질렀다! 좀비가 몰려온다")
 
 
-## A gunshot: zombies within earshot come to the shooter.
+## A gunshot at plane point [param pos]: zombies within earshot come.
 func make_noise(pos: Vector2) -> void:
 	var shooter: Survivor = null
 	for s in survivors:
-		if s.global_position.distance_to(pos) < 1.0:
+		if s.plane_pos().distance_to(pos) < 0.1:
 			shooter = s
 	if shooter == null:
 		return
 	for z in zombies:
-		if z.state == Zombie.State.WANDER and z.global_position.distance_to(pos) <= z.sight * 1.6:
+		if z.state == Zombie.State.WANDER and z.plane_pos().distance_to(pos) <= z.sight * 1.6:
 			z.alert(shooter)
 
 
-## Sets a ping (Q) that bots walk to for a while.
+## Sets a ping (Q) at plane point [param pos] that bots walk to for a while.
 func set_ping(pos: Vector2) -> void:
 	ping_pos = pos
 	ping_time_left = balance.f("bots.ping_follow_seconds", 12.0)
@@ -446,6 +633,12 @@ func set_ping(pos: Vector2) -> void:
 func toast(msg: String) -> void:
 	if _hud:
 		_hud.push_message(msg)
+
+
+## Shows a 재난문자-style alert banner.
+func alert(msg: String) -> void:
+	if _hud and msg != "":
+		_hud.show_alert(msg)
 
 
 ## Formats a list of found items in Korean ("음식 2, 판자 1").
