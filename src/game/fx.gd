@@ -1,38 +1,109 @@
 class_name Fx
-extends Node2D
-## Hit feel: screen shake, hit-stop, blood spray, blood decals, corpses and
-## muzzle flashes. Drawn under the characters (decals) and over them
-## (particles, via the child [member _top] layer).
+extends Node3D
+## Hit feel in 3D: screen shake, hit-stop, blood spray and ground stains,
+## corpses (the zombie's own model left lying down), muzzle flashes, bullet
+## tracers, wood splinters and the screamer's shock ring.
 ##
-## Usage: `game.fx.blood(pos, dir, 8)`, `game.fx.shake(6.0)`,
-## `game.fx.hitstop(0.05)`.
+## Particles and stains are MultiMesh instances in fixed-size ring buffers, so
+## nothing is allocated per hit.
+## Usage: `game.fx.blood(pos, dir, 8)`, `game.fx.shake(0.3)`, `game.fx.hitstop(0.05)`.
 
-const MAX_DECALS := 260
-const MAX_CORPSES := 60
+const MAX_PARTICLES := 400
+const MAX_STAINS := 300
+const MAX_CORPSES := 50
 const CORPSE_SECONDS := 25.0
+const TRACERS := 16
 
 var trauma := 0.0
-var _hitstop := 0.0
-var _particles: Array[Dictionary] = []
-var _decals: Array[Dictionary] = []
-var _corpses: Array[Dictionary] = []
-var _flashes: Array[Dictionary] = []
-var _top: Node2D
-var _rng := RandomNumberGenerator.new()
 ## Engine.time_scale outside hit-stop (smoke runs speed the game up).
 var base_time_scale := 1.0
+var _hitstop := 0.0
+var _rng := RandomNumberGenerator.new()
+
+var _pmm: MultiMesh
+var _p_pos: PackedVector3Array
+var _p_vel: PackedVector3Array
+var _p_life: PackedFloat32Array
+var _p_next := 0
+var _smm: MultiMesh
+var _s_next := 0
+var _corpses: Array[Dictionary] = []
+var _tracers: Array[MeshInstance3D] = []
+var _tracer_life: PackedFloat32Array
+var _t_next := 0
+var _flash: OmniLight3D
+var _flash_life := 0.0
+var _rings: Array[Dictionary] = []
 
 
 func _ready() -> void:
 	_rng.seed = 3
-	_top = Node2D.new()
-	_top.z_index = 10
-	_top.z_as_relative = false
-	_top.draw.connect(_draw_top)
-	add_child(_top)
+	# Flying droplets / splinters.
+	_pmm = MultiMesh.new()
+	_pmm.transform_format = MultiMesh.TRANSFORM_3D
+	_pmm.use_colors = true
+	var pm := BoxMesh.new()
+	pm.size = Vector3(0.05, 0.05, 0.05)
+	_pmm.mesh = pm
+	_pmm.instance_count = MAX_PARTICLES
+	_pmm.visible_instance_count = MAX_PARTICLES
+	var pmi := MultiMeshInstance3D.new()
+	pmi.multimesh = _pmm
+	pmi.material_override = _vertex_color_mat(false)
+	add_child(pmi)
+	_p_pos.resize(MAX_PARTICLES)
+	_p_vel.resize(MAX_PARTICLES)
+	_p_life.resize(MAX_PARTICLES)
+	for k in MAX_PARTICLES:
+		_pmm.set_instance_transform(k, Transform3D(Basis.from_scale(Vector3.ZERO), Vector3.ZERO))
+	# Ground stains.
+	_smm = MultiMesh.new()
+	_smm.transform_format = MultiMesh.TRANSFORM_3D
+	_smm.use_colors = true
+	var sm := CylinderMesh.new()
+	sm.top_radius = 0.5
+	sm.bottom_radius = 0.5
+	sm.height = 0.01
+	sm.radial_segments = 10
+	_smm.mesh = sm
+	_smm.instance_count = MAX_STAINS
+	var smi := MultiMeshInstance3D.new()
+	smi.multimesh = _smm
+	smi.material_override = _vertex_color_mat(false, 0.25)
+	add_child(smi)
+	for k in MAX_STAINS:
+		_smm.set_instance_transform(k, Transform3D(Basis.from_scale(Vector3.ZERO), Vector3.ZERO))
+	# Bullet tracers.
+	var tmat := StandardMaterial3D.new()
+	tmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	tmat.albedo_color = Color(1.0, 0.95, 0.6)
+	for k in TRACERS:
+		var t := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(0.04, 0.04, 1.0)
+		t.mesh = bm
+		t.material_override = tmat
+		t.visible = false
+		add_child(t)
+		_tracers.append(t)
+	_tracer_life.resize(TRACERS)
+	_flash = OmniLight3D.new()
+	_flash.light_color = Color(1.0, 0.8, 0.45)
+	_flash.omni_range = 6.0
+	_flash.light_energy = 0.0
+	add_child(_flash)
 
 
-## Adds screen-shake trauma (0..1 scale is clamped; 0.3 is a solid hit).
+func _vertex_color_mat(unshaded: bool, rough: float = 0.6) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.vertex_color_use_as_albedo = true
+	m.roughness = rough
+	if unshaded:
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	return m
+
+
+## Adds screen-shake trauma (clamped to 1; 0.3 is a solid hit).
 func shake(amount: float) -> void:
 	trauma = clampf(trauma + amount, 0.0, 1.0)
 
@@ -42,48 +113,106 @@ func hitstop(seconds: float) -> void:
 	_hitstop = maxf(_hitstop, seconds)
 
 
-## Current camera offset from shake.
+## Current camera offset (metres) from shake.
 func shake_offset() -> Vector2:
-	var s := trauma * trauma * 14.0
+	var s := trauma * trauma * 0.6
 	return Vector2(_rng.randf_range(-s, s), _rng.randf_range(-s, s))
 
 
-## Sprays [param count] blood droplets from [param pos] along [param dir] and
-## leaves a stain.
-func blood(pos: Vector2, dir: Vector2, count: int, color: Color = Color("6e1414")) -> void:
+func _emit(pos: Vector3, vel: Vector3, life: float, col: Color) -> void:
+	var k := _p_next
+	_p_next = (_p_next + 1) % MAX_PARTICLES
+	_p_pos[k] = pos
+	_p_vel[k] = vel
+	_p_life[k] = life
+	_pmm.set_instance_color(k, col)
+
+
+## Sprays [param count] blood droplets from [param pos] along [param dir].
+func blood(pos: Vector3, dir: Vector3, count: int, col: Color = Color("7a1010")) -> void:
+	var flat := Vector2(dir.x, dir.z).normalized()
 	for k in count:
-		var v := dir.rotated(_rng.randf_range(-0.7, 0.7)) * _rng.randf_range(60.0, 260.0)
-		_particles.append({"p": pos, "v": v, "t": _rng.randf_range(0.25, 0.5), "c": color, "r": _rng.randf_range(1.5, 3.2)})
-	_add_decal(pos + dir * _rng.randf_range(6, 20), _rng.randf_range(5, 11), color.darkened(0.2))
-
-
-## Leaves a body where a zombie died.
-func corpse(pos: Vector2, rot: float, radius: float, color: Color) -> void:
-	_corpses.append({"p": pos, "rot": rot, "r": radius, "c": color, "t": CORPSE_SECONDS})
-	if _corpses.size() > MAX_CORPSES:
-		_corpses.pop_front()
-	for k in 3:
-		_add_decal(pos + Vector2(_rng.randf_range(-14, 14), _rng.randf_range(-14, 14)), _rng.randf_range(8, 16), Color("4a0d0d"))
-	queue_redraw()
-
-
-## Bright flash at a gun muzzle.
-func muzzle(pos: Vector2, dir: Vector2) -> void:
-	_flashes.append({"p": pos + dir * 18.0, "d": dir, "t": 0.06})
+		var d := flat.rotated(_rng.randf_range(-0.8, 0.8)) * _rng.randf_range(1.5, 5.0)
+		_emit(pos, Vector3(d.x, _rng.randf_range(0.5, 3.0), d.y), _rng.randf_range(0.6, 1.2), col)
+	stain(Vector3(pos.x, 0, pos.z) + Vector3(flat.x, 0, flat.y) * _rng.randf_range(0.2, 0.7), _rng.randf_range(0.12, 0.25), col.darkened(0.45))
 
 
 ## Wood splinters (barricade hits).
-func splinters(pos: Vector2, count: int) -> void:
+func splinters(pos: Vector3, count: int) -> void:
 	for k in count:
-		var v := Vector2.from_angle(_rng.randf() * TAU) * _rng.randf_range(40.0, 180.0)
-		_particles.append({"p": pos, "v": v, "t": _rng.randf_range(0.3, 0.6), "c": Color("a0703c"), "r": _rng.randf_range(1.5, 2.5)})
+		var a := _rng.randf() * TAU
+		_emit(pos, Vector3(cos(a) * 2.5, _rng.randf_range(1.0, 3.5), sin(a) * 2.5), _rng.randf_range(0.5, 0.9), Color("a0703c"))
 
 
-func _add_decal(pos: Vector2, r: float, c: Color) -> void:
-	_decals.append({"p": pos, "r": r, "c": Color(c, _rng.randf_range(0.55, 0.85)), "s": _rng.randf_range(0.6, 1.4)})
-	if _decals.size() > MAX_DECALS:
-		_decals.pop_front()
-	queue_redraw()
+## Leaves a flat stain of radius [param r] on the ground at [param pos].
+func stain(pos: Vector3, r: float, col: Color) -> void:
+	var k := _s_next
+	_s_next = (_s_next + 1) % MAX_STAINS
+	var sx := r * _rng.randf_range(0.7, 1.4) * 2.0
+	var b := Basis(Vector3.UP, _rng.randf() * TAU).scaled(Vector3(sx, 1.0, r * 2.0))
+	_smm.set_instance_transform(k, Transform3D(b, Vector3(pos.x, 0.04 + k * 0.00002, pos.z)))
+	_smm.set_instance_color(k, Color(col, _rng.randf_range(0.7, 0.95)))
+
+
+## Keeps zombie [param z]'s model lying on the ground, knocked along [param dir].
+func corpse(z: Zombie, dir: Vector3) -> void:
+	var rig: Node3D = z.get("_rig")
+	if rig == null:
+		return
+	var at := z.global_position
+	for mi in rig.find_children("*", "MeshInstance3D", true, false):
+		(mi as MeshInstance3D).material_overlay = null
+	rig.reparent(self, false)
+	rig.position = at
+	var yaw := atan2(dir.x, dir.z)
+	rig.rotation = Vector3(PI / 2 * 0.98, yaw + PI, 0)
+	rig.position.y = 0.15
+	_corpses.append({"node": rig, "t": CORPSE_SECONDS})
+	if _corpses.size() > MAX_CORPSES:
+		var old: Dictionary = _corpses.pop_front()
+		(old["node"] as Node).queue_free()
+	for k in 3:
+		stain(at + Vector3(_rng.randf_range(-0.5, 0.5), 0, _rng.randf_range(-0.5, 0.5)), _rng.randf_range(0.2, 0.35), Color("3a0808"))
+
+
+## Bright flash at a gun muzzle.
+func muzzle(pos: Vector3, _dir: Vector3) -> void:
+	_flash.global_position = pos
+	_flash.light_energy = 6.0
+	_flash_life = 0.06
+	for k in 4:
+		_emit(pos, Vector3(_rng.randf_range(-1, 1), _rng.randf_range(0, 1), _rng.randf_range(-1, 1)), 0.08, Color(1, 0.85, 0.4))
+
+
+## A bullet tracer from [param from] to [param to].
+func tracer(from: Vector3, to: Vector3) -> void:
+	var t := _tracers[_t_next]
+	_tracer_life[_t_next] = 0.06
+	_t_next = (_t_next + 1) % TRACERS
+	var len := from.distance_to(to)
+	if len < 0.05:
+		return
+	t.visible = true
+	t.global_position = (from + to) * 0.5
+	t.look_at_from_position(t.global_position, to, Vector3.UP)
+	t.scale = Vector3(1, 1, len)
+
+
+## Expanding shock ring for a screamer.
+func scream_ring(pos: Vector3) -> void:
+	var mi := MeshInstance3D.new()
+	var tm := TorusMesh.new()
+	tm.inner_radius = 0.9
+	tm.outer_radius = 1.0
+	mi.mesh = tm
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.albedo_color = Color(0.95, 0.5, 0.95, 0.8)
+	mi.material_override = m
+	add_child(mi)
+	mi.global_position = pos + Vector3(0, 0.3, 0)
+	_rings.append({"node": mi, "mat": m, "t": 0.0})
 
 
 func _process(delta: float) -> void:
@@ -93,52 +222,38 @@ func _process(delta: float) -> void:
 		_hitstop -= real
 		Engine.time_scale = 0.05 * base_time_scale if _hitstop > 0.0 else base_time_scale
 	trauma = maxf(trauma - delta * 1.8, 0.0)
-	for p in _particles:
-		p["t"] = float(p["t"]) - delta
-		p["p"] = (p["p"] as Vector2) + (p["v"] as Vector2) * delta
-		p["v"] = (p["v"] as Vector2) * (1.0 - 6.0 * delta)
-		if float(p["t"]) <= 0.0:
-			_add_decal(p["p"], float(p["r"]) * 0.8, p["c"])
-	_particles = _particles.filter(func(p: Dictionary) -> bool: return float(p["t"]) > 0.0)
-	for f in _flashes:
-		f["t"] = float(f["t"]) - delta
-	_flashes = _flashes.filter(func(f: Dictionary) -> bool: return float(f["t"]) > 0.0)
-	var fade := false
+	for k in MAX_PARTICLES:
+		if _p_life[k] <= 0.0:
+			continue
+		_p_life[k] -= delta
+		var v := _p_vel[k] + Vector3(0, -12.0 * delta, 0)
+		var p := _p_pos[k] + v * delta
+		if p.y <= 0.03:
+			p.y = 0.03
+			v = Vector3.ZERO
+		_p_vel[k] = v
+		_p_pos[k] = p
+		var s := 1.0 if _p_life[k] > 0.0 else 0.0
+		_pmm.set_instance_transform(k, Transform3D(Basis.from_scale(Vector3.ONE * s), p))
+	for k in TRACERS:
+		if _tracer_life[k] > 0.0:
+			_tracer_life[k] -= delta
+			if _tracer_life[k] <= 0.0:
+				_tracers[k].visible = false
+	if _flash_life > 0.0:
+		_flash_life -= delta
+		if _flash_life <= 0.0:
+			_flash.light_energy = 0.0
 	for c in _corpses:
 		c["t"] = float(c["t"]) - delta
-		fade = fade or float(c["t"]) < 3.0
-	if fade:
-		_corpses = _corpses.filter(func(c: Dictionary) -> bool: return float(c["t"]) > 0.0)
-		queue_redraw()
-	_top.queue_redraw()
-
-
-func _draw() -> void:
-	for d in _decals:
-		var p: Vector2 = d["p"]
-		draw_set_transform(p, 0.0, Vector2(float(d["s"]), 1.0 / float(d["s"])))
-		draw_circle(Vector2.ZERO, float(d["r"]), d["c"])
-	draw_set_transform(Vector2.ZERO)
-	for c in _corpses:
-		var a := clampf(float(c["t"]) / 3.0, 0.0, 1.0)
-		var col: Color = (c["c"] as Color).darkened(0.55).lerp(Color("3a3430"), 0.4)
-		col.a = a * 0.8
-		var r := float(c["r"])
-		draw_set_transform(c["p"], float(c["rot"]), Vector2.ONE)
-		draw_circle(Vector2.ZERO, r * 1.05, Color(0.08, 0.06, 0.05, a * 0.8))
-		draw_circle(Vector2.ZERO, r, col)
-		draw_line(Vector2(0, -r * 0.6), Vector2(r * 1.7, -r * 1.1), col, 4.0)
-		draw_line(Vector2(0, r * 0.6), Vector2(-r * 0.4, r * 1.8), col, 4.0)
-		draw_circle(Vector2(r * 1.2, 0), r * 0.5, col.darkened(0.2))
-	draw_set_transform(Vector2.ZERO)
-
-
-func _draw_top() -> void:
-	for p in _particles:
-		_top.draw_circle(p["p"], float(p["r"]), p["c"])
-	for f in _flashes:
-		var pos: Vector2 = f["p"]
-		var d: Vector2 = f["d"]
-		_top.draw_circle(pos, 9.0, Color(1.0, 0.85, 0.4, 0.9))
-		_top.draw_line(pos, pos + d * 22.0, Color(1.0, 0.95, 0.7), 4.0)
-		_top.draw_circle(pos, 4.0, Color.WHITE)
+		if float(c["t"]) < 2.0:
+			(c["node"] as Node3D).position.y = 0.15 - (2.0 - float(c["t"])) * 0.3
+	while not _corpses.is_empty() and float(_corpses[0]["t"]) <= 0.0:
+		(_corpses.pop_front()["node"] as Node).queue_free()
+	for r in _rings:
+		r["t"] = float(r["t"]) + delta
+		var k2 := float(r["t"]) / 0.7
+		(r["node"] as Node3D).scale = Vector3.ONE * (1.0 + k2 * 12.0)
+		(r["mat"] as StandardMaterial3D).albedo_color.a = maxf(0.8 * (1.0 - k2), 0.0)
+	while not _rings.is_empty() and float(_rings[0]["t"]) >= 0.7:
+		(_rings.pop_front()["node"] as Node).queue_free()

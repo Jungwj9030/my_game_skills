@@ -1,5 +1,5 @@
 {
-  "_note": "모든 게임 수치. 플레이 후 여기만 고치면 됩니다. 시간 단위는 초, 거리 단위는 픽셀.",
+  "_note": "모든 게임 수치. 시간 단위는 초, 거리 단위는 미터(3D 1칸 = 1m). 플레이 후 여기만 고치면 됩니다.",
   "cycle": {
     "day_seconds": 130.0,
     "dusk_warning_seconds": 30.0,
@@ -11,14 +11,14 @@
     "max_hunger": 100.0,
     "hunger_per_second": 0.35,
     "starving_damage_per_second": 1.5,
-    "move_speed": 165.0,
+    "move_speed": 5.156,
     "revive_seconds": 3.0,
     "revive_hp_ratio": 0.4,
     "search_seconds": 1.6,
     "repair_seconds": 1.2,
     "food_hunger": 45.0,
     "med_heal": 50.0,
-    "interact_range": 48.0
+    "interact_range": 1.5
   },
   "weapons": {
     "bat": {
@@ -26,7 +26,7 @@
       "slot": "melee",
       "tier": 1,
       "damage": 34.0,
-      "range": 52.0,
+      "range": 1.625,
       "arc_degrees": 110.0,
       "cooldown": 0.45,
       "color": "c9a26b"
@@ -35,8 +35,8 @@
       "name": "쇠파이프",
       "slot": "melee",
       "tier": 2,
-      "damage": 50.0,
-      "range": 58.0,
+      "damage": 46.0,
+      "range": 1.812,
       "arc_degrees": 105.0,
       "cooldown": 0.5,
       "color": "9aa3ad"
@@ -45,8 +45,8 @@
       "name": "소방도끼",
       "slot": "melee",
       "tier": 3,
-      "damage": 90.0,
-      "range": 62.0,
+      "damage": 80.0,
+      "range": 1.938,
       "arc_degrees": 130.0,
       "cooldown": 0.72,
       "color": "d0402a"
@@ -56,7 +56,7 @@
       "slot": "gun",
       "tier": 1,
       "damage": 40.0,
-      "range": 520.0,
+      "range": 16.25,
       "cooldown": 0.32,
       "pellets": 1,
       "spread_degrees": 0.0
@@ -65,9 +65,9 @@
       "name": "산탄총",
       "slot": "gun",
       "tier": 2,
-      "damage": 24.0,
-      "range": 330.0,
-      "cooldown": 0.8,
+      "damage": 17.0,
+      "range": 10.312,
+      "cooldown": 0.95,
       "pellets": 6,
       "spread_degrees": 26.0
     }
@@ -110,7 +110,7 @@
     },
     "searches_per_spot": 3,
     "restock_per_day": 2,
-    "weapon_chance": 0.14,
+    "weapon_chance": 0.07,
     "weapon_pools": {
       "convenience": [
         "pipe"
@@ -136,44 +136,44 @@
   "zombies": {
     "normal": {
       "hp": 60.0,
-      "speed": 55.0,
+      "speed": 1.719,
       "damage": 10.0,
       "barricade_damage": 6.0,
       "attack_cooldown": 1.0,
-      "sight": 260.0,
-      "radius": 11.0,
+      "sight": 8.125,
+      "radius": 0.344,
       "color": "6f8f66"
     },
     "runner": {
       "hp": 45.0,
-      "speed": 135.0,
+      "speed": 4.219,
       "damage": 8.0,
       "barricade_damage": 4.0,
       "attack_cooldown": 0.7,
-      "sight": 340.0,
-      "radius": 10.0,
+      "sight": 10.625,
+      "radius": 0.312,
       "color": "9aa36a"
     },
     "brute": {
       "hp": 260.0,
-      "speed": 45.0,
+      "speed": 1.406,
       "damage": 24.0,
       "barricade_damage": 40.0,
       "attack_cooldown": 1.4,
-      "sight": 240.0,
-      "radius": 17.0,
+      "sight": 7.5,
+      "radius": 0.531,
       "color": "566b52"
     },
     "screamer": {
       "hp": 50.0,
-      "speed": 70.0,
+      "speed": 2.188,
       "damage": 5.0,
       "barricade_damage": 3.0,
       "attack_cooldown": 1.0,
-      "sight": 320.0,
-      "radius": 11.0,
+      "sight": 10.0,
+      "radius": 0.344,
       "color": "8d7a9c",
-      "scream_radius": 520.0,
+      "scream_radius": 16.25,
       "scream_cooldown": 9.0,
       "scream_spawn": 2
     }
@@ -185,21 +185,21 @@
   ],
   "nights": [
     {
-      "normal": 28,
-      "runner": 4,
+      "normal": 30,
+      "runner": 6,
       "brute": 0,
       "screamer": 0
     },
     {
-      "normal": 30,
-      "runner": 14,
-      "brute": 2,
+      "normal": 34,
+      "runner": 16,
+      "brute": 3,
       "screamer": 1
     },
     {
-      "normal": 40,
-      "runner": 20,
-      "brute": 6,
+      "normal": 44,
+      "runner": 22,
+      "brute": 7,
       "screamer": 5
     }
   ],
@@ -218,7 +218,7 @@
   "supply_drop": {
     "at_day_progress": 0.3,
     "guard_zombies": 6,
-    "min_distance": 550.0,
+    "min_distance": 17.188,
     "search_seconds": 2.5,
     "contents": {
       "ammo": 8,
@@ -226,7 +226,8 @@
       "med": 2,
       "food": 2
     },
-    "weapon": "shotgun"
+    "weapon": "shotgun",
+    "weapon_chance": 0.4
   },
   "day_goals": [
     [

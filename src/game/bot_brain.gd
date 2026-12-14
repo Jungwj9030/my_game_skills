@@ -38,25 +38,25 @@ func update(s: Survivor, delta: float) -> void:
 	s.want_attack = false
 	s.move_dir = Vector2.ZERO
 	if _fight and is_instance_valid(_fight):
-		var to := _fight.global_position - s.global_position
+		var to := _fight.plane_pos() - s.plane_pos()
 		var err := deg_to_rad(g.balance.f("bots.aim_error_degrees", 10.0))
 		s.aim_dir = to.normalized().rotated(_rng.randf_range(-err, err))
-		var bat_reach := g.balance.f("weapons.bat.range", 50.0) + _fight.radius
-		if to.length() <= bat_reach:
-			s.set_weapon("bat")
+		var reach := s.weapon_stat("range", "melee", 1.6) + _fight.radius
+		if to.length() <= reach:
+			s.set_weapon("melee")
 			s.want_attack = true
-		elif _may_shoot(g) and to.length() <= g.balance.f("weapons.pistol.range", 500.0) * 0.7:
-			s.set_weapon("pistol")
+		elif _may_shoot(g) and to.length() <= s.weapon_stat("range", "gun", 15.0) * 0.7:
+			s.set_weapon("gun")
 			s.want_attack = true
-		elif not g.world.is_inside(s.global_position) or g.world.is_inside(_fight.global_position):
-			s.set_weapon("bat")
+		elif not g.world.is_inside(s.plane_pos()) or g.world.is_inside(_fight.plane_pos()):
+			s.set_weapon("melee")
 			s.move_dir = to.normalized()
 		return
 	if _interact:
 		return
-	if s.global_position.distance_to(_goal) > 10.0:
-		var wp := g.world.next_waypoint(s.global_position, _goal)
-		s.move_dir = s.global_position.direction_to(wp)
+	if s.plane_pos().distance_to(_goal) > 0.3:
+		var wp := g.world.next_waypoint(s.plane_pos(), _goal)
+		s.move_dir = s.plane_pos().direction_to(wp)
 		s.aim_dir = s.move_dir
 
 
@@ -67,8 +67,8 @@ func _decide(s: Survivor) -> void:
 	# 1. Revive.
 	var downed := _nearest_downed(s)
 	if downed:
-		_goal = downed.global_position
-		_interact = s.global_position.distance_to(downed.global_position) <= g.balance.f("survivor.interact_range", 48.0)
+		_goal = downed.plane_pos()
+		_interact = s.plane_pos().distance_to(downed.plane_pos()) <= g.balance.f("survivor.interact_range", 48.0)
 		return
 	# 2. Self-care.
 	if s.stats.hunger < g.balance.f("bots.eat_below_hunger", 35.0):
@@ -78,8 +78,8 @@ func _decide(s: Survivor) -> void:
 	# 3. Fight.
 	var z := _nearest_zombie(s)
 	if z:
-		var d := s.global_position.distance_to(z.global_position)
-		var engage := g.balance.f("weapons.pistol.range", 500.0) * 0.6 if _may_shoot(g) else 140.0
+		var d := s.plane_pos().distance_to(z.plane_pos())
+		var engage := s.weapon_stat("range", "gun", 15.0) * 0.6 if _may_shoot(g) else 4.5
 		if d <= engage:
 			_fight = z
 			return
@@ -94,8 +94,8 @@ func _decide(s: Survivor) -> void:
 			_release_spot()
 			_spot = _claim_spot(s)
 		if _spot:
-			_goal = _spot.global_position
-			_interact = s.global_position.distance_to(_spot.global_position) <= g.balance.f("survivor.interact_range", 48.0) * 0.8
+			_goal = _spot.plane_pos()
+			_interact = s.plane_pos().distance_to(_spot.plane_pos()) <= g.balance.f("survivor.interact_range", 48.0) * 0.8
 			return
 		_goal = g.world.safehouse_rect.get_center()
 		return
@@ -107,11 +107,11 @@ func _decide(s: Survivor) -> void:
 				worst = b
 	if worst:
 		_goal = worst.inner_point()
-		_interact = worst.rect.grow(g.balance.f("survivor.interact_range", 48.0) * 0.8).has_point(s.global_position)
+		_interact = worst.rect.grow(g.balance.f("survivor.interact_range", 48.0) * 0.8).has_point(s.plane_pos())
 		return
 	if _guard == null:
 		_guard = g.world.barricades[s.index % g.world.barricades.size()]
-	_goal = _guard.inner_point() - _guard.normal * 30.0
+	_goal = _guard.inner_point() - _guard.normal * 0.9
 
 
 ## Bots save ammo for the night: in daylight they shoot only above the reserve.
@@ -124,10 +124,10 @@ func _may_shoot(g: Game) -> bool:
 
 func _nearest_downed(s: Survivor) -> Survivor:
 	var best: Survivor = null
-	var best_d := 900.0
+	var best_d := 28.0
 	for o in s.game.survivors:
 		if o != s and o.stats.is_downed:
-			var d := s.global_position.distance_to(o.global_position)
+			var d := s.plane_pos().distance_to(o.plane_pos())
 			if d < best_d:
 				best_d = d
 				best = o
@@ -138,7 +138,7 @@ func _nearest_zombie(s: Survivor) -> Zombie:
 	var best: Zombie = null
 	var best_d := INF
 	for z in s.game.zombies:
-		var d := s.global_position.distance_squared_to(z.global_position)
+		var d := s.plane_pos().distance_squared_to(z.plane_pos())
 		if d < best_d:
 			best_d = d
 			best = z
@@ -148,10 +148,10 @@ func _nearest_zombie(s: Survivor) -> Zombie:
 func _claim_spot(s: Survivor) -> LootSpot:
 	var best: LootSpot = null
 	var best_d := INF
-	for spot in s.game.world.loot_spots:
+	for spot in s.game.all_loot_spots():
 		if not spot.has_loot() or (spot.claimed_by != null and spot.claimed_by != s):
 			continue
-		var d := s.global_position.distance_to(spot.global_position)
+		var d := s.plane_pos().distance_to(spot.plane_pos())
 		if d < best_d:
 			best_d = d
 			best = spot

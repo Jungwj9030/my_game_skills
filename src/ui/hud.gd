@@ -13,6 +13,8 @@ var _canvas: Control
 var _messages: Array[Dictionary] = []
 var _paused := false
 var _results := false
+var _alert_text := ""
+var _alert_t := 0.0
 
 
 func _ready() -> void:
@@ -36,12 +38,19 @@ func set_paused(p: bool) -> void:
 	_paused = p
 
 
+## Shows a 재난문자-style banner for a few seconds.
+func show_alert(msg: String) -> void:
+	_alert_text = msg
+	_alert_t = 7.0
+
+
 ## Shows the result screen.
 func show_results(_won: bool) -> void:
 	_results = true
 
 
 func _process(delta: float) -> void:
+	_alert_t = maxf(_alert_t - delta / maxf(Engine.time_scale, 0.001), 0.0)
 	for m in _messages:
 		m["t"] = float(m["t"]) - delta
 	_messages = _messages.filter(func(m: Dictionary) -> bool: return float(m["t"]) > 0.0)
@@ -97,8 +106,15 @@ func _draw_hud() -> void:
 	var stash_line := "음식 %d   약 %d   판자 %d   탄약 %d" % [st.count("food"), st.count("med"), st.count("planks"), st.count("ammo")]
 	_canvas.draw_rect(Rect2(10, vs.y - 78, 420, 68), Color(0, 0, 0, 0.45))
 	_text(Vector2(22, vs.y - 50), stash_line, 18)
-	var weapon := "방망이 [1]" if game.player.weapon == "bat" else "권총 [2]"
-	_text(Vector2(22, vs.y - 22), "무기: %s   F 먹기 · H 약 · Q 핑 · Esc 일시정지" % weapon, 14, Color(1, 1, 1, 0.8))
+	var lo := game.player.loadout
+	var melee := "[1] " + lo.display_name("melee")
+	var gun := "[2] " + lo.display_name("gun")
+	var wtext := ("▶%s   %s" if game.player.weapon == "melee" else "%s   ▶%s") % [melee, gun]
+	_text(Vector2(22, vs.y - 22), "%s   F 먹기 · H 약 · Q 핑 · Esc" % wtext, 14, Color(1, 1, 1, 0.85))
+	_draw_goals(Vector2(10, y + 30))
+	_draw_crate_arrow(vs)
+	if _alert_t > 0.0:
+		_draw_alert(vs)
 	# Barricades.
 	var bx := vs.x - 230
 	_canvas.draw_rect(Rect2(bx - 10, 14, 230, 30 + 22 * game.world.barricades.size()), Color(0, 0, 0, 0.45))
@@ -114,6 +130,9 @@ func _draw_hud() -> void:
 		var prompt := p.interact_label()
 		if prompt != "":
 			_text(Vector2(0, vs.y * 0.5 + 90), prompt, 18, Color("f2d14b"), vs.x, HORIZONTAL_ALIGNMENT_CENTER)
+		var ratio := p.interact_ratio()
+		if ratio > 0.0:
+			_bar(Rect2(vs.x * 0.5 - 90, vs.y * 0.5 + 100, 180, 10), ratio, Color("f2d14b"))
 	elif p.stats.is_downed and not game.ended:
 		_text(Vector2(0, vs.y * 0.5 + 90), "쓰러졌다! 동료가 살려주기를 기다려라", 20, Color("ff6b6b"), vs.x, HORIZONTAL_ALIGNMENT_CENTER)
 	# Messages.
@@ -132,6 +151,54 @@ func _draw_hud() -> void:
 			_text(Vector2(0, vs.y * 0.4 + 50 + k * 30), help[k], 18, Color(1, 1, 1, 0.85), vs.x, HORIZONTAL_ALIGNMENT_CENTER)
 	if _results:
 		_draw_results(vs)
+
+
+func _draw_goals(at: Vector2) -> void:
+	if game.goals == null or game.cycle.phase != DayNightCycle.Phase.DAY:
+		return
+	var list := game.goals.goals
+	_canvas.draw_rect(Rect2(at, Vector2(300, 30 + 22 * list.size())), Color(0, 0, 0, 0.45))
+	_text(at + Vector2(10, 21), "오늘의 목표 (%d/%d)" % [game.goals.done_count(), list.size()], 16, Color("f2d14b"))
+	var gy := at.y + 44
+	for g in list:
+		var done: bool = g["done"]
+		var count := int(g.get("count", 1))
+		var prog := "" if done or count <= 1 or g["kind"] == "board" else " %d/%d" % [int(g["progress"]), count]
+		_text(Vector2(at.x + 10, gy), ("✔ " if done else "□ ") + str(g.get("text", "")) + prog, 14,
+			Color(0.6, 1.0, 0.6, 0.9) if done else Color(1, 1, 1, 0.9))
+		gy += 22
+
+
+func _draw_crate_arrow(vs: Vector2) -> void:
+	var c := game.crate
+	if c == null or not is_instance_valid(c) or not c.has_loot():
+		return
+	var cam := game.camera
+	var world_pos := c.global_position + Vector3(0, 1, 0)
+	var sp := cam.unproject_position(world_pos)
+	var on_screen := not cam.is_position_behind(world_pos) and Rect2(Vector2(40, 40), vs - Vector2(80, 80)).has_point(sp)
+	var d := game.player.plane_pos().distance_to(c.plane_pos())
+	if on_screen:
+		_text(sp + Vector2(-60, -40), "보급 상자 %dm" % int(d), 15, Color("ff8a70"), 120, HORIZONTAL_ALIGNMENT_CENTER)
+		return
+	var center := vs * 0.5
+	var dir := (sp - center).normalized()
+	var edge := center + dir * minf(vs.x * 0.45, vs.y * 0.42) / maxf(absf(dir.x) * 0.9, absf(dir.y)) * 0.9
+	edge = edge.clamp(Vector2(50, 50), vs - Vector2(50, 50))
+	var a := dir.angle()
+	var pts := PackedVector2Array([edge + Vector2.from_angle(a) * 18, edge + Vector2.from_angle(a + 2.5) * 14, edge + Vector2.from_angle(a - 2.5) * 14])
+	_canvas.draw_colored_polygon(pts, Color("ff5a40"))
+	_text(edge + Vector2(-60, 34), "보급 상자 %dm" % int(d), 14, Color("ff8a70"), 120, HORIZONTAL_ALIGNMENT_CENTER)
+
+
+func _draw_alert(vs: Vector2) -> void:
+	var a := clampf(_alert_t, 0.0, 1.0)
+	var w := minf(760.0, vs.x - 40)
+	var r := Rect2(Vector2(vs.x * 0.5 - w * 0.5, 84), Vector2(w, 64))
+	_canvas.draw_rect(r, Color(0.08, 0.08, 0.1, 0.88 * a))
+	_canvas.draw_rect(Rect2(r.position, Vector2(6, r.size.y)), Color(0.9, 0.2, 0.2, a))
+	_text(r.position + Vector2(18, 22), "긴급재난문자", 14, Color(1, 0.45, 0.4, a))
+	_text(r.position + Vector2(18, 48), _alert_text, 15, Color(1, 1, 1, a), w - 30)
 
 
 func _draw_results(vs: Vector2) -> void:
