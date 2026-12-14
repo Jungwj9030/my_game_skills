@@ -1,0 +1,303 @@
+class_name Survivor
+extends CharacterBody2D
+## One of the four survivors. Human and bot survivors are the same node; only
+## the controller differs ([PlayerController] or [BotBrain]).
+##
+## Controllers write intent each frame ([member move_dir], [member aim_dir],
+## [member want_attack], [member want_interact]); the survivor applies it.
+## This split is deliberate: the future listen-server build replaces the
+## controller with networked input without touching this script.
+## Design: design/game-brief.md (Core loop, Features).
+
+signal went_down(survivor: Survivor)
+signal stood_up(survivor: Survivor)
+
+var display_name := ""
+var vest_color := Color.RED
+var is_bot := false
+var index := 0
+var game: Game
+var stats: SurvivorStats
+var controller: RefCounted
+
+# Intent written by the controller.
+var move_dir := Vector2.ZERO
+var aim_dir := Vector2.RIGHT
+var want_attack := false
+var want_interact := false
+
+var weapon := "bat"
+var _cooldown := 0.0
+var _speed := 160.0
+var _interact_range := 48.0
+var _interact_target: Object = null
+var _interact_kind := ""
+var _interact_progress := 0.0
+var _tracer_to := Vector2.ZERO
+var _tracer_time := 0.0
+var _swing_time := 0.0
+var _light: PointLight2D
+
+static var _cone_texture: Texture2D
+
+
+## Configures the survivor. Call before adding to the tree.
+func setup(p_game: Game, p_index: int, p_name: String, p_color: Color, p_is_bot: bool) -> void:
+	game = p_game
+	index = p_index
+	display_name = p_name
+	vest_color = p_color
+	is_bot = p_is_bot
+	stats = SurvivorStats.from_balance(game.balance)
+	_speed = game.balance.f("survivor.move_speed", 160.0)
+	_interact_range = game.balance.f("survivor.interact_range", 48.0)
+	collision_layer = World.LAYER_SURVIVOR
+	collision_mask = World.LAYER_WALL
+	var shape := CollisionShape2D.new()
+	var circle := CircleShape2D.new()
+	circle.radius = 11.0
+	shape.shape = circle
+	add_child(shape)
+	_light = PointLight2D.new()
+	_light.texture = _get_cone_texture()
+	_light.texture_scale = 1.0
+	_light.offset = Vector2(150, 0)
+	_light.energy = 0.0
+	_light.color = Color("fff2c8")
+	add_child(_light)
+	stats.downed.connect(func() -> void: went_down.emit(self))
+	stats.revived.connect(func() -> void: stood_up.emit(self))
+
+
+static func _get_cone_texture() -> Texture2D:
+	if _cone_texture:
+		return _cone_texture
+	var img := Image.create(320, 220, false, Image.FORMAT_RGBA8)
+	for y in 220:
+		for x in 320:
+			# Cone pointing +x from the left-centre of the image.
+			var p := Vector2(x, y - 110)
+			var ang := absf(p.angle())
+			var d := p.length()
+			var a := 0.0
+			if ang < 0.42 and d < 320:
+				a = (1.0 - d / 320.0) * clampf((0.42 - ang) / 0.15, 0.0, 1.0)
+			a = maxf(a, clampf(1.0 - d / 60.0, 0.0, 1.0) * 0.6)
+			img.set_pixel(x, y, Color(1, 1, 1, a))
+	_cone_texture = ImageTexture.create_from_image(img)
+	return _cone_texture
+
+
+## Name and kind of what holding interact would act on now ("" if nothing).
+func interact_label() -> String:
+	var t := _find_interact_target()
+	match t.get("kind", ""):
+		"revive": return "E 길게: %s 살리기" % (t["node"] as Survivor).display_name
+		"repair": return "E 길게: %s 판자 막기 (판자 %d개)" % [(t["node"] as Barricade).label, game.stash.count("planks")]
+		"search": return "E 길게: %s 뒤지기 (남은 %d번)" % [(t["node"] as LootSpot).label, (t["node"] as LootSpot).searches_left]
+	return ""
+
+
+## 0..1 progress of the current hold-interact.
+func interact_ratio() -> float:
+	match _interact_kind:
+		"revive": return (_interact_target as Survivor).stats.revive_progress / stats.revive_seconds
+		"repair": return _interact_progress / game.balance.f("survivor.repair_seconds", 1.2)
+		"search": return _interact_progress / game.balance.f("survivor.search_seconds", 1.6)
+	return 0.0
+
+
+## Sets night lighting: the flashlight is on at night.
+func set_flashlight(on: bool) -> void:
+	_light.energy = 0.65 if on else 0.0
+
+
+func _physics_process(delta: float) -> void:
+	if game == null or game.ended:
+		return
+	stats.tick(delta)
+	_cooldown = maxf(_cooldown - delta, 0.0)
+	_tracer_time = maxf(_tracer_time - delta, 0.0)
+	_swing_time = maxf(_swing_time - delta, 0.0)
+	if stats.is_downed:
+		velocity = Vector2.ZERO
+		_clear_interact()
+		queue_redraw()
+		return
+	if controller:
+		controller.call("update", self, delta)
+	if aim_dir.length_squared() > 0.0:
+		_light.rotation = aim_dir.angle()
+	var interacting := want_interact and _handle_interact(delta)
+	if not want_interact:
+		_clear_interact()
+	velocity = Vector2.ZERO if interacting else move_dir.limit_length(1.0) * _speed
+	move_and_slide()
+	if want_attack and _cooldown <= 0.0 and not interacting:
+		_attack()
+	queue_redraw()
+
+
+func _find_interact_target() -> Dictionary:
+	var r2 := _interact_range * _interact_range
+	for s in game.survivors:
+		if s != self and s.stats.is_downed and global_position.distance_squared_to(s.global_position) <= r2 * 1.2:
+			return {"kind": "revive", "node": s}
+	if game.stash.count("planks") > 0:
+		for b in game.world.barricades:
+			if b.state.can_repair() and b.rect.grow(_interact_range).has_point(global_position):
+				return {"kind": "repair", "node": b}
+	for spot in game.world.loot_spots:
+		if spot.has_loot() and global_position.distance_squared_to(spot.global_position) <= r2:
+			return {"kind": "search", "node": spot}
+	return {}
+
+
+func _handle_interact(delta: float) -> bool:
+	var t := _find_interact_target()
+	if t.is_empty():
+		_clear_interact()
+		return false
+	if t["node"] != _interact_target:
+		_clear_interact()
+		_interact_target = t["node"]
+		_interact_kind = t["kind"]
+	match _interact_kind:
+		"revive":
+			var other := _interact_target as Survivor
+			if other.stats.add_revive(delta):
+				stats.revives_given += 1
+				game.toast("%s → %s 부활!" % [display_name, other.display_name])
+				_clear_interact()
+		"repair":
+			_interact_progress += delta
+			if _interact_progress >= game.balance.f("survivor.repair_seconds", 1.2):
+				_interact_progress = 0.0
+				var b := _interact_target as Barricade
+				if b.state.can_repair() and game.stash.take("planks"):
+					b.state.add_plank()
+		"search":
+			_interact_progress += delta
+			if _interact_progress >= game.balance.f("survivor.search_seconds", 1.6):
+				_interact_progress = 0.0
+				var spot := _interact_target as LootSpot
+				var found := spot.search()
+				for item in found:
+					game.stash.add(item)
+				stats.items_found += found.size()
+				game.toast("%s: %s에서 %s" % [display_name, spot.label, Game.items_text(found)])
+	return true
+
+
+func _clear_interact() -> void:
+	if _interact_kind == "revive" and _interact_target:
+		(_interact_target as Survivor).stats.reset_revive()
+	_interact_target = null
+	_interact_kind = ""
+	_interact_progress = 0.0
+
+
+## Eats one food from the stash. Returns true if eaten.
+func eat() -> bool:
+	if stats.is_downed or stats.hunger >= stats.max_hunger - 5.0:
+		return false
+	if game.stash.take("food"):
+		stats.eat(game.balance.f("survivor.food_hunger", 45.0))
+		return true
+	return false
+
+
+## Uses one med from the stash. Returns true if used.
+func use_med() -> bool:
+	if stats.is_downed or stats.hp >= stats.max_hp - 5.0:
+		return false
+	if game.stash.take("med"):
+		stats.heal(game.balance.f("survivor.med_heal", 50.0))
+		return true
+	return false
+
+
+## Switches weapon ("bat" or "pistol").
+func set_weapon(w: String) -> void:
+	weapon = w
+
+
+func _damage_mul() -> float:
+	return game.balance.f("bots.damage_multiplier", 1.0) if is_bot else 1.0
+
+
+func _attack() -> void:
+	var wb := "weapons." + weapon
+	_cooldown = game.balance.f(wb + ".cooldown", 0.4)
+	var dmg := game.balance.f(wb + ".damage", 30.0) * _damage_mul()
+	var dir := aim_dir.normalized()
+	if weapon == "pistol":
+		if not game.stash.take("ammo"):
+			weapon = "bat"
+			if not is_bot:
+				game.toast("탄약이 없다! 방망이로 바꿈")
+			return
+		var rng := game.balance.f(wb + ".range", 500.0)
+		var end := global_position + dir * rng
+		var space := get_world_2d().direct_space_state
+		var q := PhysicsRayQueryParameters2D.create(global_position, end, World.LAYER_WALL)
+		var hit := space.intersect_ray(q)
+		if not hit.is_empty():
+			end = hit["position"]
+		var best: Zombie = null
+		var best_t := INF
+		for z in game.zombies:
+			var closest := Geometry2D.get_closest_point_to_segment(z.global_position, global_position, end)
+			if closest.distance_to(z.global_position) <= z.radius + 3.0:
+				var t := global_position.distance_to(closest)
+				if t < best_t:
+					best_t = t
+					best = z
+		if best:
+			end = global_position + dir * best_t
+			if best.take_hit(dmg, dir):
+				stats.kills += 1
+		_tracer_to = end - global_position
+		_tracer_time = 0.07
+		game.make_noise(global_position)
+	else:
+		_swing_time = 0.15
+		var reach := game.balance.f(wb + ".range", 50.0)
+		var half_arc := deg_to_rad(game.balance.f(wb + ".arc_degrees", 100.0)) * 0.5
+		for z: Zombie in game.zombies.duplicate():
+			var to := z.global_position - global_position
+			if to.length() <= reach + z.radius and absf(dir.angle_to(to)) <= half_arc:
+				if z.take_hit(dmg, dir):
+					stats.kills += 1
+
+
+func _draw() -> void:
+	if stats.is_downed:
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2(1.4, 0.8))
+		draw_circle(Vector2.ZERO, 12, vest_color.darkened(0.45))
+		draw_set_transform(Vector2.ZERO)
+		draw_circle(Vector2(10, -2), 6, Color("e0b896").darkened(0.3))
+		var ratio := stats.revive_progress / stats.revive_seconds
+		draw_arc(Vector2.ZERO, 22, -PI / 2, -PI / 2 + TAU * ratio, 32, Color("7cf07c"), 4.0)
+		draw_arc(Vector2.ZERO, 22, 0, TAU, 32, Color(1, 0.3, 0.3, 0.6), 1.5)
+	else:
+		var a := aim_dir.angle()
+		# Weapon.
+		if weapon == "pistol":
+			draw_line(Vector2.ZERO, Vector2.from_angle(a) * 20, Color("222222"), 5.0)
+		else:
+			var swing := 0.9 if _swing_time > 0.0 else -0.6
+			draw_line(Vector2.from_angle(a + 0.3) * 8, Vector2.from_angle(a + swing) * 26, Color("c9a26b"), 4.0)
+		draw_circle(Vector2.ZERO, 12, Color("2b2b2b"))
+		draw_circle(Vector2.ZERO, 10.5, vest_color)
+		draw_circle(Vector2.from_angle(a) * 3, 6, Color("e0b896"))
+		if _tracer_time > 0.0:
+			draw_line(Vector2.ZERO, _tracer_to, Color(1, 0.95, 0.6, 0.9), 2.0)
+		if _interact_kind != "" and _interact_kind != "revive":
+			draw_arc(Vector2.ZERO, 20, -PI / 2, -PI / 2 + TAU * interact_ratio(), 24, Color("f2d14b"), 3.0)
+	var font := game.font
+	if font:
+		var tag := display_name + (" [BOT]" if is_bot else "")
+		draw_string(font, Vector2(-60, -22), tag, HORIZONTAL_ALIGNMENT_CENTER, 120, 13, Color(1, 1, 1, 0.9))
+		if stats.is_downed:
+			draw_string(font, Vector2(-60, 38), "쓰러짐!", HORIZONTAL_ALIGNMENT_CENTER, 120, 13, Color("ff6b6b"))

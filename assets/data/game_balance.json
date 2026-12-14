@@ -1,0 +1,65 @@
+{
+  "_note": "모든 게임 수치. 플레이 후 여기만 고치면 됩니다. 시간 단위는 초, 거리 단위는 픽셀.",
+  "cycle": {
+    "day_seconds": 150.0,
+    "dusk_warning_seconds": 30.0,
+    "night_seconds": 90.0,
+    "nights_to_win": 3
+  },
+  "survivor": {
+    "max_hp": 100.0,
+    "max_hunger": 100.0,
+    "hunger_per_second": 0.35,
+    "starving_damage_per_second": 1.5,
+    "move_speed": 165.0,
+    "revive_seconds": 3.0,
+    "revive_hp_ratio": 0.4,
+    "search_seconds": 1.6,
+    "repair_seconds": 1.2,
+    "food_hunger": 45.0,
+    "med_heal": 50.0,
+    "interact_range": 48.0
+  },
+  "weapons": {
+    "bat": { "damage": 34.0, "range": 52.0, "arc_degrees": 110.0, "cooldown": 0.45 },
+    "pistol": { "damage": 40.0, "range": 520.0, "cooldown": 0.32 }
+  },
+  "start_stash": { "food": 2, "med": 1, "planks": 4, "ammo": 12 },
+  "barricade": {
+    "hp_per_plank": 60.0,
+    "max_planks": 4
+  },
+  "loot": {
+    "rolls_per_search": 2,
+    "tables": {
+      "convenience": { "food": 6, "planks": 1, "ammo": 1, "med": 1 },
+      "pharmacy": { "med": 6, "food": 1, "ammo": 1 },
+      "apartment": { "planks": 4, "food": 2, "ammo": 2, "med": 1 },
+      "car": { "ammo": 4, "planks": 1, "food": 1 }
+    },
+    "searches_per_spot": 3,
+    "restock_per_day": 2
+  },
+  "zombies": {
+    "normal":   { "hp": 60.0,  "speed": 55.0,  "damage": 8.0,  "barricade_damage": 6.0,  "attack_cooldown": 1.0, "sight": 260.0, "radius": 11.0, "color": "6f8f66" },
+    "runner":   { "hp": 45.0,  "speed": 135.0, "damage": 6.0,  "barricade_damage": 4.0,  "attack_cooldown": 0.7, "sight": 340.0, "radius": 10.0, "color": "9aa36a" },
+    "brute":    { "hp": 260.0, "speed": 45.0,  "damage": 18.0, "barricade_damage": 40.0, "attack_cooldown": 1.4, "sight": 240.0, "radius": 17.0, "color": "566b52" },
+    "screamer": { "hp": 50.0,  "speed": 70.0,  "damage": 5.0,  "barricade_damage": 3.0,  "attack_cooldown": 1.0, "sight": 320.0, "radius": 11.0, "color": "8d7a9c",
+                  "scream_radius": 520.0, "scream_cooldown": 9.0, "scream_spawn": 2 }
+  },
+  "day_zombies": [ 6, 8, 10 ],
+  "nights": [
+    { "normal": 22, "runner": 0, "brute": 0, "screamer": 0 },
+    { "normal": 22, "runner": 10, "brute": 0, "screamer": 0 },
+    { "normal": 24, "runner": 10, "brute": 3, "screamer": 3 }
+  ],
+  "night_spawn_fraction": 0.75,
+  "bots": {
+    "damage_multiplier": 0.7,
+    "aim_error_degrees": 12.0,
+    "eat_below_hunger": 35.0,
+    "heal_below_hp": 40.0,
+    "ping_follow_seconds": 12.0,
+    "day_ammo_reserve": 10
+  }
+}
