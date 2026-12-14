@@ -10,6 +10,9 @@ extends RefCounted
 ## 4. Follow a ping (Q) for "bots.ping_follow_seconds".
 ## 5. Day: claim a loot spot and search it. Dusk/night: go inside, board up
 ##    the most damaged opening, then guard an opening.
+## The team's crafter (the bot that crafts fastest, usually the 목수) also
+## makes things at the workbench late in the day and at night
+## (see [method pick_recipe]); the 간호사 uses a med when a nearby teammate is hurt.
 ## Thresholds come from game_balance.json "bots".
 
 const THINK_INTERVAL := 0.25
@@ -39,7 +42,7 @@ func update(s: Survivor, delta: float) -> void:
 	s.move_dir = Vector2.ZERO
 	if _fight and is_instance_valid(_fight):
 		var to := _fight.plane_pos() - s.plane_pos()
-		var err := deg_to_rad(g.balance.f("bots.aim_error_degrees", 10.0))
+		var err := deg_to_rad(g.balance.f("bots.aim_error_degrees", 10.0) * s.profession.mul("aim_error"))
 		s.aim_dir = to.normalized().rotated(_rng.randf_range(-err, err))
 		var reach := s.weapon_stat("range", "melee", 1.6) + _fight.radius
 		if to.length() <= reach:
@@ -75,6 +78,11 @@ func _decide(s: Survivor) -> void:
 		s.eat()
 	if s.stats.hp < g.balance.f("bots.heal_below_hp", 40.0):
 		s.use_med()
+	else:
+		for o in s.aura_targets():
+			if o.stats.hp < g.balance.f("bots.heal_below_hp", 40.0):
+				s.use_med()
+				break
 	# 3. Fight.
 	var z := _nearest_zombie(s)
 	if z:
@@ -89,6 +97,15 @@ func _decide(s: Survivor) -> void:
 		return
 	# 5. Day loot or night defence.
 	var night := g.cycle.phase == DayNightCycle.Phase.NIGHT or g.cycle.is_dusk()
+	var crafting_time := night or g.cycle.phase_progress() >= g.balance.f("bots.craft_after_day_progress", 0.6)
+	if crafting_time and _is_crafter(s) and not _board_needed(g):
+		var rid := pick_recipe(s)
+		if rid != "":
+			_release_spot()
+			s.craft_choice = rid
+			_goal = g.world.workbench_pos + Vector2(0, 0.9)
+			_interact = s.plane_pos().distance_to(g.world.workbench_pos) <= g.balance.f("survivor.interact_range", 1.5)
+			return
 	if not night:
 		if _spot == null or not _spot.has_loot():
 			_release_spot()
@@ -112,6 +129,47 @@ func _decide(s: Survivor) -> void:
 	if _guard == null:
 		_guard = g.world.barricades[s.index % g.world.barricades.size()]
 	_goal = _guard.inner_point() - _guard.normal * 0.9
+
+
+## True when planks are in the stash and some opening could take one.
+func _board_needed(g: Game) -> bool:
+	if g.stash.count("planks") <= 0:
+		return false
+	for b in g.world.barricades:
+		if b.state.planks() < 2:
+			return true
+	return false
+
+
+## True for the one bot that does the team's crafting: the standing bot whose
+## profession crafts fastest (lowest index on ties).
+func _is_crafter(s: Survivor) -> bool:
+	var best: Survivor = null
+	for o in s.game.survivors:
+		if not (o.controller is BotBrain) or o.stats.is_downed:
+			continue
+		if best == null or o.profession.mul("craft_speed") > best.profession.mul("craft_speed"):
+			best = o
+	return best == s
+
+
+## Recipe the crafter bot should make now, or "" for none. Priority: a trap
+## while an opening has room, planks when low, a pipe someone can use,
+## bandages when meds are low, ammo when low.
+func pick_recipe(s: Survivor) -> String:
+	var g := s.game
+	var wants: Array[String] = ["trap"]
+	if g.stash.count("planks") < 4:
+		wants.append("plate")
+	wants.append("pipe")
+	if g.stash.count("med") < 3:
+		wants.append("bandage")
+	if g.stash.count("ammo") < 20:
+		wants.append("shells")
+	for id in wants:
+		if g.craft_blocker(s, id) == "":
+			return id
+	return ""
 
 
 ## Bots save ammo for the night: in daylight they shoot only above the reserve.

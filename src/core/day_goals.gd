@@ -8,6 +8,7 @@ extends RefCounted
 ## [br]- kill: kill [code]count[/code] zombies today
 ## [br]- board: every safehouse opening has at least [code]count[/code] planks
 ## [br]- supply: open today's supply crate
+## [br]- craft: make [code]count[/code] things at the workbench today
 ## Goals only complete during the day they belong to.
 
 signal goal_completed(goal: Dictionary)
@@ -46,6 +47,13 @@ func on_supply_opened() -> void:
 	for goal in goals:
 		if goal["kind"] == "supply":
 			_advance(goal, int(goal.get("count", 1)))
+
+
+## Records one thing made at the workbench.
+func on_crafted() -> void:
+	for goal in goals:
+		if goal["kind"] == "craft":
+			_advance(goal, 1)
 
 
 ## Re-checks board goals against the fewest planks on any opening.

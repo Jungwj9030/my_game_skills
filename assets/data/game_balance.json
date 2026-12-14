@@ -76,7 +76,9 @@
     "food": 2,
     "med": 1,
     "planks": 3,
-    "ammo": 10
+    "ammo": 10,
+    "scrap": 1,
+    "cloth": 1
   },
   "barricade": {
     "hp_per_plank": 60.0,
@@ -89,23 +91,28 @@
         "food": 6,
         "planks": 1,
         "ammo": 1,
-        "med": 1
+        "med": 1,
+        "cloth": 1
       },
       "pharmacy": {
         "med": 6,
         "food": 1,
-        "ammo": 1
+        "ammo": 1,
+        "cloth": 3
       },
       "apartment": {
         "planks": 4,
         "food": 2,
         "ammo": 2,
-        "med": 1
+        "med": 1,
+        "cloth": 2,
+        "scrap": 1
       },
       "car": {
         "ammo": 4,
         "planks": 1,
-        "food": 1
+        "food": 1,
+        "scrap": 4
       }
     },
     "searches_per_spot": 3,
@@ -191,15 +198,15 @@
       "screamer": 0
     },
     {
-      "normal": 34,
-      "runner": 16,
+      "normal": 38,
+      "runner": 18,
       "brute": 3,
       "screamer": 1
     },
     {
-      "normal": 44,
+      "normal": 50,
       "runner": 22,
-      "brute": 7,
+      "brute": 8,
       "screamer": 5
     }
   ],
@@ -211,7 +218,8 @@
     "eat_below_hunger": 35.0,
     "heal_below_hp": 40.0,
     "ping_follow_seconds": 12.0,
-    "day_ammo_reserve": 10
+    "day_ammo_reserve": 10,
+    "craft_after_day_progress": 0.6
   },
   "opening_zombies": 3,
   "day_zombie_cluster_ratio": 0.7,
@@ -224,7 +232,8 @@
       "ammo": 8,
       "planks": 4,
       "med": 2,
-      "food": 2
+      "food": 2,
+      "scrap": 2
     },
     "weapon": "shotgun",
     "weapon_chance": 0.4
@@ -247,6 +256,15 @@
         "text": "음식 3개 모으기",
         "reward": {
           "med": 1
+        }
+      },
+      {
+        "kind": "collect",
+        "item": "scrap",
+        "count": 2,
+        "text": "고철 2개 모으기 (작업대 재료)",
+        "reward": {
+          "cloth": 1
         }
       },
       {
@@ -285,6 +303,14 @@
         }
       },
       {
+        "kind": "craft",
+        "count": 1,
+        "text": "작업대에서 하나 만들기",
+        "reward": {
+          "cloth": 2
+        }
+      },
+      {
         "kind": "supply",
         "count": 1,
         "text": "보급 상자 열기",
@@ -320,6 +346,14 @@
         }
       },
       {
+        "kind": "craft",
+        "count": 2,
+        "text": "작업대에서 2개 만들기",
+        "reward": {
+          "scrap": 2
+        }
+      },
+      {
         "kind": "supply",
         "count": 1,
         "text": "보급 상자 열기",
@@ -341,5 +375,99 @@
     "start": "[재난문자] 행정안전부: 서울 전역 감염자 급속 확산. 가까운 건물로 대피하고 출입문을 막으십시오.",
     "supply": "[재난문자] 국군 보급품 투하. 지도에 표시된 곳에서 회수 바랍니다. 감염자 접근 주의.",
     "dusk": "[재난문자] 일몰 임박. 야간 감염자 활동 증가. 외출을 삼가십시오."
+  },
+  "professions": {
+    "nurse": {
+      "name": "간호사",
+      "summary": "약 효과 1.6배, 약을 쓰면 가까운 동료도 치료, 부활 2배 빠름, 붕대 1개 더",
+      "med_heal": 1.6,
+      "revive_speed": 2.0,
+      "heal_aura_radius": 4.0,
+      "heal_aura_ratio": 0.5
+    },
+    "courier": {
+      "name": "배달기사",
+      "summary": "이동 1.2배, 뒤지기 1.6배 빠름, 뒤질 때 25% 확률로 물건 하나 더",
+      "move_speed": 1.2,
+      "search_speed": 1.6,
+      "extra_loot_chance": 0.25
+    },
+    "carpenter": {
+      "name": "목수",
+      "summary": "판자 대기 1.8배 빠르고 1.3배 튼튼, 제작 2배 빠름",
+      "repair_speed": 1.8,
+      "plank_strength": 1.3,
+      "craft_speed": 2.0
+    },
+    "reservist": {
+      "name": "예비군",
+      "summary": "총 피해 1.3배, 연사 빠름, 시작 탄약 +5, 봇일 때 조준 정확",
+      "gun_damage": 1.3,
+      "gun_cooldown": 0.8,
+      "start_ammo": 5,
+      "aim_error": 0.4
+    }
+  },
+  "recipes": {
+    "bandage": {
+      "name": "붕대",
+      "cost": {
+        "cloth": 2
+      },
+      "makes": {
+        "med": 1
+      },
+      "seconds": 2.0,
+      "bonus_by": {
+        "nurse": 1
+      }
+    },
+    "plate": {
+      "name": "철판 덧대기",
+      "cost": {
+        "scrap": 2
+      },
+      "makes": {
+        "planks": 1
+      },
+      "seconds": 2.5
+    },
+    "shells": {
+      "name": "사제 탄약",
+      "cost": {
+        "scrap": 3,
+        "cloth": 1
+      },
+      "makes": {
+        "ammo": 3
+      },
+      "seconds": 2.5
+    },
+    "trap": {
+      "name": "못 함정",
+      "cost": {
+        "scrap": 2,
+        "planks": 1
+      },
+      "trap": true,
+      "seconds": 3.0
+    },
+    "pipe": {
+      "name": "쇠파이프",
+      "cost": {
+        "scrap": 4
+      },
+      "weapon": "pipe",
+      "seconds": 3.0
+    }
+  },
+  "traps": {
+    "damage": 18.0,
+    "hit_interval": 0.6,
+    "slow": 0.45,
+    "radius": 1.1,
+    "uses": 6,
+    "max_per_opening": 1,
+    "distance": 1.6
   }
 }

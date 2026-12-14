@@ -21,6 +21,8 @@ var index := 0
 var game: Game
 var stats: SurvivorStats
 var loadout: Loadout
+## Job before the outbreak; changes how well this survivor does each task.
+var profession: Profession
 var controller: RefCounted
 
 # Intent written by the controller (plane vectors).
@@ -28,11 +30,14 @@ var move_dir := Vector2.ZERO
 var aim_dir := Vector2.DOWN
 var want_attack := false
 var want_interact := false
+## Workbench recipe this survivor makes when holding interact at the bench.
+var craft_choice := ""
 
 ## Active slot: "melee" or "gun".
 var weapon := "melee"
 var _cooldown := 0.0
 var _speed := 5.0
+var _base_speed := 5.0
 var _interact_range := 1.5
 var _interact_target: Object = null
 var _interact_kind := ""
@@ -66,7 +71,9 @@ func setup(p_game: Game, p_index: int, p_name: String, p_color: Color, p_is_bot:
 	is_bot = p_is_bot
 	stats = SurvivorStats.from_balance(game.balance)
 	loadout = Loadout.new(game.balance.dict("weapons"))
-	_speed = game.balance.f("survivor.move_speed", 5.0)
+	profession = Profession.from_defs({}, "")
+	_base_speed = game.balance.f("survivor.move_speed", 5.0)
+	_speed = _base_speed
 	_interact_range = game.balance.f("survivor.interact_range", 1.5)
 	collision_layer = World.LAYER_SURVIVOR
 	collision_mask = World.LAYER_WALL
@@ -169,6 +176,14 @@ func _build_model() -> void:
 	add_child(_ring)
 
 
+## Gives this survivor profession [param id] (see [Profession]).
+func set_profession(id: String) -> void:
+	profession = Profession.from_defs(game.balance.dict("professions"), id)
+	_speed = _base_speed * profession.mul("move_speed")
+	if _name_label:
+		_name_label.text = "%s · %s%s" % [display_name, profession.display_name(), " [BOT]" if is_bot else ""]
+
+
 ## Plane position (x, z).
 func plane_pos() -> Vector2:
 	return World.to2(global_position)
@@ -185,6 +200,12 @@ func interact_label() -> String:
 			if spot is SupplyCrate:
 				return "E 길게: 보급 상자 열기"
 			return "E 길게: %s 뒤지기 (남은 %d번)" % [spot.label, spot.searches_left]
+		"craft":
+			var why := game.craft_blocker(self, craft_choice)
+			var rname := game.recipes.display_name(craft_choice)
+			if why != "":
+				return "작업대: %s — %s · Tab 다른 것" % [rname, why]
+			return "E 길게: %s 만들기 · Tab 다른 것" % rname
 	return ""
 
 
@@ -192,15 +213,25 @@ func interact_label() -> String:
 func interact_ratio() -> float:
 	match _interact_kind:
 		"revive": return (_interact_target as Survivor).stats.revive_progress / stats.revive_seconds
-		"repair": return _interact_progress / game.balance.f("survivor.repair_seconds", 1.2)
+		"repair": return _interact_progress / _repair_seconds()
 		"search": return _interact_progress / _search_seconds(_interact_target as LootSpot)
+		"craft": return _interact_progress / _craft_seconds()
 	return 0.0
 
 
 func _search_seconds(spot: LootSpot) -> float:
 	if spot is SupplyCrate:
 		return game.balance.f("supply_drop.search_seconds", 2.5)
-	return game.balance.f("survivor.search_seconds", 1.6)
+	return profession.task_seconds(game.balance.f("survivor.search_seconds", 1.6), "search_speed")
+
+
+func _repair_seconds() -> float:
+	return profession.task_seconds(game.balance.f("survivor.repair_seconds", 1.2), "repair_speed")
+
+
+func _craft_seconds() -> float:
+	var base := float(game.recipes.get_recipe(craft_choice).get("seconds", 2.5))
+	return profession.task_seconds(base, "craft_speed")
 
 
 ## Night lighting: the flashlight is on at night.
@@ -289,6 +320,8 @@ func _find_interact_target() -> Dictionary:
 	for spot in game.all_loot_spots():
 		if spot.has_loot() and me.distance_squared_to(spot.plane_pos()) <= r2:
 			return {"kind": "search", "node": spot}
+	if craft_choice != "" and me.distance_to(game.world.workbench_pos) <= _interact_range + 0.4:
+		return {"kind": "craft", "node": game.world}
 	return {}
 
 
@@ -304,7 +337,7 @@ func _handle_interact(delta: float) -> bool:
 	match _interact_kind:
 		"revive":
 			var other := _interact_target as Survivor
-			if other.stats.add_revive(delta):
+			if other.stats.add_revive(delta * profession.mul("revive_speed")):
 				stats.revives_given += 1
 				game.sfx.play("revive", other.global_position)
 				game.toast("%s → %s 부활!" % [display_name, other.display_name])
@@ -313,11 +346,11 @@ func _handle_interact(delta: float) -> bool:
 			if fmod(_interact_progress, 0.4) + delta >= 0.4:
 				game.sfx.play("hammer", global_position, -8.0 if is_bot else -2.0, 0.2)
 			_interact_progress += delta
-			if _interact_progress >= game.balance.f("survivor.repair_seconds", 1.2):
+			if _interact_progress >= _repair_seconds():
 				_interact_progress = 0.0
 				var b := _interact_target as Barricade
 				if b.state.can_repair() and game.stash.take("planks"):
-					b.state.add_plank()
+					b.state.add_plank(profession.mul("plank_strength"))
 					game.sfx.play("hammer", World.to3(b.center(), 1.0), 2.0, 0.1)
 					game.fx.splinters(World.to3(b.center(), 0.8), 5)
 					game.on_barricade_changed()
@@ -329,6 +362,16 @@ func _handle_interact(delta: float) -> bool:
 			if _interact_progress >= _search_seconds(spot):
 				_interact_progress = 0.0
 				game.on_searched(self, spot)
+		"craft":
+			if game.craft_blocker(self, craft_choice) != "":
+				_interact_progress = 0.0
+				return false
+			if fmod(_interact_progress, 0.45) + delta >= 0.45:
+				game.sfx.play("hammer", global_position, -10.0 if is_bot else -4.0, 0.3)
+			_interact_progress += delta
+			if _interact_progress >= _craft_seconds():
+				_interact_progress = 0.0
+				game.on_crafted(self, craft_choice)
 	return true
 
 
@@ -350,12 +393,36 @@ func eat() -> bool:
 	return false
 
 
-## Uses one med from the stash. Returns true if used.
+## Teammates (not downed, hurt) close enough to share a nurse's med.
+func aura_targets() -> Array[Survivor]:
+	var out: Array[Survivor] = []
+	var r := profession.bonus("heal_aura_radius")
+	if r <= 0.0:
+		return out
+	for o in game.survivors:
+		if o != self and not o.stats.is_downed and o.stats.hp < o.stats.max_hp - 5.0 \
+				and o.plane_pos().distance_to(plane_pos()) <= r:
+			out.append(o)
+	return out
+
+
+## Uses one med from the stash. A nurse's med heals more and also heals
+## teammates nearby. Returns true if used.
 func use_med() -> bool:
-	if stats.is_downed or stats.hp >= stats.max_hp - 5.0:
+	if stats.is_downed:
+		return false
+	var others := aura_targets()
+	if stats.hp >= stats.max_hp - 5.0 and others.is_empty():
 		return false
 	if game.stash.take("med"):
-		stats.heal(game.balance.f("survivor.med_heal", 50.0))
+		var amount := game.balance.f("survivor.med_heal", 50.0) * profession.mul("med_heal")
+		stats.heal(amount)
+		for o in others:
+			o.stats.heal(amount * profession.bonus("heal_aura_ratio"))
+			game.fx.heal_glow(o.global_position)
+		game.fx.heal_glow(global_position)
+		if not others.is_empty():
+			game.toast("%s(간호사)가 %d명을 함께 치료했다" % [display_name, others.size()])
 		return true
 	return false
 
@@ -377,6 +444,9 @@ func _damage_mul() -> float:
 func _attack() -> void:
 	_cooldown = weapon_stat("cooldown", "", 0.4)
 	var dmg := weapon_stat("damage", "", 30.0) * _damage_mul()
+	if weapon == "gun":
+		_cooldown *= profession.mul("gun_cooldown")
+		dmg *= profession.mul("gun_damage")
 	var dir := aim_dir.normalized()
 	var me := plane_pos()
 	if weapon == "gun":

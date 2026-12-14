@@ -144,6 +144,14 @@ func splinters(pos: Vector3, count: int) -> void:
 		_emit(pos, Vector3(cos(a) * 2.5, _rng.randf_range(1.0, 3.5), sin(a) * 2.5), _rng.randf_range(0.5, 0.9), Color("a0703c"))
 
 
+## Green sparkles rising around a healed survivor at [param pos].
+func heal_glow(pos: Vector3) -> void:
+	for k in 12:
+		var a := _rng.randf() * TAU
+		_emit(pos + Vector3(cos(a) * 0.4, 0.4, sin(a) * 0.4), Vector3(cos(a) * 0.3, _rng.randf_range(1.5, 3.0), sin(a) * 0.3),
+			_rng.randf_range(0.6, 1.0), Color("7cf07c"))
+
+
 ## Leaves a flat stain of radius [param r] on the ground at [param pos].
 func stain(pos: Vector3, r: float, col: Color) -> void:
 	var k := _s_next

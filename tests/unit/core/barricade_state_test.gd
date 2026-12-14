@@ -31,3 +31,11 @@ func test_repair_tops_up_cracked_plank() -> void:
 	b.damage(10.0)
 	assert_bool(b.add_plank()).is_true()
 	assert_float(b.hp).is_equal(120.0)
+
+
+func test_stronger_plank_adds_more_hp_but_caps_at_max() -> void:
+	var b := BarricadeState.new(60.0, 2)
+	b.add_plank(1.5)
+	assert_float(b.hp).is_equal(90.0)
+	b.add_plank(1.5)
+	assert_float(b.hp).is_equal(120.0)

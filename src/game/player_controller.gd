@@ -3,7 +3,7 @@ extends RefCounted
 ## Turns keyboard and mouse input into survivor intent.
 ##
 ## WASD move · mouse aim · left click attack · hold E interact ·
-## 1/2 weapon · F eat · H med · Q ping.
+## 1/2 weapon · F eat · H med · Q ping · Tab next workbench recipe.
 
 
 ## Called by [Survivor] every physics frame.
@@ -24,5 +24,9 @@ func update(s: Survivor, _delta: float) -> void:
 	if Input.is_action_just_pressed("use_med"):
 		if not s.use_med():
 			s.game.toast("약이 없거나 다치지 않았다")
+	if Input.is_action_just_pressed("craft_next"):
+		var order := s.game.recipes.order
+		if not order.is_empty():
+			s.craft_choice = order[(order.find(s.craft_choice) + 1) % order.size()]
 	if Input.is_action_just_pressed("ping"):
 		s.game.set_ping(mouse)

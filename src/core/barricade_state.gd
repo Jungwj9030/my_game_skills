@@ -38,12 +38,13 @@ func can_repair() -> bool:
 	return hp < max_hp()
 
 
-## Nails one plank: restores up to [member hp_per_plank] HP. Returns false if
-## already full (the plank is not consumed).
-func add_plank() -> bool:
+## Nails one plank: restores up to [member hp_per_plank] × [param strength]
+## HP (a carpenter nails stronger planks). Returns false if already full (the
+## plank is not consumed).
+func add_plank(strength: float = 1.0) -> bool:
 	if not can_repair():
 		return false
-	hp = minf(hp + hp_per_plank, max_hp())
+	hp = minf(hp + hp_per_plank * maxf(strength, 0.0), max_hp())
 	changed.emit()
 	return true
 

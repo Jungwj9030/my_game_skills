@@ -15,6 +15,7 @@ var _paused := false
 var _results := false
 var _alert_text := ""
 var _alert_t := 0.0
+var _card_rects: Array[Rect2] = []
 
 
 func _ready() -> void:
@@ -47,6 +48,23 @@ func show_alert(msg: String) -> void:
 ## Shows the result screen.
 func show_results(_won: bool) -> void:
 	_results = true
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if game == null or not game.choosing_profession:
+		return
+	var pick := -1
+	if event is InputEventKey and event.pressed and not event.echo:
+		var k := (event as InputEventKey).physical_keycode
+		if k >= KEY_1 and k <= KEY_4:
+			pick = k - KEY_1
+	elif event is InputEventMouseButton and event.pressed and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+		for i in _card_rects.size():
+			if _card_rects[i].has_point((event as InputEventMouseButton).position):
+				pick = i
+	if pick >= 0 and pick < Profession.IDS.size():
+		get_viewport().set_input_as_handled()
+		game.choose_profession(Profession.IDS[pick])
 
 
 func _process(delta: float) -> void:
@@ -96,15 +114,18 @@ func _draw_hud() -> void:
 		var tag := s.display_name + (" BOT" if s.is_bot else " (나)")
 		_text(Vector2(24, y + 19), tag, 16, s.vest_color.lightened(0.3))
 		if s.stats.is_downed:
-			_text(Vector2(120, y + 19), "쓰러짐", 15, Color("ff6b6b"))
+			_text(Vector2(150, y + 19), "쓰러짐", 15, Color("ff6b6b"))
+		elif s.profession.id != "":
+			_text(Vector2(24, y + 19), s.profession.display_name(), 13, Color(1, 1, 1, 0.7), 200, HORIZONTAL_ALIGNMENT_RIGHT)
 		_bar(Rect2(24, y + 26, 200, 9), s.stats.hp / s.stats.max_hp, Color("d84a4a"))
 		_bar(Rect2(24, y + 39, 200, 7), s.stats.hunger / s.stats.max_hunger, Color("e0a040"))
 		y += 60
 	_text(Vector2(14, y + 14), "빨강 = 체력 · 주황 = 배고픔", 12, Color(1, 1, 1, 0.6))
 	# Stash and weapon.
 	var st := game.stash
-	var stash_line := "음식 %d   약 %d   판자 %d   탄약 %d" % [st.count("food"), st.count("med"), st.count("planks"), st.count("ammo")]
-	_canvas.draw_rect(Rect2(10, vs.y - 78, 420, 68), Color(0, 0, 0, 0.45))
+	var stash_line := "음식 %d   약 %d   판자 %d   탄약 %d   고철 %d   천 %d" % [st.count("food"), st.count("med"),
+		st.count("planks"), st.count("ammo"), st.count("scrap"), st.count("cloth")]
+	_canvas.draw_rect(Rect2(10, vs.y - 78, 520, 68), Color(0, 0, 0, 0.45))
 	_text(Vector2(22, vs.y - 50), stash_line, 18)
 	var lo := game.player.loadout
 	var melee := "[1] " + lo.display_name("melee")
@@ -112,6 +133,7 @@ func _draw_hud() -> void:
 	var wtext := ("▶%s   %s" if game.player.weapon == "melee" else "%s   ▶%s") % [melee, gun]
 	_text(Vector2(22, vs.y - 22), "%s   F 먹기 · H 약 · Q 핑 · Esc" % wtext, 14, Color(1, 1, 1, 0.85))
 	_draw_goals(Vector2(10, y + 30))
+	_draw_workbench(vs)
 	_draw_crate_arrow(vs)
 	if _alert_t > 0.0:
 		_draw_alert(vs)
@@ -146,11 +168,66 @@ func _draw_hud() -> void:
 		_canvas.draw_rect(Rect2(Vector2.ZERO, vs), Color(0, 0, 0, 0.6))
 		_text(Vector2(0, vs.y * 0.4), "일시정지", 40, Color.WHITE, vs.x, HORIZONTAL_ALIGNMENT_CENTER)
 		var help := ["WASD 이동 · 마우스 조준 · 왼쪽 클릭 공격", "E 길게: 뒤지기 / 판자 막기 / 동료 살리기",
-			"1 방망이 · 2 권총 · F 먹기 · H 약 · Q 핑", "Esc 계속하기"]
+			"1 근접 무기 · 2 총 · F 먹기 · H 약 · Q 핑", "작업대 옆에서 Tab(또는 C)으로 고르고 E 길게: 제작", "Esc 계속하기"]
 		for k in help.size():
 			_text(Vector2(0, vs.y * 0.4 + 50 + k * 30), help[k], 18, Color(1, 1, 1, 0.85), vs.x, HORIZONTAL_ALIGNMENT_CENTER)
 	if _results:
 		_draw_results(vs)
+	if game.choosing_profession:
+		_draw_profession_select(vs)
+
+
+func _draw_profession_select(vs: Vector2) -> void:
+	_canvas.draw_rect(Rect2(Vector2.ZERO, vs), Color(0, 0, 0, 0.78))
+	_text(Vector2(0, vs.y * 0.18), "누구로 살아남을까?", 34, Color.WHITE, vs.x, HORIZONTAL_ALIGNMENT_CENTER)
+	_text(Vector2(0, vs.y * 0.18 + 36), "나머지 셋은 동료(봇)가 맡는다. 서로 잘하는 일이 다르니 나눠서 하자.", 16,
+		Color(1, 1, 1, 0.75), vs.x, HORIZONTAL_ALIGNMENT_CENTER)
+	_card_rects.clear()
+	var n := Profession.IDS.size()
+	var w := minf(260.0, (vs.x - 80) / n - 16)
+	var h := 230.0
+	var x0 := vs.x * 0.5 - (w * n + 16 * (n - 1)) * 0.5
+	var y0 := vs.y * 0.18 + 70
+	var defs := game.balance.dict("professions")
+	var mouse := _canvas.get_local_mouse_position()
+	for i in n:
+		var p := Profession.from_defs(defs, Profession.IDS[i])
+		var r := Rect2(x0 + i * (w + 16), y0, w, h)
+		_card_rects.append(r)
+		var hover := r.has_point(mouse)
+		_canvas.draw_rect(r, Color(0.14, 0.15, 0.18, 0.95) if not hover else Color(0.22, 0.24, 0.3, 0.98))
+		_canvas.draw_rect(Rect2(r.position, Vector2(w, 6)), Game.VEST_COLORS[i] if i < Game.VEST_COLORS.size() else Color.WHITE)
+		_text(r.position + Vector2(16, 44), "[%d] %s" % [i + 1, p.display_name()], 24, Color("f2d14b"))
+		var lines := p.summary().split(", ")
+		for k in lines.size():
+			_text(r.position + Vector2(16, 82 + k * 26), "· " + lines[k], 15, Color(1, 1, 1, 0.9), w - 24)
+	_text(Vector2(0, y0 + h + 44), "숫자 1~4 또는 클릭으로 고르기", 18, Color(1, 1, 1, 0.8), vs.x, HORIZONTAL_ALIGNMENT_CENTER)
+
+
+func _draw_workbench(vs: Vector2) -> void:
+	var p := game.player
+	if game.choosing_profession or p.stats.is_downed or game.ended or p.plane_pos().distance_to(game.world.workbench_pos) > 3.2:
+		return
+	var book := game.recipes
+	var w := 340.0
+	var x := vs.x - w - 14
+	var y := 160.0
+	_canvas.draw_rect(Rect2(x, y, w, 40 + 26 * book.order.size()), Color(0, 0, 0, 0.6))
+	_text(Vector2(x + 12, y + 26), "작업대 · Tab/C 고르기 · E 길게 만들기", 15, Color("f2d14b"))
+	var cy := y + 52
+	for id in book.order:
+		var cost := book.cost(id)
+		var parts: Array[String] = []
+		for item in cost:
+			parts.append("%s %d" % [Game.ITEM_NAMES.get(item, item), int(cost[item])])
+		var ok := game.craft_blocker(p, id) == ""
+		var sel := id == p.craft_choice
+		var col := Color(1, 1, 1, 0.95) if ok else Color(1, 1, 1, 0.4)
+		if sel:
+			_canvas.draw_rect(Rect2(x + 4, cy - 19, w - 8, 25), Color(0.95, 0.8, 0.3, 0.25))
+		_text(Vector2(x + 12, cy), ("▶ " if sel else "   ") + book.display_name(id), 15, col)
+		_text(Vector2(x + 12, cy), ", ".join(parts), 14, col, w - 24, HORIZONTAL_ALIGNMENT_RIGHT)
+		cy += 26
 
 
 func _draw_goals(at: Vector2) -> void:
@@ -211,10 +288,12 @@ func _draw_results(vs: Vector2) -> void:
 	_text(Vector2(x0 + 220, y), "처치", 18, Color(1, 1, 1, 0.7))
 	_text(Vector2(x0 + 340, y), "부활", 18, Color(1, 1, 1, 0.7))
 	_text(Vector2(x0 + 460, y), "파밍", 18, Color(1, 1, 1, 0.7))
+	_text(Vector2(x0 + 560, y), "제작", 18, Color(1, 1, 1, 0.7))
 	for s in game.survivors:
 		y += 34
-		_text(Vector2(x0, y), s.display_name + (" BOT" if s.is_bot else ""), 20, s.vest_color.lightened(0.3))
+		_text(Vector2(x0, y), "%s · %s%s" % [s.display_name, s.profession.display_name(), " BOT" if s.is_bot else ""], 20, s.vest_color.lightened(0.3))
 		_text(Vector2(x0 + 220, y), str(s.stats.kills), 20)
 		_text(Vector2(x0 + 340, y), str(s.stats.revives_given), 20)
 		_text(Vector2(x0 + 460, y), str(s.stats.items_found), 20)
+		_text(Vector2(x0 + 560, y), str(s.stats.items_crafted), 20)
 	_text(Vector2(0, y + 60), "R 다시 하기", 22, Color.WHITE, vs.x, HORIZONTAL_ALIGNMENT_CENTER)

@@ -13,17 +13,25 @@ extends Node3D
 ## [br]`--timescale=X`  run X times faster (smoke runs)
 ## [br]`--shots=DIR --shot-every=S`  save a PNG of the screen every S game seconds
 ## [br]`--quit-at=S`  print a run summary and quit after S game seconds
+## [br]`--class=ID`  play as profession ID (nurse, courier, carpenter, reservist)
+##   and skip the profession screen; demo runs default to nurse
 
 signal ended_run(won: bool)
 
 const VEST_COLORS := [Color("d9443c"), Color("3d7bd9"), Color("e6c23a"), Color("43b05c")]
 const NAMES := ["나", "민준", "서연", "지훈"]
 const CAM_PITCH := 58.0
+const ITEM_NAMES := {"food": "음식", "med": "약", "planks": "판자", "ammo": "탄약", "scrap": "고철", "cloth": "천"}
 
 var balance: Balance
 var cycle: DayNightCycle
 var stash: TeamStash
 var goals: DayGoals
+var recipes: RecipeBook
+## Nail traps outside the safehouse.
+var traps: Array[Trap] = []
+## True while the profession screen is up (the game is paused).
+var choosing_profession := false
 var world: World
 var survivors: Array[Survivor] = []
 var zombies: Array[Zombie] = []
@@ -77,6 +85,7 @@ func _ready() -> void:
 	add_child(sfx)
 	cycle = DayNightCycle.from_balance(balance)
 	stash = TeamStash.from_balance(balance)
+	recipes = RecipeBook.from_defs(balance.dict("recipes"))
 	world = World.new()
 	add_child(world)
 	world.build(World.load_map(), balance, rng, font)
@@ -107,7 +116,35 @@ func _ready() -> void:
 		for _i in balance.i("opening_zombies", 0):
 			var b := world.barricades[rng.randi_range(0, world.barricades.size() - 1)]
 			_spawn_zombie("normal", b.outer_point() + b.normal * rng.randf_range(4.0, 7.0), true)
-		alert(str(balance.get_value("alerts.start", "")))
+	var demo := _autoplay or _args.has("idle") or _args.has("night") or _args.has("shots")
+	if _args.has("class") or demo:
+		_apply_professions(str(_args.get("class", "nurse")))
+		if not _args.has("night"):
+			alert(str(balance.get_value("alerts.start", "")))
+	else:
+		choosing_profession = true
+		get_tree().paused = true
+
+
+## Called by the profession screen: the player takes [param id], the bots the rest.
+func choose_profession(id: String) -> void:
+	if not choosing_profession:
+		return
+	choosing_profession = false
+	_apply_professions(id)
+	get_tree().paused = false
+	sfx.play_ui("revive", -4.0)
+	alert(str(balance.get_value("alerts.start", "")))
+
+
+func _apply_professions(first: String) -> void:
+	var ids := Profession.assign(first, survivors.size())
+	for k in survivors.size():
+		var s := survivors[k]
+		s.set_profession(ids[k])
+		stash.add("ammo", int(s.profession.bonus("start_ammo")))
+		if s.craft_choice == "" and not recipes.order.is_empty():
+			s.craft_choice = recipes.order[0]
 
 
 func _parse_args() -> Dictionary:
@@ -310,9 +347,12 @@ func run_summary() -> String:
 	var weapons: Array[String] = []
 	for s in survivors:
 		weapons.append("%s/%s" % [s.loadout.melee, s.loadout.gun])
-	return "RUN t=%.0f phase=%s night=%d ended=%s won=%s downed=%d zombies=%d goals=%d stash=%s weapons=%s barricades=%s" % [
+	var crafted := 0
+	for s in survivors:
+		crafted += s.stats.items_crafted
+	return "RUN t=%.0f phase=%s night=%d ended=%s won=%s downed=%d zombies=%d goals=%d crafted=%d traps=%d stash=%s weapons=%s barricades=%s" % [
 		_run_time, DayNightCycle.Phase.keys()[cycle.phase], cycle.night_index, ended, won, downed, zombies.size(),
-		goals.done_count() if goals else 0, stash.counts, ",".join(weapons), ", ".join(bars)]
+		goals.done_count() if goals else 0, crafted, traps.size(), stash.counts, ",".join(weapons), ", ".join(bars)]
 
 
 func _physics_process(delta: float) -> void:
@@ -324,6 +364,12 @@ func _physics_process(delta: float) -> void:
 		_night_elapsed += delta
 		for e in _wave.pop_due(_night_elapsed):
 			_spawn_wave_zombie(e["type"])
+	for t: Trap in traps.duplicate():
+		if not t.tick(delta):
+			traps.erase(t)
+			fx.splinters(t.global_position + Vector3(0, 0.3, 0), 10)
+			toast("%s 앞 함정이 망가졌다" % t.barricade.label)
+			t.queue_free()
 	if cycle.phase == DayNightCycle.Phase.DAY and not _crate_dropped \
 			and cycle.phase_progress() >= balance.f("supply_drop.at_day_progress", 0.3):
 		_drop_crate()
@@ -331,6 +377,8 @@ func _physics_process(delta: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if choosing_profession:
+		return
 	if event.is_action_pressed("pause") and not ended:
 		get_tree().paused = not get_tree().paused
 		_hud.set_paused(get_tree().paused)
@@ -450,6 +498,12 @@ func on_searched(s: Survivor, spot: LootSpot) -> void:
 	for item in found:
 		stash.add(item)
 		goals.on_found(item)
+	if not (spot is SupplyCrate) and rng.randf() < s.profession.bonus("extra_loot_chance"):
+		var extra := spot.table.roll()
+		if extra != "":
+			found.append(extra)
+			stash.add(extra)
+			goals.on_found(extra)
 	s.stats.items_found += found.size()
 	sfx.play("pickup", s.global_position, -2.0 if not s.is_bot else -10.0)
 	if spot is SupplyCrate:
@@ -494,6 +548,80 @@ func _offer_weapon(finder: Survivor, id: String) -> void:
 				toast("%s: %s을(를) %s에게 넘겼다" % [finder.display_name, wname, s.display_name])
 			return
 	toast("%s을(를) 찾았지만 다들 더 좋은 무기가 있다" % wname)
+
+
+## Why [param s] cannot make recipe [param id] right now ("" when it can).
+func craft_blocker(s: Survivor, id: String) -> String:
+	if not recipes.recipes.has(id):
+		return "제작법 없음"
+	var missing := recipes.missing(stash, id)
+	if not missing.is_empty():
+		var parts: Array[String] = []
+		for item in missing:
+			parts.append("%s %d개" % [ITEM_NAMES.get(item, item), int(missing[item])])
+		return ", ".join(parts) + " 부족"
+	var r := recipes.get_recipe(id)
+	if r.get("trap", false) and trap_slot() == null:
+		return "함정 놓을 자리 없음"
+	var wid := str(r.get("weapon", ""))
+	if wid != "":
+		var anyone := false
+		for o in survivors:
+			anyone = anyone or o.loadout.would_upgrade(wid)
+		if not anyone:
+			return "모두 더 좋은 무기가 있음"
+	return ""
+
+
+## [param s] finished making recipe [param id] at the workbench.
+func on_crafted(s: Survivor, id: String) -> void:
+	if craft_blocker(s, id) != "":
+		return
+	var made := recipes.output(id, s.profession.id)
+	if not recipes.craft(stash, id, s.profession.id):
+		return
+	s.stats.items_crafted += 1
+	if goals:
+		goals.on_crafted()
+	var r := recipes.get_recipe(id)
+	sfx.play("hammer", s.global_position, 0.0, 0.1)
+	fx.splinters(World.to3(world.workbench_pos, 1.0), 4)
+	if r.get("trap", false):
+		var b := trap_slot()
+		var t := Trap.new()
+		add_child(t)
+		t.setup(self, b.outer_point() + b.normal * balance.f("traps.distance", 1.6), b)
+		traps.append(t)
+		toast("%s: 못 함정을 %s 앞에 깔았다" % [s.display_name, b.label])
+		return
+	if str(r.get("weapon", "")) != "":
+		_offer_weapon(s, str(r["weapon"]))
+		return
+	var parts: Array[String] = []
+	for item in made:
+		for k in int(made[item]):
+			parts.append(item)
+	toast("%s: %s → %s" % [s.display_name, recipes.display_name(id), Game.items_text(parts)])
+
+
+## Opening that gets the next nail trap: fewest traps first (up to
+## "traps.max_per_opening"), then the weakest barricade. Null when all are full.
+func trap_slot() -> Barricade:
+	var cap := balance.i("traps.max_per_opening", 1)
+	var best: Barricade = null
+	var best_key := INF
+	for b in world.barricades:
+		var n := 0
+		for t in traps:
+			if t.barricade == b:
+				n += 1
+		if n >= cap:
+			continue
+		var key := n * 10000.0 + b.state.hp
+		if key < best_key:
+			best_key = key
+			best = b
+	return best
 
 
 ## A survivor killed a zombie.
@@ -645,7 +773,7 @@ func alert(msg: String) -> void:
 static func items_text(items: Array[String]) -> String:
 	if items.is_empty():
 		return "아무것도 없음"
-	var names := {"food": "음식", "med": "약", "planks": "판자", "ammo": "탄약"}
+	var names := ITEM_NAMES
 	var counts := {}
 	for it in items:
 		counts[it] = int(counts.get(it, 0)) + 1

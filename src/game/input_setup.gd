@@ -14,6 +14,7 @@ const KEYS := {
 	"eat": [KEY_F],
 	"use_med": [KEY_H],
 	"ping": [KEY_Q],
+	"craft_next": [KEY_TAB, KEY_C],
 	"pause": [KEY_ESCAPE],
 	"restart": [KEY_R],
 	"debug_skip": [KEY_N],
