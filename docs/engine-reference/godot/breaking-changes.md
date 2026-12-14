@@ -1,8 +1,33 @@
 # Godot — Breaking Changes
 
-Last verified: 2026-10-17 (4.6 → 4.7 and the section dates); 2026-02-12 (older sections)
+Last verified: 2026-12-14 (4.7 → 4.8, partial); 2026-10-17 (4.6 → 4.7 and the section dates); 2026-02-12 (older sections)
 
 Changes between Godot versions, focused on post-LLM-cutoff changes (4.4+).
+
+## 4.7 → 4.8 (Dec 2026 — POST-CUTOFF, HIGH RISK)
+
+**Incomplete.** The official migration guide exists
+(https://docs.godotengine.org/en/stable/tutorials/migrating/upgrading_to_godot_4.8.html),
+but only its table of contents could be read on 2026-12-14 (the fetched copy was
+sidebar only, and docs.godotengine.org is not reachable from the session's
+network). Run `/setup-engine refresh` from a machine that can read it.
+
+- Sections the guide has: **Breaking changes** — GDScript, Rendering, Animation,
+  Audio, XR, Editor; **Behavior changes** — Core, GDExtension, 3D, Rendering,
+  Input, GDScript, .NET/C#, Editor, Android; **Changed defaults**.
+- NOT SOURCEABLE — the individual GDScript breaking changes, not readable at the
+  URL above. Until they are recorded, treat any GDScript compile error after the
+  upgrade as a possible 4.8 break and check that page.
+- .NET/C#: .NET 10 is the minimum SDK; C# 14 supported
+  (https://www.gamingonlinux.com/2026/12/godot-4-8-is-out-with-built-in-3d-trails-and-texture-streaming-to-save-vram/).
+  No effect on a GDScript-only project.
+- Release notes (https://godotengine.org/releases/4.8/): a string used as a
+  comment now raises a "standalone expression" **warning**, not an error;
+  SpinBox `Prefix`/`Suffix` replaced by a `Format` property; old plugin
+  main-screen virtual methods deprecated in favour of `add_dock()` (legacy
+  plugins still work).
+- Networking / multiplayer: none listed in the release coverage read. That is
+  absence in two summaries, not a sourced "unchanged".
 
 ## 4.6 → 4.7 (Jun 2026 — POST-CUTOFF, HIGH RISK)
 
