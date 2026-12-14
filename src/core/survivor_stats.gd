@@ -25,6 +25,7 @@ var revive_progress := 0.0
 var kills := 0
 var revives_given := 0
 var items_found := 0
+var items_crafted := 0
 
 
 func _init(p_max_hp: float = 100.0, p_max_hunger: float = 100.0, p_hunger_rate: float = 0.35,

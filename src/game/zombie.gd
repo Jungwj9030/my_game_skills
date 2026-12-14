@@ -49,6 +49,8 @@ var _groan_cd := 0.0
 var _wobble := 0.0
 var _lunge := 0.0
 var _facing := 0.0
+var _slow_time := 0.0
+var _slow_mul := 1.0
 
 var _rig: Node3D
 var _arm_l: Node3D
@@ -188,6 +190,12 @@ func take_hit(amount: float, dir: Vector2) -> bool:
 	return false
 
 
+## Slows movement to [param mul] of normal for [param seconds] (traps).
+func slow(mul: float, seconds: float) -> void:
+	_slow_mul = clampf(mul, 0.0, 1.0)
+	_slow_time = maxf(_slow_time, seconds)
+
+
 ## Makes the zombie hunt [param s] (noise, scream).
 func alert(s: Survivor) -> void:
 	if s and not s.stats.is_downed:
@@ -203,6 +211,7 @@ func _physics_process(delta: float) -> void:
 	_scream_cd = maxf(_scream_cd - delta, 0.0)
 	_sidestep = maxf(_sidestep - delta, 0.0)
 	_lunge = maxf(_lunge - delta, 0.0)
+	_slow_time = maxf(_slow_time - delta, 0.0)
 	_wobble += delta * speed * 2.5
 	_groan_cd -= delta
 	if _groan_cd <= 0.0:
@@ -258,6 +267,8 @@ func _physics_process(delta: float) -> void:
 				_wander_to = game.world.random_open_point(game.rng, 0.0)
 			dir = me.direction_to(_wander_to)
 	var move_speed := speed if state != State.WANDER else speed * 0.5
+	if _slow_time > 0.0:
+		move_speed *= _slow_mul
 	if _sidestep > 0.0:
 		dir = (dir + dir.orthogonal() * _sidestep_sign * 1.5).normalized()
 	var v := dir * move_speed + _knock

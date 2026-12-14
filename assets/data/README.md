@@ -31,8 +31,13 @@ Design record: `design/game-brief.md`.
 | `opening_zombies` | Zombies already near the safehouse when the game starts |
 | `day_zombie_cluster_ratio` | Share of day zombies placed around buildings instead of evenly |
 | `supply_drop` | 재난문자 crate: `at_day_progress` (0–1), `guard_zombies`, `min_distance` from the safehouse, `search_seconds`, `contents`, `weapon` and `weapon_chance` |
-| `day_goals` | Per day, a list of goals (`kind` collect/kill/board/supply, `item`, `count`, `text`) and their `reward` |
+| `day_goals` | Per day, a list of goals (`kind` collect/kill/board/supply/craft, `item`, `count`, `text`) and their `reward` |
 | `alerts` | 재난문자 text for `start`, `supply`, `dusk` |
+| `start_stash.scrap`, `cloth` | Crafting materials (고철, 천) at the start; loot tables and the supply crate also give them |
+| `professions.<id>` | `name`, `summary` (card text, split on ", "), and effects: multipliers `move_speed`, `search_speed`, `repair_speed`, `revive_speed`, `craft_speed`, `med_heal`, `plank_strength`, `gun_damage`, `gun_cooldown`, `aim_error` (bots) — unlisted = 1.0; bonuses `extra_loot_chance`, `start_ammo`, `heal_aura_radius` m, `heal_aura_ratio` — unlisted = 0 |
+| `recipes.<id>` | Workbench recipe: `name`, `cost` {item: n}, `makes` {item: n}, optional `weapon` id or `trap: true`, `seconds` hold-E time, optional `bonus_by` {profession: extra per made item}. Key order = list order |
+| `traps` | Nail trap: `damage` per hit, `hit_interval` s, `slow` speed multiplier, `radius` m, `uses` hits before it breaks, `max_per_opening`, `distance` m outside the opening |
+| `bots.craft_after_day_progress` | The crafter bot starts crafting when the day is this far along (0–1), and at dusk/night |
 | `zombies.<type>` | `hp`, `speed`, `damage` to survivors, `barricade_damage`, `attack_cooldown`, `sight` m, `radius` m, `color` hex |
 | `zombies.screamer.scream_*` | Radius that alerts other zombies, cooldown, extra zombies called per scream |
 | `day_zombies` | Wandering zombies spawned at the start of day 1, 2, 3 |
@@ -52,6 +57,6 @@ Design record: `design/game-brief.md`.
 ## map_block.json
 
 All in metres. `size` of the block; `safehouse` (`rect` = [x, y, w, h], `wall` thickness,
-`openings` with `side` north/south/west/east, `offset` 0–1 along that side and
+`workbench` [x, z], `openings` with `side` north/south/west/east, `offset` 0–1 along that side and
 `width`); `buildings` (`kind` picks the loot table, `loot_side` is where the
 search point sits, `color` / `sign_color` hex, `height`); `streetlights`, `props`, `roads`.

@@ -50,3 +50,11 @@ func test_from_defs_does_not_share_state_with_defs() -> void:
 	var g := DayGoals.from_defs(defs)
 	g.on_kill()
 	assert_bool(defs[0].has("done")).is_false()
+
+
+func test_craft_goal_counts_workbench_items() -> void:
+	var g := DayGoals.from_defs([{"kind": "craft", "count": 2, "text": "만들기"}])
+	g.on_crafted()
+	assert_int(g.done_count()).is_equal(0)
+	g.on_crafted()
+	assert_int(g.done_count()).is_equal(1)

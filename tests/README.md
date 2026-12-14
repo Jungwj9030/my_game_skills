@@ -40,7 +40,9 @@ All four survivors are bots; the run ends on the result screen. Add
 `--shots=/some/dir --shot-every=20 --quit-at=770` to save screenshots and print a
 one-line summary, `--night=3` to jump straight to the third night, or `--idle`
 instead of `--autoplay` to leave the player standing still (balance check: the
-three bots alone should lose by night 3).
+three bots alone should lose by night 3). Demo runs skip the profession screen and
+make the player a nurse; add `--class=carpenter` (or `courier`, `reservist`) to
+pick another. `--class` alone also skips the screen in a normal game.
 
 ## Naming
 

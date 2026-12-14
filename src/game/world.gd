@@ -24,6 +24,8 @@ var loot_spots: Array[LootSpot] = []
 var building_rects: Array[Rect2] = []
 ## Street lamp plane positions; [Game] hangs a light on each.
 var streetlights: Array[Vector2] = []
+## Plane position of the safehouse workbench (작업대).
+var workbench_pos := Vector2.ZERO
 var _font: Font
 var _mats: Dictionary = {}
 
@@ -63,6 +65,10 @@ func build(map: Dictionary, balance: Balance, rng: RandomNumberGenerator, font: 
 	if visuals:
 		_build_ground(map.get("roads", {}))
 	_build_safehouse(sh.get("openings", []), balance, visuals)
+	var wb: Array = sh.get("workbench", [])
+	workbench_pos = Vector2(wb[0], wb[1]) if wb.size() == 2 else safehouse_rect.get_center()
+	if visuals:
+		_build_workbench(workbench_pos)
 	for b in map.get("buildings", []):
 		_build_building(b, balance, rng, visuals)
 	for l in map.get("streetlights", []):
@@ -227,6 +233,18 @@ func _build_safehouse(openings: Array, balance: Balance, visuals: bool) -> void:
 			cursor = g.y
 		if cursor < length:
 			_wall(_side_segment(side, cursor, length), wall_height, Color("6a5f52"), visuals)
+
+
+func _build_workbench(p: Vector2) -> void:
+	box(Vector3(1.6, 0.08, 0.8), to3(p, 0.85), Color("8a6a40"))
+	for dx in [-0.7, 0.7]:
+		for dz in [-0.32, 0.32]:
+			box(Vector3(0.08, 0.85, 0.08), to3(p + Vector2(dx, dz), 0.42), Color("5a4630"))
+	box(Vector3(0.5, 0.12, 0.25), to3(p + Vector2(-0.3, 0), 0.95), Color("b03a2e"))
+	box(Vector3(0.06, 0.06, 0.4), to3(p + Vector2(0.35, 0.05), 0.92), Color("9aa0a8"), 0.3)
+	box(Vector3(0.3, 0.2, 0.3), to3(p + Vector2(0.5, -0.15), 0.99), Color("6a6f78"), 0.4)
+	if _font:
+		_label("작업대", to3(p, 1.6), 40, Color("f2d14b"))
 
 
 func _side_segment(side: String, from: float, to: float) -> Rect2:
