@@ -41,6 +41,23 @@ This supplements (not replaces) the agent's built-in knowledge.
 
 - **Script backtracing**: Detailed call stacks available even in Release builds
 
+## New in 4.8 (Dec 2026)
+
+Source: https://godotengine.org/releases/4.8/ and
+https://www.gamingonlinux.com/2026/12/godot-4-8-is-out-with-built-in-3d-trails-and-texture-streaming-to-save-vram/,
+read 2026-12-14. Feature list only; check the class reference before using an API.
+
+- Physics: `PhysicsDirectSpaceState2D`/`3D` gained non-allocating query methods;
+  `RigidBody2D`/`3D` gained `get_velocity_at_position()` / `get_velocity_at_local_position()`.
+- Rendering: experimental texture streaming (Forward+ and Mobile) with a VRAM
+  budget; screen-space contact shadows for directional lights (Forward+);
+  decals in the Compatibility renderer (so in web exports too); `Trail3D` node.
+- GDScript/editor: experimental symbol renaming; `FuzzySearch` API; warnings and
+  errors underlined in the script editor; floating Game view lets supported 2D
+  nodes be moved and resized during playtesting.
+- Input: gamepad multi-touch API.
+- Deprecated properties now show grayed out in the inspector.
+
 ## GDScript (4.7)
 
 - **An override of a typed method inherits its return type**, so it needs an

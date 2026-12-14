@@ -10,7 +10,7 @@
 
 ## Engine & Language
 
-- **Engine**: Godot 4.7
+- **Engine**: Godot 4.8
 - **Language**: GDScript
 - **Rendering**: Forward+
 - **Physics**: Godot Physics 2D

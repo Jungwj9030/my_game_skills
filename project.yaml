@@ -28,7 +28,7 @@ framework:
 
 engine:
   name: "Godot"
-  version: "4.7"
+  version: "4.8"
   language: "GDScript"
   rendering: "Forward+"
   physics: "Godot Physics 2D"

@@ -6,7 +6,7 @@ config_version=5
 [application]
 
 config/name="서울, 세 번의 밤"
-config/features=PackedStringArray("4.7", "Forward Plus")
+config/features=PackedStringArray("4.8", "Forward Plus")
 
 [rendering]
 
