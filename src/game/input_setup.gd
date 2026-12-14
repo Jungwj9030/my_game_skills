@@ -1,0 +1,36 @@
+class_name InputSetup
+extends RefCounted
+## Registers the game's input actions at startup, so the bindings live in one
+## readable place instead of project.godot's serialized events.
+
+const KEYS := {
+	"move_up": [KEY_W, KEY_UP],
+	"move_down": [KEY_S, KEY_DOWN],
+	"move_left": [KEY_A, KEY_LEFT],
+	"move_right": [KEY_D, KEY_RIGHT],
+	"interact": [KEY_E],
+	"weapon_bat": [KEY_1],
+	"weapon_pistol": [KEY_2],
+	"eat": [KEY_F],
+	"use_med": [KEY_H],
+	"ping": [KEY_Q],
+	"pause": [KEY_ESCAPE],
+	"restart": [KEY_R],
+	"debug_skip": [KEY_N],
+}
+
+
+## Adds every action that is not already defined. Safe to call repeatedly.
+static func ensure_actions() -> void:
+	for action in KEYS:
+		if not InputMap.has_action(action):
+			InputMap.add_action(action)
+			for key in KEYS[action]:
+				var ev := InputEventKey.new()
+				ev.physical_keycode = key
+				InputMap.action_add_event(action, ev)
+	if not InputMap.has_action("attack"):
+		InputMap.add_action("attack")
+		var mb := InputEventMouseButton.new()
+		mb.button_index = MOUSE_BUTTON_LEFT
+		InputMap.action_add_event("attack", mb)

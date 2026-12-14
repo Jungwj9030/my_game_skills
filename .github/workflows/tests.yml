@@ -1,0 +1,42 @@
+name: Automated Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    name: Run GdUnit4 Tests
+    runs-on: ubuntu-latest
+    # The action publishes its results as a check run, which needs checks: write.
+    # If you protect main, require the `Run GdUnit4 Tests` job check, not
+    # `test-results`: that check run concludes success even when a test fails.
+    permissions:
+      contents: read
+      checks: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      # godot-version must be a full release (`godot --version` → 4.8.stable).
+      # version: installed runs the gdUnit4 committed in addons/ (6.2.3).
+      - name: Run GdUnit4 Tests
+        uses: godot-gdunit-labs/gdUnit4-action@v1
+        with:
+          godot-version: '4.8'
+          version: 'installed'
+          paths: |
+            tests/unit
+          report-name: test-results
+
+      - name: Upload Test Results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: reports/

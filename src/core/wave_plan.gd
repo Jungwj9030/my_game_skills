@@ -1,0 +1,58 @@
+class_name WavePlan
+extends RefCounted
+## Turns a night's zombie counts into a timed spawn schedule.
+##
+## Spawns are spread evenly over the first [member spawn_fraction] of the
+## night, and zombie types are interleaved so tougher ones arrive mixed in.
+
+## Each entry: {"time": float seconds into the night, "type": String}.
+var entries: Array[Dictionary] = []
+
+
+## Builds the schedule for [param counts] (type → count) over a night of
+## [param night_seconds], spawning during [param spawn_fraction] of it.
+static func build(counts: Dictionary, night_seconds: float, spawn_fraction: float) -> WavePlan:
+	var plan := WavePlan.new()
+	var remaining: Dictionary = {}
+	var total := 0
+	for t in counts:
+		var c := int(counts[t])
+		if c > 0:
+			remaining[t] = c
+			total += c
+	if total == 0:
+		return plan
+	var window := maxf(night_seconds * clampf(spawn_fraction, 0.0, 1.0), 0.0)
+	var step := window / float(total)
+	var types: Array = remaining.keys()
+	types.sort()
+	var idx := 0
+	var n := 0
+	while n < total:
+		var t: String = types[idx % types.size()]
+		idx += 1
+		if int(remaining[t]) <= 0:
+			continue
+		remaining[t] = int(remaining[t]) - 1
+		plan.entries.append({"time": step * n, "type": t})
+		n += 1
+	return plan
+
+
+## Number of scheduled zombies of [param type] (all types when empty).
+func count(type: String = "") -> int:
+	if type == "":
+		return entries.size()
+	var c := 0
+	for e in entries:
+		if e["type"] == type:
+			c += 1
+	return c
+
+
+## Removes and returns entries due at or before [param elapsed] seconds.
+func pop_due(elapsed: float) -> Array[Dictionary]:
+	var due: Array[Dictionary] = []
+	while not entries.is_empty() and float(entries[0]["time"]) <= elapsed:
+		due.append(entries.pop_front())
+	return due

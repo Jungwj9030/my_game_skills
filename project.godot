@@ -1,12 +1,27 @@
 ; Engine configuration file.
-; run/main_scene is not set yet: /dev-story or the user sets it once a scene exists.
 
 config_version=5
 
 [application]
 
 config/name="서울, 세 번의 밤"
+run/main_scene="res://src/main.tscn"
 config/features=PackedStringArray("4.8", "Forward Plus")
+
+[display]
+
+window/size/viewport_width=1280
+window/size/viewport_height=720
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/gdUnit4/plugin.cfg")
+
+[physics]
+
+common/physics_ticks_per_second=60
 
 [rendering]
 
