@@ -1,7 +1,7 @@
 {
   "_note": "모든 게임 수치. 플레이 후 여기만 고치면 됩니다. 시간 단위는 초, 거리 단위는 픽셀.",
   "cycle": {
-    "day_seconds": 150.0,
+    "day_seconds": 130.0,
     "dusk_warning_seconds": 30.0,
     "night_seconds": 90.0,
     "nights_to_win": 3
@@ -21,10 +21,63 @@
     "interact_range": 48.0
   },
   "weapons": {
-    "bat": { "damage": 34.0, "range": 52.0, "arc_degrees": 110.0, "cooldown": 0.45 },
-    "pistol": { "damage": 40.0, "range": 520.0, "cooldown": 0.32 }
+    "bat": {
+      "name": "야구방망이",
+      "slot": "melee",
+      "tier": 1,
+      "damage": 34.0,
+      "range": 52.0,
+      "arc_degrees": 110.0,
+      "cooldown": 0.45,
+      "color": "c9a26b"
+    },
+    "pipe": {
+      "name": "쇠파이프",
+      "slot": "melee",
+      "tier": 2,
+      "damage": 50.0,
+      "range": 58.0,
+      "arc_degrees": 105.0,
+      "cooldown": 0.5,
+      "color": "9aa3ad"
+    },
+    "axe": {
+      "name": "소방도끼",
+      "slot": "melee",
+      "tier": 3,
+      "damage": 90.0,
+      "range": 62.0,
+      "arc_degrees": 130.0,
+      "cooldown": 0.72,
+      "color": "d0402a"
+    },
+    "pistol": {
+      "name": "권총",
+      "slot": "gun",
+      "tier": 1,
+      "damage": 40.0,
+      "range": 520.0,
+      "cooldown": 0.32,
+      "pellets": 1,
+      "spread_degrees": 0.0
+    },
+    "shotgun": {
+      "name": "산탄총",
+      "slot": "gun",
+      "tier": 2,
+      "damage": 24.0,
+      "range": 330.0,
+      "cooldown": 0.8,
+      "pellets": 6,
+      "spread_degrees": 26.0
+    }
   },
-  "start_stash": { "food": 2, "med": 1, "planks": 3, "ammo": 10 },
+  "start_stash": {
+    "food": 2,
+    "med": 1,
+    "planks": 3,
+    "ammo": 10
+  },
   "barricade": {
     "hp_per_plank": 60.0,
     "max_planks": 4
@@ -32,26 +85,123 @@
   "loot": {
     "rolls_per_search": 2,
     "tables": {
-      "convenience": { "food": 6, "planks": 1, "ammo": 1, "med": 1 },
-      "pharmacy": { "med": 6, "food": 1, "ammo": 1 },
-      "apartment": { "planks": 4, "food": 2, "ammo": 2, "med": 1 },
-      "car": { "ammo": 4, "planks": 1, "food": 1 }
+      "convenience": {
+        "food": 6,
+        "planks": 1,
+        "ammo": 1,
+        "med": 1
+      },
+      "pharmacy": {
+        "med": 6,
+        "food": 1,
+        "ammo": 1
+      },
+      "apartment": {
+        "planks": 4,
+        "food": 2,
+        "ammo": 2,
+        "med": 1
+      },
+      "car": {
+        "ammo": 4,
+        "planks": 1,
+        "food": 1
+      }
     },
     "searches_per_spot": 3,
-    "restock_per_day": 2
+    "restock_per_day": 2,
+    "weapon_chance": 0.14,
+    "weapon_pools": {
+      "convenience": [
+        "pipe"
+      ],
+      "pharmacy": [
+        "pipe"
+      ],
+      "apartment": [
+        "pipe",
+        "axe"
+      ],
+      "car": [
+        "shotgun",
+        "pipe"
+      ]
+    },
+    "ambush_chance": 0.2,
+    "ambush_zombies": [
+      1,
+      2
+    ]
   },
   "zombies": {
-    "normal":   { "hp": 60.0,  "speed": 55.0,  "damage": 10.0,  "barricade_damage": 6.0,  "attack_cooldown": 1.0, "sight": 260.0, "radius": 11.0, "color": "6f8f66" },
-    "runner":   { "hp": 45.0,  "speed": 135.0, "damage": 8.0,  "barricade_damage": 4.0,  "attack_cooldown": 0.7, "sight": 340.0, "radius": 10.0, "color": "9aa36a" },
-    "brute":    { "hp": 260.0, "speed": 45.0,  "damage": 24.0, "barricade_damage": 40.0, "attack_cooldown": 1.4, "sight": 240.0, "radius": 17.0, "color": "566b52" },
-    "screamer": { "hp": 50.0,  "speed": 70.0,  "damage": 5.0,  "barricade_damage": 3.0,  "attack_cooldown": 1.0, "sight": 320.0, "radius": 11.0, "color": "8d7a9c",
-                  "scream_radius": 520.0, "scream_cooldown": 9.0, "scream_spawn": 2 }
+    "normal": {
+      "hp": 60.0,
+      "speed": 55.0,
+      "damage": 10.0,
+      "barricade_damage": 6.0,
+      "attack_cooldown": 1.0,
+      "sight": 260.0,
+      "radius": 11.0,
+      "color": "6f8f66"
+    },
+    "runner": {
+      "hp": 45.0,
+      "speed": 135.0,
+      "damage": 8.0,
+      "barricade_damage": 4.0,
+      "attack_cooldown": 0.7,
+      "sight": 340.0,
+      "radius": 10.0,
+      "color": "9aa36a"
+    },
+    "brute": {
+      "hp": 260.0,
+      "speed": 45.0,
+      "damage": 24.0,
+      "barricade_damage": 40.0,
+      "attack_cooldown": 1.4,
+      "sight": 240.0,
+      "radius": 17.0,
+      "color": "566b52"
+    },
+    "screamer": {
+      "hp": 50.0,
+      "speed": 70.0,
+      "damage": 5.0,
+      "barricade_damage": 3.0,
+      "attack_cooldown": 1.0,
+      "sight": 320.0,
+      "radius": 11.0,
+      "color": "8d7a9c",
+      "scream_radius": 520.0,
+      "scream_cooldown": 9.0,
+      "scream_spawn": 2
+    }
   },
-  "day_zombies": [ 6, 8, 10 ],
+  "day_zombies": [
+    6,
+    8,
+    10
+  ],
   "nights": [
-    { "normal": 28, "runner": 4, "brute": 0, "screamer": 0 },
-    { "normal": 30, "runner": 14, "brute": 2, "screamer": 1 },
-    { "normal": 40, "runner": 20, "brute": 6, "screamer": 5 }
+    {
+      "normal": 28,
+      "runner": 4,
+      "brute": 0,
+      "screamer": 0
+    },
+    {
+      "normal": 30,
+      "runner": 14,
+      "brute": 2,
+      "screamer": 1
+    },
+    {
+      "normal": 40,
+      "runner": 20,
+      "brute": 6,
+      "screamer": 5
+    }
   ],
   "night_spawn_fraction": 0.75,
   "night_group_size": 6,
@@ -62,5 +212,133 @@
     "heal_below_hp": 40.0,
     "ping_follow_seconds": 12.0,
     "day_ammo_reserve": 10
+  },
+  "opening_zombies": 3,
+  "day_zombie_cluster_ratio": 0.7,
+  "supply_drop": {
+    "at_day_progress": 0.3,
+    "guard_zombies": 6,
+    "min_distance": 550.0,
+    "search_seconds": 2.5,
+    "contents": {
+      "ammo": 8,
+      "planks": 4,
+      "med": 2,
+      "food": 2
+    },
+    "weapon": "shotgun"
+  },
+  "day_goals": [
+    [
+      {
+        "kind": "collect",
+        "item": "planks",
+        "count": 4,
+        "text": "판자 4개 모으기",
+        "reward": {
+          "ammo": 4
+        }
+      },
+      {
+        "kind": "collect",
+        "item": "food",
+        "count": 3,
+        "text": "음식 3개 모으기",
+        "reward": {
+          "med": 1
+        }
+      },
+      {
+        "kind": "supply",
+        "count": 1,
+        "text": "보급 상자 열기",
+        "reward": {
+          "planks": 2
+        }
+      },
+      {
+        "kind": "board",
+        "count": 1,
+        "text": "해 지기 전 문·창문 모두 판자 1장 이상",
+        "reward": {
+          "ammo": 5
+        }
+      }
+    ],
+    [
+      {
+        "kind": "kill",
+        "count": 12,
+        "text": "좀비 12마리 처치",
+        "reward": {
+          "ammo": 6
+        }
+      },
+      {
+        "kind": "collect",
+        "item": "med",
+        "count": 2,
+        "text": "약 2개 모으기",
+        "reward": {
+          "food": 2
+        }
+      },
+      {
+        "kind": "supply",
+        "count": 1,
+        "text": "보급 상자 열기",
+        "reward": {
+          "planks": 2
+        }
+      },
+      {
+        "kind": "board",
+        "count": 2,
+        "text": "해 지기 전 모두 판자 2장 이상",
+        "reward": {
+          "ammo": 6
+        }
+      }
+    ],
+    [
+      {
+        "kind": "kill",
+        "count": 15,
+        "text": "좀비 15마리 처치",
+        "reward": {
+          "med": 2
+        }
+      },
+      {
+        "kind": "collect",
+        "item": "planks",
+        "count": 6,
+        "text": "판자 6개 모으기",
+        "reward": {
+          "ammo": 6
+        }
+      },
+      {
+        "kind": "supply",
+        "count": 1,
+        "text": "보급 상자 열기",
+        "reward": {
+          "planks": 3
+        }
+      },
+      {
+        "kind": "board",
+        "count": 3,
+        "text": "해 지기 전 모두 판자 3장 이상",
+        "reward": {
+          "ammo": 8
+        }
+      }
+    ]
+  ],
+  "alerts": {
+    "start": "[재난문자] 행정안전부: 서울 전역 감염자 급속 확산. 가까운 건물로 대피하고 출입문을 막으십시오.",
+    "supply": "[재난문자] 국군 보급품 투하. 지도에 표시된 곳에서 회수 바랍니다. 감염자 접근 주의.",
+    "dusk": "[재난문자] 일몰 임박. 야간 감염자 활동 증가. 외출을 삼가십시오."
   }
 }
