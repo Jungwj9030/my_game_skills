@@ -20,6 +20,9 @@ var _loops: Dictionary = {}
 var _next := 0
 var _rng := RandomNumberGenerator.new()
 var _volume_db := 0.0
+## Online host: called as relay(method, args) for every sound friends should
+## also hear (see [NetSync]). Empty offline.
+var relay: Callable
 
 
 func _ready() -> void:
@@ -47,6 +50,8 @@ func _ready() -> void:
 ## Plays [param sound] at 3D world position [param pos]. [param volume_db] is added
 ## to the sound's level; pitch is randomized by ±[param pitch_jitter].
 func play(sound: String, pos: Vector3, volume_db: float = 0.0, pitch_jitter: float = 0.08) -> void:
+	if relay.is_valid():
+		relay.call("play", [sound, pos, volume_db, pitch_jitter])
 	if not _streams.has(sound):
 		return
 	# Variants ("hit", "hit_2", "hit_3") are picked at random so repeats differ.
@@ -68,6 +73,8 @@ func play(sound: String, pos: Vector3, volume_db: float = 0.0, pitch_jitter: flo
 
 ## Plays [param sound] without position (UI, stingers).
 func play_ui(sound: String, volume_db: float = 0.0) -> void:
+	if relay.is_valid() and sound != "click":
+		relay.call("play_ui", [sound, volume_db])
 	if not _streams.has(sound):
 		return
 	for u in _ui:

@@ -75,8 +75,9 @@ func _land() -> void:
 	var p := World.to2(_to)
 	if kind == "molotov":
 		_body.visible = false
-		_game.sfx.play("glass", global_position, 2.0)
-		_game.sfx.play("fire", global_position, 0.0)
+		if not _game.net_puppet:
+			_game.sfx.play("glass", global_position, 2.0)
+			_game.sfx.play("fire", global_position, 0.0)
 		_fire = MeshInstance3D.new()
 		var cm := CylinderMesh.new()
 		var r := float(_data.get("radius", 2.4))
@@ -93,8 +94,11 @@ func _land() -> void:
 		add_child(_fire)
 		_light.light_energy = 3.0
 	else:
-		_game.sfx.play("pop", global_position, 0.0)
+		if not _game.net_puppet:
+			_game.sfx.play("pop", global_position, 0.0)
 		_light.light_energy = 2.0
+	if _game.net_puppet:
+		return  # A friend's copy only shows it; the host's does the rest.
 	_game.make_noise(p, float(_data.get("noise_radius", 0.0)), float(_data.get("noise", 0.0)), null)
 
 
@@ -104,6 +108,8 @@ func _burn(delta: float) -> void:
 	var flicker := 0.75 + 0.25 * sin(Time.get_ticks_msec() * 0.03)
 	_light.light_energy = 3.0 * flicker * clampf(_left, 0.0, 1.0)
 	_fire_mat.albedo_color.a = 0.55 * flicker * clampf(_left, 0.0, 1.0)
+	if _game.net_puppet:
+		return
 	if _pulse <= 0.0:
 		_pulse = 0.08
 		var d := Vector2.from_angle(_game.rng.randf() * TAU) * _game.rng.randf() * r
@@ -119,6 +125,8 @@ func _burn(delta: float) -> void:
 func _lure() -> void:
 	var p := World.to2(global_position)
 	_light.light_energy = 2.5 if _light.light_energy < 1.0 else 0.4
+	if _game.net_puppet:
+		return
 	_game.sfx.play("pop", global_position, -6.0, 0.3)
 	_game.fx.sparks(global_position + Vector3(0, 0.3, 0))
 	var r := float(_data.get("lure_radius", 20.0))

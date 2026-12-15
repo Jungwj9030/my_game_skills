@@ -59,7 +59,7 @@ func show_results(_won: bool) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if game == null or not game.in_menu():
+	if game == null or not game.in_menu() or game.in_lobby:
 		return
 	var pick := -1
 	if game.codex_open:
@@ -363,8 +363,12 @@ func _draw_team() -> float:
 		_icon(s.profession.id if s.profession.id != "" else "med", ic, 16)
 		var tag := s.display_name
 		if not s.is_bot:
-			tag += (" Lv%d" % game.profile.level(game.balance.dict("progression"))) if game.profile else ""
-			tag += "" if s.display_name == "나" else " (나)"
+			if s.level > 0:
+				tag += " Lv%d" % s.level
+			else:
+				tag += (" Lv%d" % game.profile.level(game.balance.dict("progression"))) if game.profile else ""
+			if s == game.player:
+				tag += "" if s.display_name == "나" else " (나)"
 		_text(r.position + Vector2(46, 19), tag, 15, s.vest_color.lightened(0.35))
 		if s.stats.is_downed:
 			var blink := 0.6 + 0.4 * sin(_time * 8.0)

@@ -172,6 +172,10 @@ func take_hit(amount: float, dir: Vector2, by: Survivor = null) -> bool:
 func _physics_process(delta: float) -> void:
 	if game == null or game.ended:
 		return
+	if game.net_puppet:
+		_net_boss_tick()
+		net_tick(delta)
+		return
 	_tick_aggro(delta)
 	_slam_cd = maxf(_slam_cd - delta, 0.0)
 	_charge_cd = maxf(_charge_cd - delta, 0.0)
@@ -340,3 +344,42 @@ func _update_markers() -> void:
 	_next_marker.visible = n != null and n != t and not n.stats.is_downed
 	if _next_marker.visible:
 		_next_marker.global_position = n.global_position + Vector3(0, 3.0 - bob, 0)
+
+
+# --- Online (see NetSync) ----------------------------------------------------
+
+const _MODES := ["", "slam", "charge_windup", "charge"]
+var _net_k := 0.0
+
+
+## Host: boss-only state (attack telegraphs, aggro) for a snapshot.
+func net_boss_state() -> Array:
+	var k := 0.0
+	if mode == "slam":
+		k = 1.0 - _mode_t / _windup("slam_windup")
+	elif mode == "charge_windup":
+		k = 1.0 - _mode_t / _windup("charge_windup")
+	return [_MODES.find(mode), snappedf(k, 0.01), slam_at.x, slam_at.y, charge_dir.x, charge_dir.y,
+		aggro.target, aggro.next_target, snappedf(aggro.time_left, 0.1), raged]
+
+
+## Friend: takes [method net_boss_state].
+func net_boss_apply(d: Array) -> void:
+	mode = _MODES[clampi(int(d[0]), 0, _MODES.size() - 1)]
+	_net_k = float(d[1])
+	slam_at = Vector2(float(d[2]), float(d[3]))
+	charge_dir = Vector2(float(d[4]), float(d[5]))
+	aggro.target = int(d[6])
+	aggro.next_target = int(d[7])
+	aggro.time_left = float(d[8])
+	raged = bool(d[9])
+
+
+func _net_boss_tick() -> void:
+	_update_markers()
+	_disc.visible = false
+	_lane.visible = false
+	if mode == "slam":
+		_show_disc(slam_at, float(_b.get("slam_radius", 3.0)), _net_k)
+	elif mode == "charge_windup":
+		_show_lane(_net_k)
