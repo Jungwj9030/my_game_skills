@@ -29,6 +29,10 @@ var meshes: Array[MeshInstance3D] = []
 ## Forward lean of the spine at rest (zombies hunch).
 var hunch := 0.0
 
+## Shared glowing-eye material of every zombie; [method set_eye_glow] turns
+## it up at night so eyes show in the dark before the bodies do.
+static var eye_glow: StandardMaterial3D
+
 var _world: World
 var _hip_y := 0.95
 var _accessories: Array[Node] = []
@@ -80,8 +84,10 @@ func build(world: World, o: Dictionary) -> void:
 	var hmi := _mesh(head, hm, Vector3(0, 0.13, 0.01), skin)
 	hmi.scale = Vector3(0.95, 1.08, 1.0)
 	var eye_col := Color("f0e85a") if zombie else Color("201a18")
-	box(head, Vector3(0.045, 0.035, 0.02), Vector3(-0.055, 0.15, 0.145), eye_col)
-	box(head, Vector3(0.045, 0.035, 0.02), Vector3(0.055, 0.15, 0.145), eye_col)
+	for ex in [-0.055, 0.055]:
+		var eye := box(head, Vector3(0.05, 0.04, 0.02), Vector3(ex, 0.15, 0.145), eye_col)
+		if zombie:
+			eye.material_override = _eye_glow()
 	box(head, Vector3(0.04, 0.05, 0.04), Vector3(0, 0.1, 0.155), skin.darkened(0.08))
 	if zombie:
 		box(head, Vector3(0.1, 0.03, 0.02), Vector3(0, 0.04, 0.145), Color("2a0a0a"))
@@ -121,6 +127,21 @@ func _hair(col: Color, style: String) -> void:
 
 
 # --- Mesh helpers -----------------------------------------------------------
+
+static func _eye_glow() -> StandardMaterial3D:
+	if eye_glow == null:
+		eye_glow = StandardMaterial3D.new()
+		eye_glow.albedo_color = Color("f0e85a")
+		eye_glow.emission_enabled = true
+		eye_glow.emission = Color("ffe070")
+		eye_glow.emission_energy_multiplier = 0.0
+	return eye_glow
+
+
+## 0 = plain yellow eyes (day) … 1 = bright glints that bloom (night).
+static func set_eye_glow(amount: float) -> void:
+	_eye_glow().emission_energy_multiplier = amount * 9.0
+
 
 func _pivot(parent: Node3D, pos: Vector3) -> Node3D:
 	var n := Node3D.new()

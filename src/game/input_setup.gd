@@ -15,6 +15,8 @@ const KEYS := {
 	"use_med": [KEY_H],
 	"use_antidote": [KEY_R],
 	"team_plan": [KEY_G],
+	"power": [KEY_B],
+	"guide_skip": [KEY_F1],
 	"ping": [KEY_Q],
 	"craft_next": [KEY_TAB, KEY_C],
 	"craft_prev": [KEY_X],

@@ -80,7 +80,9 @@ func test_balance_file_recipes_are_complete() -> void:
 			assert_bool(known).override_failure_message("%s weapon %s" % [id, wid]).is_true()
 		if r.has("trap"):
 			assert_bool(bal.dict("traps").has(str(r["trap"]))).override_failure_message(id).is_true()
-		var does_something := r.has("makes") or wid != "" or r.has("trap")
+		if r.has("furniture"):
+			assert_bool(ShelterKit.PIECES.has(str(r["furniture"]))).override_failure_message(id).is_true()
+		var does_something := r.has("makes") or wid != "" or r.has("trap") or r.has("furniture")
 		assert_bool(does_something).override_failure_message(id).is_true()
 
 

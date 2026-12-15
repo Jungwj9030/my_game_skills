@@ -26,6 +26,8 @@ var loot_spots: Array[LootSpot] = []
 var shelters: Array[Shelter] = []
 var safehouse: Shelter
 var building_rects: Array[Rect2] = []
+## Map buildings (not blocks or shelters): {"rect", "kind", "name", "height"}.
+var buildings: Array[Dictionary] = []
 ## Street lamp plane positions; [Game] hangs a light on each.
 var streetlights: Array[Vector2] = []
 ## Plane position of the safehouse workbench (작업대).
@@ -456,6 +458,7 @@ func _build_building(b: Dictionary, balance: Balance, rng: RandomNumberGenerator
 	var h := float(b.get("height", 3.0))
 	var kind: String = b.get("kind", "convenience")
 	building_rects.append(r)
+	buildings.append({"rect": r, "kind": kind, "name": str(b.get("name", "")), "height": h})
 	_collider(r, maxf(h, 2.0), LAYER_WALL)
 	if visuals:
 		_draw_building(r, h, b)
@@ -1036,6 +1039,15 @@ func detour(from: Vector2, to: Vector2) -> Vector2:
 			best_cost = cost
 			best = c
 	return best
+
+
+## Roof height of building [param r] (its collider is as tall as the building).
+func roof_height(r: Rect2) -> float:
+	for c in get_children():
+		if c is StaticBody3D and absf(c.position.x - r.get_center().x) < 0.01 \
+				and absf(c.position.z - r.get_center().y) < 0.01:
+			return c.position.y * 2.0
+	return 6.0
 
 
 ## A random open plane point at least [param min_dist] from the safehouse.
