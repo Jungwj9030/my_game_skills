@@ -35,6 +35,11 @@ var _font: Font
 var _night_windows: Array[MeshInstance3D] = []
 var _deco_rng := RandomNumberGenerator.new()
 var _mats: Dictionary = {}
+## Map look: "city" (서울 블록), "highway", "subway" or "port". See [WorldDecor].
+var theme := "city"
+## True for an underground map (no rain, no sky).
+var indoor := false
+var _decor: WorldDecor
 
 
 ## Plane point (x, z) → world position at height [param y].
@@ -62,6 +67,9 @@ static func _rect(a: Array) -> Rect2:
 func build(map: Dictionary, balance: Balance, rng: RandomNumberGenerator, font: Font, visuals: bool = true) -> void:
 	_font = font
 	_deco_rng.seed = 7
+	theme = str(map.get("theme", "city"))
+	indoor = bool(map.get("indoor", false))
+	_decor = WorldDecor.new(self)
 	var s: Array = map.get("size", [75, 50])
 	size = Vector2(s[0], s[1])
 	var sh: Dictionary = map.get("safehouse", {})
@@ -70,7 +78,12 @@ func build(map: Dictionary, balance: Balance, rng: RandomNumberGenerator, font: 
 	wall_thickness = float(sh.get("wall", 0.5))
 	_add_bounds()
 	if visuals:
-		_build_ground(map.get("roads", {}))
+		if theme == "city":
+			_build_ground(map.get("roads", {}))
+		else:
+			_decor.ground(theme)
+			for d in map.get("decor", []):
+				_decor.build(d)
 	safehouse = _build_shelter(sh, true, balance, rng, visuals)
 	barricades = safehouse.barricades
 	var wb: Array = sh.get("workbench", [])
@@ -81,14 +94,31 @@ func build(map: Dictionary, balance: Balance, rng: RandomNumberGenerator, font: 
 		_build_building(b, balance, rng, visuals)
 	for d in map.get("shelters", []):
 		_build_shelter(d, false, balance, rng, visuals)
+	for bl in map.get("blocks", []):
+		_build_block(bl, visuals)
 	for l in map.get("streetlights", []):
 		streetlights.append(Vector2(l[0], l[1]))
 		if visuals:
-			_build_lamp(streetlights.back())
+			if theme == "subway":
+				_decor.ceiling_light(streetlights.back())
+			else:
+				_build_lamp(streetlights.back())
 	if visuals:
 		for p in map.get("props", []):
 			_build_prop(p)
-		_build_street_details(map.get("roads", {}))
+		if theme == "city":
+			_build_street_details(map.get("roads", {}))
+
+
+## A solid piece of the map that is not a building (guardrail, median
+## barrier, subway pillar, fence, the sea): collider, no loot.
+func _build_block(b: Dictionary, visuals: bool) -> void:
+	var r := _rect(b.get("rect", [0, 0, 1, 1]))
+	var h := float(b.get("height", 1.0))
+	building_rects.append(r)
+	_collider(r, maxf(h, 2.0), LAYER_WALL)
+	if visuals:
+		_decor.block(str(b.get("kind", "")), r, h)
 
 
 # --- Geometry helpers -------------------------------------------------------
@@ -280,6 +310,9 @@ func _build_shelter(d: Dictionary, is_safehouse: bool, balance: Balance, rng: Ra
 func _build_interior(sh: Shelter) -> void:
 	var r := sh.rect
 	var o := r.position
+	if sh.kind in ["garage", "warehouse", "office"]:
+		_decor.interior(sh)
+		return
 	match sh.kind:
 		"mart":
 			for k in 3:
@@ -365,6 +398,8 @@ func _build_building(b: Dictionary, balance: Balance, rng: RandomNumberGenerator
 	_collider(r, maxf(h, 2.0), LAYER_WALL)
 	if visuals:
 		_draw_building(r, h, b)
+	if not bool(b.get("loot", true)):
+		return
 	var n := _side_normal(b.get("loot_side", "south"))
 	var face := r.get_center() + Vector2(n.x * r.size.x * 0.5, n.y * r.size.y * 0.5)
 	var spot := LootSpot.new()
@@ -377,19 +412,22 @@ func _build_building(b: Dictionary, balance: Balance, rng: RandomNumberGenerator
 
 func _draw_building(r: Rect2, h: float, b: Dictionary) -> void:
 	var kind: String = b.get("kind", "")
+	if WorldDecor.draws(kind):
+		_decor.building(kind, r, h, b)
+		return
 	var base := Color(b.get("color", "cccccc"))
 	var sign_col := Color(b.get("sign_color", "333333"))
 	if kind == "car":
 		var body_h := h * 0.55
 		box(Vector3(r.size.x, body_h, r.size.y), to3(r.get_center(), body_h * 0.5 + 0.15), base, 0.5)
-		var is_bus: bool = b.get("name", "") == "마을버스"
+		var is_bus: bool = b.get("name", "") == "마을버스" or bool(b.get("bus", false))
 		var cab := Vector3(r.size.x * (0.92 if is_bus else 0.55), h - body_h, r.size.y * 0.9)
 		box(cab, to3(r.get_center(), body_h + cab.y * 0.5 + 0.15), Color("27313c"), 0.2)
 		for dx in [-0.35, 0.35]:
 			for dz in [-0.5, 0.5]:
 				box(Vector3(0.6, 0.6, 0.25), to3(r.get_center() + Vector2(r.size.x * dx, r.size.y * dz), 0.3), Color("151515"))
 		if _font and is_bus:
-			_label("마을버스 02", to3(Vector2(r.get_center().x, r.end.y + 0.02), body_h * 0.6 + 0.15), 40, Color.WHITE)
+			_label(str(b.get("text", "마을버스 02")), to3(Vector2(r.get_center().x, r.end.y + 0.02), body_h * 0.6 + 0.15), 40, Color.WHITE)
 		return
 	box(Vector3(r.size.x, h, r.size.y), to3(r.get_center(), h * 0.5), base)
 	box(Vector3(r.size.x + 0.2, 0.25, r.size.y + 0.2), to3(r.get_center(), h + 0.1), base.darkened(0.25))
@@ -745,15 +783,19 @@ func detour(from: Vector2, to: Vector2) -> Vector2:
 			blocks.append(sh.rect)
 	var best_hit := INF
 	var hit_rect := Rect2()
+	var core := Rect2()
 	for r in blocks:
 		var g := r.grow(0.5)
-		if g.has_point(from):
+		# Only skip a block we are actually inside; brushing against a thin
+		# guardrail (inside its margin) must still route around it.
+		if r.grow(0.05).has_point(from):
 			continue
 		if segment_hits_rect(from, to, g):
-			var d := from.distance_to(g.get_center())
+			var d := from.distance_to(g.get_center()) if not g.has_point(from) else 0.0
 			if d < best_hit:
 				best_hit = d
 				hit_rect = g
+				core = r.grow(0.2)
 	if best_hit == INF:
 		return to
 	var big := hit_rect.grow(0.9)
@@ -762,12 +804,12 @@ func detour(from: Vector2, to: Vector2) -> Vector2:
 	var best_cost := INF
 	for c: Vector2 in corners:
 		# Skip the corner we are standing on (else we would aim at ourselves).
-		if from.distance_to(c) < 0.6 or segment_hits_rect(from, c, hit_rect):
+		if from.distance_to(c) < 0.6 or segment_hits_rect(from, c, core):
 			continue
 		var cost := from.distance_to(c) + c.distance_to(to)
 		# A corner that still has the block between it and the target is a
 		# dead end unless nothing better exists.
-		if segment_hits_rect(c, to, hit_rect):
+		if segment_hits_rect(c, to, core):
 			cost += 1000.0
 		if cost < best_cost:
 			best_cost = cost

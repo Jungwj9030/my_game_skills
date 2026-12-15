@@ -379,6 +379,51 @@
         "ammo": 1,
         "fuel": 2,
         "parts": 1
+      },
+      "garage": {
+        "scrap": 5,
+        "parts": 5,
+        "fuel": 4,
+        "planks": 2,
+        "ammo": 1
+      },
+      "warehouse": {
+        "food": 4,
+        "cloth": 4,
+        "planks": 4,
+        "scrap": 2,
+        "parts": 1
+      },
+      "office": {
+        "food": 3,
+        "med": 2,
+        "cloth": 2,
+        "ammo": 1,
+        "parts": 1,
+        "antidote": 1
+      },
+      "truck": {
+        "food": 4,
+        "cloth": 3,
+        "planks": 3,
+        "scrap": 2,
+        "parts": 2,
+        "fuel": 2
+      },
+      "container": {
+        "food": 3,
+        "cloth": 3,
+        "scrap": 3,
+        "parts": 3,
+        "ammo": 2,
+        "med": 1
+      },
+      "train": {
+        "food": 3,
+        "med": 2,
+        "cloth": 2,
+        "ammo": 1,
+        "scrap": 1
       }
     },
     "searches_per_spot": 3,
@@ -406,6 +451,32 @@
         "pipe"
       ],
       "hospital": [
+        "pipe"
+      ],
+      "truck": [
+        "pipe",
+        "crowbar",
+        "axe"
+      ],
+      "container": [
+        "shotgun",
+        "crowbar",
+        "axe"
+      ],
+      "train": [
+        "pipe",
+        "crowbar",
+        "axe"
+      ],
+      "garage": [
+        "crowbar",
+        "axe"
+      ],
+      "warehouse": [
+        "pipe",
+        "crowbar"
+      ],
+      "office": [
         "pipe"
       ]
     },
@@ -437,6 +508,30 @@
         "chance": 0.06,
         "items": {
           "pipe": 1
+        }
+      },
+      "garage": {
+        "chance": 0.2,
+        "items": {
+          "axe": 3,
+          "sledge": 2,
+          "firesuit": 2
+        }
+      },
+      "warehouse": {
+        "chance": 0.15,
+        "items": {
+          "vest": 2,
+          "axe": 2,
+          "crowbar": 2
+        }
+      },
+      "office": {
+        "chance": 0.12,
+        "items": {
+          "vest": 2,
+          "shotgun": 1,
+          "crowbar": 1
         }
       }
     },
@@ -1294,7 +1389,7 @@
       {
         "id": "pyeongtaek",
         "name": "평택",
-        "place": "고속도로 휴게소",
+        "place": "경부고속도로 휴게소",
         "map": "res://assets/data/map_pyeongtaek.json",
         "zombies": 1.15,
         "zombie_hp": 1.1,
@@ -1310,9 +1405,25 @@
         }
       },
       {
+        "id": "daejeon",
+        "name": "대전",
+        "place": "지하철 대전역",
+        "map": "res://assets/data/map_daejeon.json",
+        "zombies": 1.2,
+        "zombie_hp": 1.12,
+        "boss_hp": 1.3,
+        "rain": false,
+        "fog": 0.6,
+        "ground": "3a3c40",
+        "intro": "[재난문자] 대전 도시철도 운행 중단. 지상은 감염자 과밀. 지하 승강장으로 대피하십시오.",
+        "weather": {
+          "clear": 1
+        }
+      },
+      {
         "id": "busan",
         "name": "부산항",
-        "place": "피난선 부두",
+        "place": "컨테이너 부두",
         "map": "res://assets/data/map_busan.json",
         "zombies": 1.3,
         "zombie_hp": 1.2,
@@ -1784,7 +1895,7 @@
       "name": "부산항",
       "desc": "부산항 도착",
       "stat": "best_region",
-      "goal": 3
+      "goal": 4
     },
     {
       "id": "ghost",

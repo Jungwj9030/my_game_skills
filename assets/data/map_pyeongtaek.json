@@ -1,295 +1,650 @@
 {
-  "_note": "평택 고속도로 휴게소. tools/maps/make_region_maps.py가 서울 맵을 좌우로 뒤집어 만든다. 한 블록 맵 배치(미터). rect = [x, z, 너비, 깊이]. 3D에서 x는 오른쪽, z는 화면 아래쪽(남쪽). 건물은 막힌 덩어리이고 loot_side 쪽 문 앞에서 뒤진다. height = 건물 높이. shelters = 들어갈 수 있는 건물(벽·문·창문·안쪽 뒤지기 자리, spots의 pos는 rect 왼쪽 위 기준 상대 좌표).",
+  "_note": "평택: 경부고속도로 정체 구간과 휴게소. tools/maps/make_region_maps.py가 만든다.",
+  "theme": "highway",
   "size": [
     75.0,
     50.0
   ],
   "safehouse": {
-    "name": "휴게소 편의점",
+    "name": "평택휴게소 본관",
     "rect": [
-      31.875,
-      21.25,
+      32,
+      31.5,
       11.25,
       7.5
     ],
     "wall": 0.5,
+    "height": 1.3,
+    "workbench": [
+      34.8,
+      32.7
+    ],
     "openings": [
       {
         "id": "door",
-        "label": "정문",
+        "label": "본관 정문",
         "side": "south",
         "offset": 0.5,
         "width": 2.25
       },
       {
         "id": "north",
-        "label": "북쪽 창",
+        "label": "본관 북쪽 입구",
         "side": "north",
         "offset": 0.5,
         "width": 1.875
       },
       {
         "id": "west",
-        "label": "동쪽 창",
-        "side": "east",
+        "label": "본관 서쪽 창",
+        "side": "west",
         "offset": 0.5,
         "width": 1.875
       },
       {
         "id": "east",
-        "label": "서쪽 창",
-        "side": "west",
+        "label": "본관 동쪽 창",
+        "side": "east",
         "offset": 0.5,
         "width": 1.875
       }
-    ],
-    "height": 1.3,
-    "workbench": [
-      40.2,
-      22.4
     ]
   },
   "buildings": [
     {
-      "name": "물류 창고 A",
-      "kind": "apartment",
-      "rect": [
-        55.0,
-        33.125,
-        10.625,
-        7.188
-      ],
-      "color": "b8b0a0",
-      "sign_color": "7a6a50",
-      "loot_side": "north",
-      "height": 5.0
-    },
-    {
-      "name": "물류 창고 B",
-      "kind": "apartment",
-      "rect": [
-        8.75,
-        33.75,
-        10.625,
-        7.188
-      ],
-      "color": "b8b0a0",
-      "sign_color": "7a6a50",
-      "loot_side": "north",
-      "height": 5.0
-    },
-    {
-      "name": "고속버스",
+      "name": "버려진 차",
       "kind": "car",
       "rect": [
-        33.75,
-        39.062,
-        7.5,
-        2.188
+        3,
+        5,
+        3.75,
+        1.875
       ],
-      "color": "c8c8c0",
+      "color": "6d7480",
       "sign_color": "f2f2f2",
+      "loot_side": "south",
+      "height": 1.4,
+      "loot": false
+    },
+    {
+      "name": "택배 트럭",
+      "kind": "truck",
+      "rect": [
+        10,
+        7.6,
+        8,
+        2.4
+      ],
+      "color": "e8e4d8",
       "loot_side": "north",
-      "height": 2.4
+      "height": 2.6,
+      "loot": true,
+      "facing": "west",
+      "text": "한빛택배"
     },
     {
       "name": "버려진 차",
       "kind": "car",
       "rect": [
-        32.5,
-        9.375,
+        22,
+        4.8,
+        3.75,
+        1.875
+      ],
+      "color": "a04838",
+      "sign_color": "f2f2f2",
+      "loot_side": "south",
+      "height": 1.4,
+      "loot": true
+    },
+    {
+      "name": "고속버스",
+      "kind": "car",
+      "rect": [
+        28,
+        7.3,
+        9,
+        2.5
+      ],
+      "color": "c8c8c0",
+      "sign_color": "f2f2f2",
+      "loot_side": "north",
+      "height": 2.6,
+      "loot": true,
+      "bus": true,
+      "text": "우등고속"
+    },
+    {
+      "name": "버려진 차",
+      "kind": "car",
+      "rect": [
+        42,
+        5.2,
+        3.75,
+        1.875
+      ],
+      "color": "3a5a8a",
+      "sign_color": "f2f2f2",
+      "loot_side": "south",
+      "height": 1.4,
+      "loot": false
+    },
+    {
+      "name": "냉동 트럭",
+      "kind": "truck",
+      "rect": [
+        50,
+        7.4,
+        8.5,
+        2.4
+      ],
+      "color": "d8dde0",
+      "loot_side": "north",
+      "height": 2.6,
+      "loot": true,
+      "facing": "west",
+      "text": "냉동식품"
+    },
+    {
+      "name": "버려진 차",
+      "kind": "car",
+      "rect": [
+        63,
+        4.9,
+        3.75,
+        1.875
+      ],
+      "color": "8a8a80",
+      "sign_color": "f2f2f2",
+      "loot_side": "south",
+      "height": 1.4,
+      "loot": true
+    },
+    {
+      "name": "버려진 차",
+      "kind": "car",
+      "rect": [
+        6,
+        12.6,
         3.75,
         1.875
       ],
       "color": "506070",
       "sign_color": "f2f2f2",
       "loot_side": "south",
-      "height": 1.4
+      "height": 1.4,
+      "loot": false
     },
     {
       "name": "버려진 차",
       "kind": "car",
       "rect": [
-        46.25,
-        31.25,
+        15,
+        15.4,
         3.75,
         1.875
       ],
-      "color": "a08040",
+      "color": "b8a060",
+      "sign_color": "f2f2f2",
+      "loot_side": "north",
+      "height": 1.4,
+      "loot": true
+    },
+    {
+      "name": "화물 트럭",
+      "kind": "truck",
+      "rect": [
+        24,
+        12.3,
+        8,
+        2.4
+      ],
+      "color": "2a6a4a",
+      "loot_side": "south",
+      "height": 2.6,
+      "loot": true,
+      "facing": "east",
+      "text": "건설자재"
+    },
+    {
+      "name": "버려진 차",
+      "kind": "car",
+      "rect": [
+        38,
+        15.6,
+        3.75,
+        1.875
+      ],
+      "color": "702a2a",
+      "sign_color": "f2f2f2",
+      "loot_side": "north",
+      "height": 1.4,
+      "loot": false
+    },
+    {
+      "name": "관광버스",
+      "kind": "car",
+      "rect": [
+        45,
+        12.4,
+        9,
+        2.5
+      ],
+      "color": "2a6ab0",
+      "sign_color": "f2f2f2",
+      "loot_side": "south",
+      "height": 2.6,
+      "loot": true,
+      "bus": true,
+      "text": "관광버스"
+    },
+    {
+      "name": "버려진 차",
+      "kind": "car",
+      "rect": [
+        58,
+        15.2,
+        3.75,
+        1.875
+      ],
+      "color": "d8d8d0",
+      "sign_color": "f2f2f2",
+      "loot_side": "north",
+      "height": 1.4,
+      "loot": true
+    },
+    {
+      "name": "화물 트럭",
+      "kind": "truck",
+      "rect": [
+        64,
+        12.6,
+        8,
+        2.4
+      ],
+      "color": "9a3a2a",
+      "loot_side": "south",
+      "height": 2.6,
+      "loot": false,
+      "facing": "east"
+    },
+    {
+      "name": "주차된 차",
+      "kind": "car",
+      "rect": [
+        17.6,
+        21,
+        1.875,
+        3.75
+      ],
+      "color": "4a4a52",
+      "sign_color": "f2f2f2",
+      "loot_side": "east",
+      "height": 1.4,
+      "loot": true
+    },
+    {
+      "name": "주차된 차",
+      "kind": "car",
+      "rect": [
+        55.1,
+        21,
+        1.875,
+        3.75
+      ],
+      "color": "a8a8a0",
       "sign_color": "f2f2f2",
       "loot_side": "west",
-      "height": 1.4
+      "height": 1.4,
+      "loot": false
+    }
+  ],
+  "blocks": [
+    {
+      "kind": "jersey",
+      "rect": [
+        0,
+        10.6,
+        9,
+        0.8
+      ],
+      "height": 0.9
+    },
+    {
+      "kind": "jersey",
+      "rect": [
+        13,
+        10.6,
+        9,
+        0.8
+      ],
+      "height": 0.9
+    },
+    {
+      "kind": "jersey",
+      "rect": [
+        26,
+        10.6,
+        8,
+        0.8
+      ],
+      "height": 0.9
+    },
+    {
+      "kind": "jersey",
+      "rect": [
+        38,
+        10.6,
+        10,
+        0.8
+      ],
+      "height": 0.9
+    },
+    {
+      "kind": "jersey",
+      "rect": [
+        52,
+        10.6,
+        10,
+        0.8
+      ],
+      "height": 0.9
+    },
+    {
+      "kind": "jersey",
+      "rect": [
+        66,
+        10.6,
+        9,
+        0.8
+      ],
+      "height": 0.9
+    },
+    {
+      "kind": "guardrail",
+      "rect": [
+        0,
+        18.7,
+        4.5,
+        0.3
+      ],
+      "height": 0.8
+    },
+    {
+      "kind": "guardrail",
+      "rect": [
+        12.5,
+        18.7,
+        11.5,
+        0.3
+      ],
+      "height": 0.8
+    },
+    {
+      "kind": "guardrail",
+      "rect": [
+        28,
+        18.7,
+        12,
+        0.3
+      ],
+      "height": 0.8
+    },
+    {
+      "kind": "guardrail",
+      "rect": [
+        44,
+        18.7,
+        12,
+        0.3
+      ],
+      "height": 0.8
+    },
+    {
+      "kind": "guardrail",
+      "rect": [
+        66,
+        18.7,
+        9,
+        0.3
+      ],
+      "height": 0.8
+    }
+  ],
+  "decor": [
+    {
+      "kind": "asphalt",
+      "rect": [
+        -20,
+        4,
+        115,
+        6.5
+      ],
+      "lanes": [
+        2.15,
+        4.3
+      ],
+      "edges": [
+        0.25,
+        6.25
+      ]
+    },
+    {
+      "kind": "asphalt",
+      "rect": [
+        -20,
+        11.5,
+        115,
+        6.5
+      ],
+      "lanes": [
+        2.15,
+        4.3
+      ],
+      "edges": [
+        0.25,
+        6.25
+      ]
+    },
+    {
+      "kind": "asphalt",
+      "rect": [
+        5,
+        18.5,
+        7,
+        32
+      ],
+      "lanes": [
+        3.5
+      ]
+    },
+    {
+      "kind": "asphalt",
+      "rect": [
+        60,
+        18.5,
+        6,
+        11
+      ],
+      "lanes": [
+        3.0
+      ]
+    },
+    {
+      "kind": "parking",
+      "rect": [
+        14,
+        20.5,
+        46,
+        6
+      ]
+    },
+    {
+      "kind": "asphalt",
+      "rect": [
+        12,
+        26.5,
+        63,
+        3
+      ]
+    },
+    {
+      "kind": "tiles",
+      "rect": [
+        12,
+        29.5,
+        63,
+        20.5
+      ],
+      "color": "a8a296"
+    },
+    {
+      "kind": "gantry_sign",
+      "rect": [
+        33,
+        11.5,
+        0.5,
+        6.5
+      ],
+      "text": "부산 320 · 대전 140"
+    },
+    {
+      "kind": "gantry_sign",
+      "rect": [
+        55,
+        4,
+        0.5,
+        6.5
+      ],
+      "text": "서울 65 ↑"
     }
   ],
   "streetlights": [
     [
-      47.5,
-      16.25
+      14,
+      28
     ],
     [
-      47.5,
-      33.125
+      30,
+      28
     ],
     [
-      26.25,
-      16.25
+      46,
+      28
     ],
     [
-      26.25,
-      33.125
+      62,
+      28
     ],
     [
-      65.625,
-      16.25
+      27,
+      44
     ],
     [
-      9.375,
-      16.25
+      48,
+      44
     ],
     [
-      65.625,
-      33.125
+      8.5,
+      24
     ],
     [
-      9.375,
-      33.125
-    ],
-    [
-      37.5,
-      33.125
-    ],
-    [
-      37.5,
-      16.25
+      8.5,
+      40
     ]
   ],
   "props": [
     {
-      "kind": "trash",
+      "kind": "cone",
       "pos": [
-        51.25,
-        16.25
-      ]
-    },
-    {
-      "kind": "trash",
-      "pos": [
-        23.438,
-        32.812
+        7,
+        19.5
       ]
     },
     {
       "kind": "cone",
       "pos": [
-        43.75,
-        31.25
+        8.5,
+        19.8
       ]
     },
     {
       "kind": "cone",
       "pos": [
-        42.812,
-        30.938
+        10,
+        19.5
       ]
     },
     {
-      "kind": "manhole",
+      "kind": "trash",
       "pos": [
-        47.5,
-        24.375
+        26,
+        30
       ]
     },
     {
-      "kind": "manhole",
+      "kind": "trash",
       "pos": [
-        26.25,
-        9.375
+        47,
+        39.5
+      ]
+    },
+    {
+      "kind": "crate",
+      "pos": [
+        49,
+        31
       ]
     },
     {
       "kind": "crack",
       "pos": [
-        34.375,
-        46.875
+        20,
+        8.5
       ]
     },
     {
-      "kind": "trash",
+      "kind": "crack",
       "pos": [
-        61.875,
-        31.25
-      ]
-    },
-    {
-      "kind": "bike",
-      "pos": [
-        29.375,
-        17.5
-      ]
-    },
-    {
-      "kind": "crate",
-      "pos": [
-        41.875,
-        22.5
-      ]
-    },
-    {
-      "kind": "crate",
-      "pos": [
-        33.281,
-        27.344
-      ]
-    },
-    {
-      "kind": "counter",
-      "pos": [
-        37.5,
-        22.188
+        47,
+        16.5
       ]
     }
   ],
   "roads": {
-    "horizontal_z": [
-      18.125,
-      30.938
-    ],
-    "vertical_x": [
-      26.25,
-      47.5
-    ],
-    "width": 3.4,
-    "sidewalk": 0.2
+    "horizontal_z": [],
+    "vertical_x": [],
+    "width": 3.4
   },
   "shelters": [
     {
-      "name": "휴게소 식당가",
+      "name": "휴게소 편의점",
       "kind": "mart",
       "rect": [
-        51.5,
-        6.5,
-        12.0,
-        8.0
+        13,
+        31,
+        11,
+        7.5
       ],
       "wall": 0.5,
       "height": 1.5,
-      "color": "d8cfb8",
+      "color": "e8e0cc",
       "sign_color": "e07020",
       "floor": "a29e92",
       "zombie_outfit": "mart",
       "openings": [
         {
           "id": "door",
-          "label": "식당가 정문",
-          "side": "south",
+          "label": "편의점 문",
+          "side": "east",
           "offset": 0.5,
           "width": 2.25
         },
         {
           "id": "back",
-          "label": "식당가 뒷문",
+          "label": "편의점 뒷문",
           "side": "north",
-          "offset": 0.2,
+          "offset": 0.8,
           "width": 1.875
         }
       ],
@@ -304,45 +659,45 @@
         {
           "label": "냉장 코너",
           "pos": [
-            9.0,
+            8.5,
             2.0
           ]
         },
         {
           "label": "창고",
           "pos": [
-            9.5,
-            6.2
+            8.5,
+            6.0
           ]
         }
       ]
     },
     {
-      "name": "고속도로 응급센터",
-      "kind": "hospital",
+      "name": "주유소 정비소",
+      "kind": "garage",
       "rect": [
-        10.0,
-        6.5,
-        12.5,
-        8.0
+        52,
+        30.5,
+        12,
+        8
       ],
       "wall": 0.5,
       "height": 1.5,
-      "color": "e0e4e6",
-      "sign_color": "2a7ac0",
-      "floor": "9aa4a6",
-      "zombie_outfit": "doctor",
+      "color": "d0c8b8",
+      "sign_color": "d0a020",
+      "floor": "8a8478",
+      "zombie_outfit": "construction",
       "openings": [
         {
           "id": "door",
-          "label": "응급센터 정문",
-          "side": "south",
-          "offset": 0.6,
-          "width": 2.25
+          "label": "정비소 셔터",
+          "side": "north",
+          "offset": 0.4,
+          "width": 2.5
         },
         {
-          "id": "east",
-          "label": "응급센터 서쪽 창",
+          "id": "west",
+          "label": "정비소 창",
           "side": "west",
           "offset": 0.5,
           "width": 1.875
@@ -350,23 +705,23 @@
       ],
       "spots": [
         {
-          "label": "약품 보관함",
+          "label": "공구함",
           "pos": [
             2.0,
             2.0
           ]
         },
         {
-          "label": "처치실",
+          "label": "리프트 옆",
           "pos": [
             6.5,
-            4.5
+            5.5
           ]
         },
         {
-          "label": "응급실",
+          "label": "부품 선반",
           "pos": [
-            10.5,
+            10.0,
             2.0
           ]
         }
@@ -376,9 +731,9 @@
       "name": "고속도로 순찰대",
       "kind": "police",
       "rect": [
-        54.5,
-        21.25,
-        14.0,
+        55,
+        41,
+        13,
         7.5
       ],
       "wall": 0.5,
@@ -396,16 +751,16 @@
           "width": 2.25
         },
         {
-          "id": "west",
-          "label": "순찰대 동쪽 창",
-          "side": "east",
-          "offset": 0.5,
+          "id": "north",
+          "label": "순찰대 북쪽 창",
+          "side": "north",
+          "offset": 0.75,
           "width": 1.875
         }
       ],
       "spots": [
         {
-          "label": "무기고",
+          "label": "무기 보관함",
           "pos": [
             2.2,
             2.0
@@ -419,65 +774,65 @@
           ]
         },
         {
-          "label": "증거물 보관실",
+          "label": "압수품 창고",
           "pos": [
-            3.0,
+            10.5,
             5.8
           ]
         }
       ]
     },
     {
-      "name": "주유소 정비소",
-      "kind": "fire",
+      "name": "화물차 기사 쉼터",
+      "kind": "office",
       "rect": [
-        6.5,
-        21.25,
-        14.0,
+        12,
+        41,
+        12,
         7.5
       ],
       "wall": 0.5,
       "height": 1.5,
-      "color": "d0c8b8",
-      "sign_color": "d0a020",
-      "floor": "a09890",
-      "zombie_outfit": "firefighter",
+      "color": "c8b8a0",
+      "sign_color": "6a4a30",
+      "floor": "8e8676",
+      "zombie_outfit": "construction",
       "openings": [
         {
           "id": "door",
-          "label": "정비소 문",
+          "label": "쉼터 문",
           "side": "east",
           "offset": 0.5,
-          "width": 2.5
+          "width": 2.25
         },
         {
           "id": "north",
-          "label": "정비소 북쪽 창",
+          "label": "쉼터 북쪽 창",
           "side": "north",
-          "offset": 0.25,
+          "offset": 0.3,
           "width": 1.875
         }
       ],
       "spots": [
         {
-          "label": "장비 보관대",
+          "label": "휴게실 책상",
           "pos": [
-            12.0,
-            1.8
+            2.0,
+            2.0
           ]
         },
         {
-          "label": "소방차 옆",
+          "label": "사물함",
           "pos": [
-            7.0,
-            5.8
+            6.0,
+            5.0
           ]
         },
         {
-          "label": "탈의실",
+          "label": "탕비실",
           "pos": [
-            12.0,
-            5.8
+            10.0,
+            2.0
           ]
         }
       ]

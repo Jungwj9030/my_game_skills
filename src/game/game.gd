@@ -753,7 +753,11 @@ func _update_lighting() -> void:
 	_env.background_color = Color("6d7682").lerp(Color("ff9a60"), dusk * 0.5).lerp(Color("070a12"), k)
 	_env.fog_light_color = Color("7a8494").lerp(Color("0c1220"), k)
 	_env.fog_density = lerpf(0.004, 0.03, k) * float(region.get("fog", 1.0)) * weather.mul("fog")
-	var lights_on := k > 0.5
+	if world.indoor:
+		# Underground: the sun barely reaches, the ceiling lights stay on.
+		_sun.light_energy *= 0.35
+		_env.ambient_light_energy *= 0.75
+	var lights_on := k > 0.5 or world.indoor
 	var flicker := 0.4 + 0.6 * float(int(_run_time * 7.0) % 9 != 0)
 	for i in _street_lights.size():
 		_street_lights[i].light_energy = (2.2 * (flicker if i == 3 else 1.0)) if lights_on else 0.0
@@ -766,7 +770,7 @@ func _update_lighting() -> void:
 	_env.adjustment_saturation = lerpf(1.1, 0.75, k)
 	for s in survivors:
 		s.set_flashlight(lights_on and not s.stats.is_downed)
-	_vignette.modulate.a = lerpf(_vignette.modulate.a, 0.85 if lights_on else 0.35, 0.03)
+	_vignette.modulate.a = lerpf(_vignette.modulate.a, 0.85 if k > 0.5 else (0.55 if world.indoor else 0.35), 0.03)
 
 
 func _update_camera(delta: float) -> void:
@@ -1352,9 +1356,12 @@ func _roll_weather() -> void:
 	var kinds := balance.dict("weather.kinds")
 	var id := str(_args["weather"]) if _args.has("weather") else Weather.pick(region.get("weather", {"clear": 1}), kinds, rng)
 	weather = Weather.of(id, kinds)
+	if world.indoor:
+		weather = Weather.of("clear", kinds)
 	if _rain:
 		_rain.emitting = weather.is_raining()
-	toast("오늘 날씨: %s · %s" % [weather.label(), weather.data.get("note", "")])
+	if not world.indoor:
+		toast("오늘 날씨: %s · %s" % [weather.label(), weather.data.get("note", "")])
 
 
 ## True during the night phase (zombies fast and strong, stealth rules).
