@@ -72,3 +72,13 @@ func test_balance_file_progression_is_well_formed() -> void:
 		assert_int(int(levels[k])).is_greater(int(levels[k - 1]))
 	for id in Profession.IDS:
 		assert_bool(prog.get("perks", {}).has(id)).is_true()
+
+
+func test_roster_keeps_tutorial_progress() -> void:
+	var r := CharacterRoster.new()
+	r.tutorial_done = true
+	r.tips_seen.append("first_night")
+	var back := CharacterRoster.from_dict(r.to_dict())
+	assert_bool(back.tutorial_done).is_true()
+	assert_array(back.tips_seen).contains_exactly(["first_night"])
+	assert_bool(CharacterRoster.from_dict({}).tutorial_done).is_false()

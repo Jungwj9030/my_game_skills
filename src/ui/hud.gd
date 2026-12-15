@@ -299,6 +299,7 @@ func _draw_hud() -> void:
 	if _alert_t > 0.0:
 		_draw_alert(vs)
 	_draw_prompt(vs)
+	_draw_guide(vs)
 	_draw_messages(vs)
 	if game.ping_time_left > 0.0:
 		var pk: Dictionary = Game.PINGS.get(game.ping_kind, {})
@@ -431,7 +432,7 @@ func _draw_bottom_bar(vs: Vector2) -> void:
 	if lo.body != "":
 		_text(Vector2(sx + 2, r.position.y + 70), lo.display_name("body"), 13, Color("c8d0a0"))
 		sx += 70
-	_text(Vector2(sx + 4, r.position.y + 70), "Shift 달리기 · Ctrl 걷기 · Space 구르기 · F 먹기 · H 약 · R 해독제 · T 폭죽 · V 화염병 · G 밤 계획 · Esc", 12, Color(1, 1, 1, 0.6))
+	_text(Vector2(sx + 4, r.position.y + 70), "Shift 달리기 · Ctrl 걷기 · Space 구르기 · F 먹기 · H 약 · R 해독제 · T 폭죽 · V 화염병 · G 밤 계획 · B 발전기 · Esc", 12, Color(1, 1, 1, 0.6))
 	# Noise meter: fills with gunfire; full brings a horde.
 	var ratio := game.noise.ratio()
 	var nr := Rect2(r.position.x + 58, r.position.y - 20, 220, 10)
@@ -448,11 +449,16 @@ func _draw_barricades(vs: Vector2) -> void:
 	if sh == null:
 		sh = game.world.safehouse
 	var bars := sh.barricades
-	var r := Rect2(vs.x - 236, 10, 226, 58 + 22 * bars.size())
+	var furn := _furniture_line(sh)
+	var extra := 18 if furn != "" else 0
+	var r := Rect2(vs.x - 236, 10, 226, 58 + 22 * bars.size() + extra)
 	_panel(r)
 	_text(r.position + Vector2(12, 24), "바리케이드 · " + sh.name, 15, Color("f2d14b"))
 	var plan := "밤 계획(G): " + ("다 같이 내 건물로" if game.team_together else "동료는 " + game.world.safehouse.name)
 	_text(r.position + Vector2(12, r.size.y - 10), plan, 12, Color(1, 1, 1, 0.6))
+	if furn != "":
+		var powered := game.kit.is_powered(sh.name)
+		_text(r.position + Vector2(12, r.size.y - 28), furn, 12, Color("ffd27a") if powered else Color(0.75, 0.9, 1.0, 0.85))
 	var by := r.position.y + 48
 	for b in bars:
 		var ratio := b.state.hp / b.state.max_hp()
@@ -463,6 +469,19 @@ func _draw_barricades(vs: Vector2) -> void:
 		_bar(Rect2(r.position.x + 82, by - 10, 104, 9), ratio, col, "bar_" + b.id)
 		_text(Vector2(r.position.x + 190, by), str(b.state.planks()), 13, Color(1, 1, 1, 0.7))
 		by += 22
+
+
+## "침대 · 발전기(켜짐)" for the furniture in [param sh]; carried pieces too.
+func _furniture_line(sh: Shelter) -> String:
+	var parts: Array[String] = []
+	for piece in game.kit.pieces(sh.name):
+		var n := game.recipes.display_name(piece)
+		if piece == "generator":
+			n += "(켜짐)" if game.kit.is_powered(sh.name) else "(B로 켜기)"
+		parts.append(n)
+	if not game.kit.pending.is_empty():
+		parts.append("챙긴 가구 %d" % game.kit.pending.size())
+	return "가구: " + " · ".join(parts) if not parts.is_empty() else ""
 
 
 func _draw_prompt(vs: Vector2) -> void:
@@ -490,6 +509,54 @@ func _draw_prompt(vs: Vector2) -> void:
 	var ratio := p.interact_ratio()
 	if ratio > 0.0:
 		_bar(Rect2(vs.x * 0.5 - total * 0.5, y + 8, total, 6), ratio, Color("f2d14b"))
+
+
+## First-run guide: the current step (key badge + what to do, n/N) and any
+## one-shot tip, bottom centre above the item bar.
+func _draw_guide(vs: Vector2) -> void:
+	if game.ended or game.in_menu():
+		return
+	var y := vs.y - 118.0
+	var g := game.guide
+	if g and not g.is_done():
+		var st := g.current()
+		var key := str(st.get("key", ""))
+		var text := str(st.get("text", ""))
+		var head := "처음 하는 사람을 위한 안내 %d/%d" % [g.index + 1, g.steps.size()]
+		var kw := game.font.get_string_size(key, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x + 22 if key != "" else 0.0
+		var tw := game.font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x
+		var w := maxf(kw + tw + 36, 340)
+		var r := Rect2(vs.x * 0.5 - w * 0.5, y - 50, w, 58)
+		_panel(r, Color("5fd0ff"), 0.8)
+		_text(r.position + Vector2(16, 19), head, 12, Color("8fe0ff"))
+		_text(r.position + Vector2(r.size.x - 104, 19), "F1 안내 끄기", 11, Color(1, 1, 1, 0.45))
+		var x := r.position.x + 16
+		if key != "":
+			x += _key(Vector2(x, r.position.y + 44), key, 14) + 10
+		_text(Vector2(x, r.position.y + 44), text, 16, Color.WHITE)
+		y -= 66
+	if game.tip_time > 0.0 and game.tip_text != "":
+		var a := clampf(game.tip_time, 0.0, 1.0)
+		var w := 500.0
+		var lines := ceili(game.font.get_string_size(game.tip_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x / (w - 56)) + 0.0
+		var h := 34.0 + lines * 21.0
+		var r := Rect2(vs.x * 0.5 - w * 0.5, y - h, w, h)
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(0.1, 0.09, 0.05, 0.82 * a)
+		sb.set_corner_radius_all(8)
+		sb.border_color = Color(0.95, 0.82, 0.3, 0.5 * a)
+		sb.set_border_width_all(1)
+		_canvas.draw_style_box(sb, r)
+		_icon_tip(r.position + Vector2(22, 24), a)
+		_canvas.draw_multiline_string_outline(game.font, r.position + Vector2(42, 28), game.tip_text,
+			HORIZONTAL_ALIGNMENT_LEFT, w - 56, 15, -1, 4, Color(0, 0, 0, 0.7 * a))
+		_canvas.draw_multiline_string(game.font, r.position + Vector2(42, 28), game.tip_text,
+			HORIZONTAL_ALIGNMENT_LEFT, w - 56, 15, -1, Color(1, 0.95, 0.8, a))
+
+
+func _icon_tip(c: Vector2, a: float) -> void:
+	_canvas.draw_circle(c, 10, Color(0.95, 0.78, 0.25, a))
+	_canvas.draw_string(game.font, c + Vector2(-10, 6), "!", HORIZONTAL_ALIGNMENT_CENTER, 20, 16, Color(0.1, 0.08, 0.02, a))
 
 
 func _draw_messages(vs: Vector2) -> void:
@@ -532,7 +599,7 @@ func _draw_pause(vs: Vector2) -> void:
 	var rows := [["WASD", "이동"], ["클릭", "공격 (마우스로 조준)"], ["E", "길게: 뒤지기 · 판자 막기 · 살리기 · 제작"],
 		["1 / 2", "근접 무기 / 총"], ["F / H / R", "먹기 / 약 / 해독제"], ["Q / 휠 클릭", "핑 (휠 길게: 탄약·위험·도와줘·모여)"], ["Shift / Space", "달리기(기력) / 구르기(잠깐 무적)"],
 		["Ctrl", "걷기: 밤에 '내 소음'이 거의 안 참, 낮엔 덜 보임"],
-		["G", "밤 계획: 동료들이 내 건물로 모일지, 행복상가에 있을지"], ["Tab", "작업대 제작법 바꾸기"], ["Esc", "계속하기"]]
+		["G", "밤 계획: 동료들이 내 건물로 모일지, 행복상가에 있을지"], ["B", "발전기 켜기/끄기 (기름 1, 소리가 좀비를 부름)"], ["Tab", "작업대 제작법 바꾸기"], ["Esc", "계속하기"]]
 	for k in rows.size():
 		var y := r.position.y + 100 + k * 25
 		var w := _key(Vector2(r.position.x + 90, y), rows[k][0], 13)

@@ -75,6 +75,9 @@ var _leg_l: Node3D
 var _melee_mesh: MeshInstance3D
 var _gun_mesh: MeshInstance3D
 var _light: SpotLight3D
+## Faint cone of light in the air ahead of the flashlight (also shows on the
+## Compatibility renderer, which has no volumetric fog).
+var _beam: MeshInstance3D
 var _name_label: Label3D
 var _down_label: Label3D
 var _ring: MeshInstance3D
@@ -175,14 +178,18 @@ func _build_model() -> void:
 	_light = SpotLight3D.new()
 	_light.position = Vector3(0.15, 0.4, 0.2)
 	_light.rotation.y = PI
-	_light.rotation.x = deg_to_rad(-12.0)
-	_light.spot_range = 16.0
-	_light.spot_angle = 28.0
-	_light.spot_attenuation = 0.8
-	_light.light_color = Color("fff2c8")
+	_light.rotation.x = deg_to_rad(-9.0)
+	_light.spot_range = 20.0
+	_light.spot_angle = 25.0
+	_light.spot_angle_attenuation = 0.6
+	_light.spot_attenuation = 0.45
+	_light.light_color = Color("fff0c0")
 	_light.light_energy = 0.0
+	_light.light_volumetric_fog_energy = 0.8
 	_light.shadow_enabled = true
 	_body.spine.add_child(_light)
+	_beam = _make_beam()
+	_light.add_child(_beam)
 	_name_label = _make_label(display_name + (" [BOT]" if is_bot else ""), vest_color.lightened(0.45), 2.2)
 	_bubble = _make_label("", Color.WHITE, 3.6)
 	_bubble.font_size = 46
@@ -315,7 +322,53 @@ func _craft_seconds() -> float:
 
 ## Night lighting: the flashlight is on at night.
 func set_flashlight(on: bool) -> void:
-	_light.light_energy = 3.0 if on else 0.0
+	_light.light_energy = 1.9 if on else 0.0
+	_beam.visible = on
+
+
+static var _beam_mat: StandardMaterial3D
+
+
+func _make_beam() -> MeshInstance3D:
+	var length := 6.5
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.06
+	cm.bottom_radius = tan(deg_to_rad(22.0)) * length
+	cm.height = length
+	cm.radial_segments = 12
+	cm.rings = 1
+	cm.cap_top = false
+	cm.cap_bottom = false
+	if _beam_mat == null:
+		_beam_mat = StandardMaterial3D.new()
+		_beam_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_beam_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_beam_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		_beam_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		_beam_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		_beam_mat.disable_fog = true
+		var g := Gradient.new()
+		# Clear at the lamp (no glare blob on the holder) and fading out far.
+		g.set_color(0, Color(1.0, 0.93, 0.75, 0.0))
+		g.set_color(1, Color(1.0, 0.93, 0.75, 0.0))
+		g.add_point(0.3, Color(1.0, 0.93, 0.75, 0.07))
+		var gt := GradientTexture2D.new()
+		gt.gradient = g
+		gt.fill_from = Vector2(0, 0)
+		gt.fill_to = Vector2(0, 1)
+		gt.width = 4
+		gt.height = 64
+		_beam_mat.albedo_texture = gt
+	var mi := MeshInstance3D.new()
+	mi.mesh = cm
+	mi.material_override = _beam_mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# The cylinder stands along +Y with its narrow top up; lay it along the
+	# light's -Z with the narrow end at the lamp.
+	mi.rotation.x = PI * 0.5
+	mi.position = Vector3(0, 0, -length * 0.5)
+	mi.visible = false
+	return mi
 
 
 func _physics_process(delta: float) -> void:
@@ -372,6 +425,7 @@ func _physics_process(delta: float) -> void:
 			_roll_t = float(_mv.get("roll_seconds", 0.42))
 			_roll_cd = _roll_t + float(_mv.get("roll_cooldown", 0.25))
 			game.sfx.play("swing", global_position, -8.0 if is_bot else -3.0, 0.2)
+			game.guide_did(self, "roll")
 			_animate()
 			return
 		elif not is_bot and stamina.winded:
@@ -586,6 +640,7 @@ func _handle_interact(delta: float) -> bool:
 					game.sfx.play("hammer", World.to3(b.center(), 1.0), 2.0, 0.1)
 					game.fx.splinters(World.to3(b.center(), 0.8), 5)
 					game.on_barricade_changed()
+					game.guide_did(self, "repair")
 		"search":
 			if fmod(_interact_progress, 0.5) + delta >= 0.5:
 				game.sfx.play("search", global_position, -6.0 if not is_bot else -14.0, 0.2)
