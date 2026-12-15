@@ -102,6 +102,7 @@ func setup(p_game: Game, p_index: int, p_name: String, p_color: Color, p_is_bot:
 	gear.merge(game.balance.dict("armor"))
 	gear.erase("_note")
 	loadout = Loadout.new(gear)
+	loadout.configure_grades(game.balance.dict("weapon_grades"))
 	profession = Profession.from_defs({}, "")
 	_base_speed = game.balance.f("survivor.move_speed", 5.0)
 	_speed = _base_speed
@@ -824,9 +825,14 @@ func _attack() -> void:
 				if not is_bot and wid != "chainsaw":
 					game.fx.hitstop(0.07 if heavy else 0.04)
 					game.fx.shake(0.22 if heavy else 0.12)
+	var used := weapon
 	var noise := weapon_stat("noise", "", 0.0)
-	if noise > 0.0 or weapon == "gun":
-		game.make_noise(me, weapon_stat("noise_radius", "", 0.0), noise, self)
+	var noise_r := weapon_stat("noise_radius", "", 0.0)
+	var broke := loadout.use(used)
+	if broke != "":
+		game.on_weapon_broke(self, used, broke)
+	if noise > 0.0 or used == "gun":
+		game.make_noise(me, noise_r, noise, self)
 
 
 ## 화염방사기: burns every zombie in a cone of [param cone] radians.

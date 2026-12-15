@@ -49,7 +49,8 @@
         1.6,
         0.6
       ],
-      "desc": "멀리서 찌른다. 좁게 맞는다. 조용하다"
+      "desc": "멀리서 찌른다. 좁게 맞는다. 조용하다",
+      "durability": 90.0
     },
     "nail_bat": {
       "name": "못 박은 방망이",
@@ -66,7 +67,8 @@
         1.0,
         1.4
       ],
-      "desc": "방망이보다 아프다. 조용하다"
+      "desc": "방망이보다 아프다. 조용하다",
+      "durability": 80.0
     },
     "crowbar": {
       "name": "빠루",
@@ -112,7 +114,8 @@
         1.8,
         1.1,
         1.8
-      ]
+      ],
+      "durability": 120.0
     },
     "sledge": {
       "name": "오함마",
@@ -130,7 +133,8 @@
         1.15,
         2.2
       ],
-      "desc": "느리지만 주변을 쓸어버린다"
+      "desc": "느리지만 주변을 쓸어버린다",
+      "durability": 90.0
     },
     "chainsaw": {
       "name": "전기톱",
@@ -151,7 +155,8 @@
         1.0,
         1.6
       ],
-      "desc": "엄청 빨리 썬다. 기름을 먹고 아주 시끄럽다"
+      "desc": "엄청 빨리 썬다. 기름을 먹고 아주 시끄럽다",
+      "durability": 700.0
     },
     "pistol": {
       "name": "권총",
@@ -182,7 +187,8 @@
         1.8,
         1.2
       ],
-      "desc": "가까이서 여러 마리. 탄약, 시끄럽다"
+      "desc": "가까이서 여러 마리. 탄약, 시끄럽다",
+      "durability": 70.0
     },
     "crossbow": {
       "name": "석궁",
@@ -202,7 +208,8 @@
         1.6,
         1.0
       ],
-      "desc": "화살을 쓴다. 두 마리를 꿰뚫고 거의 소리가 없다"
+      "desc": "화살을 쓴다. 두 마리를 꿰뚫고 거의 소리가 없다",
+      "durability": 120.0
     },
     "shotgun": {
       "name": "산탄총",
@@ -220,7 +227,8 @@
         2.2,
         1
       ],
-      "desc": "가까이서 강하다. 아주 시끄럽다"
+      "desc": "가까이서 강하다. 아주 시끄럽다",
+      "durability": 120.0
     },
     "smg": {
       "name": "기관단총",
@@ -238,7 +246,8 @@
         2.0,
         1.2
       ],
-      "desc": "탄을 쏟아붓는다. 탄약을 빨리 먹고 시끄럽다"
+      "desc": "탄을 쏟아붓는다. 탄약을 빨리 먹고 시끄럽다",
+      "durability": 520.0
     },
     "rifle": {
       "name": "소총",
@@ -256,7 +265,8 @@
         2.8,
         1.1
       ],
-      "desc": "멀리, 빠르게. 아주 멀리까지 들린다"
+      "desc": "멀리, 빠르게. 아주 멀리까지 들린다",
+      "durability": 260.0
     },
     "flamethrower": {
       "name": "화염방사기",
@@ -276,7 +286,8 @@
         2.4,
         1.6
       ],
-      "desc": "앞쪽을 모두 태운다. 기름을 먹는다"
+      "desc": "앞쪽을 모두 태운다. 기름을 먹는다",
+      "durability": 450.0
     }
   },
   "start_stash": {
@@ -891,7 +902,8 @@
       },
       "weapon": "sledge",
       "seconds": 4.0,
-      "desc": ""
+      "desc": "",
+      "blueprint": true
     },
     "chainsaw": {
       "name": "전기톱",
@@ -903,7 +915,8 @@
       },
       "weapon": "chainsaw",
       "seconds": 5.0,
-      "desc": ""
+      "desc": "",
+      "blueprint": true
     },
     "pipe_gun": {
       "name": "사제 산탄총",
@@ -914,7 +927,8 @@
       },
       "weapon": "pipe_gun",
       "seconds": 4.0,
-      "desc": ""
+      "desc": "",
+      "blueprint": true
     },
     "crossbow": {
       "name": "석궁",
@@ -926,7 +940,8 @@
       },
       "weapon": "crossbow",
       "seconds": 4.0,
-      "desc": ""
+      "desc": "",
+      "blueprint": true
     },
     "flamethrower": {
       "name": "화염방사기",
@@ -938,7 +953,8 @@
       },
       "weapon": "flamethrower",
       "seconds": 5.0,
-      "desc": ""
+      "desc": "",
+      "blueprint": true
     },
     "padded": {
       "name": "잡지 갑옷",
@@ -949,7 +965,8 @@
       },
       "weapon": "padded",
       "seconds": 3.0,
-      "desc": ""
+      "desc": "",
+      "blueprint": true
     }
   },
   "traps": {
@@ -1495,5 +1512,92 @@
     "권우진",
     "황보람",
     "송가온"
-  ]
+  ],
+  "weapon_grades": {
+    "_note": "무기 등급. 손에 든 근접 무기·총마다 등급이 있다. damage = 피해 배수, durability = 내구도 배수(기본 내구도 × 배수 = 휘두르기·쏘기 횟수). 내구도가 0이 되면 부서지고 기본 무기(starters)로 돌아간다. 기본 무기와 방어구는 안 부서진다. 무기별 내구도는 weapons의 durability(없으면 base_durability). drops = 어디서 얻었는지에 따라 등급이 나올 가중치.",
+    "order": [
+      "worn",
+      "common",
+      "good",
+      "best"
+    ],
+    "grades": {
+      "worn": {
+        "name": "낡은",
+        "damage": 0.85,
+        "durability": 0.6,
+        "color": "a09080"
+      },
+      "common": {
+        "name": "보통",
+        "damage": 1.0,
+        "durability": 1.0,
+        "color": "e8e8e8"
+      },
+      "good": {
+        "name": "좋은",
+        "damage": 1.2,
+        "durability": 1.4,
+        "color": "6ad070"
+      },
+      "best": {
+        "name": "최상급",
+        "damage": 1.4,
+        "durability": 2.0,
+        "color": "c88aff"
+      }
+    },
+    "base_durability": {
+      "melee": 110.0,
+      "gun": 140.0
+    },
+    "starters": {
+      "melee": "bat",
+      "gun": "pistol"
+    },
+    "drops": {
+      "loot": {
+        "worn": 4,
+        "common": 5,
+        "good": 1
+      },
+      "gear": {
+        "worn": 2,
+        "common": 5,
+        "good": 2,
+        "best": 1
+      },
+      "supply": {
+        "common": 3,
+        "good": 3,
+        "best": 1
+      },
+      "heli": {
+        "good": 3,
+        "best": 2
+      },
+      "crafted": {
+        "worn": 1,
+        "common": 6,
+        "good": 2
+      },
+      "crafted_carpenter": {
+        "common": 4,
+        "good": 4,
+        "best": 1
+      }
+    }
+  },
+  "blueprints": {
+    "_note": "무기 설계도. recipes에서 blueprint=true인 제작법은 캐릭터가 그 설계도를 가져야 만들 수 있다(캐릭터에 영구 저장). 얻는 곳: 지역 클리어(region), 거인 처치(boss), 헬기 보급 상자(heli), 건물 안 뒤지기(search_chance 확률).",
+    "region": 1,
+    "boss": 1,
+    "heli": 1,
+    "search_chance": 0.01
+  },
+  "difficulty": {
+    "_note": "무기 등급·레벨이 생긴 뒤 좀비를 맞추는 손잡이. zombie_hp = 모든 좀비 체력 배수. per_level = 내 캐릭터 레벨이 1 오를 때마다 좀비 체력·보스 체력에 더하는 비율(Lv10이면 +9×값). 성장한 느낌은 남기되 너무 쉬워지지 않게.",
+    "zombie_hp": 1.06,
+    "zombie_hp_per_level": 0.008
+  }
 }

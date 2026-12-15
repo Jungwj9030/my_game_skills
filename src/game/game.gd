@@ -25,6 +25,7 @@ extends Node3D
 ## [br]`--mix=M`  teammate jobs: balanced, same, random
 ## [br]`--region=N`  start the journey at region N (1 = 서울)
 ## [br]`--boss`  a boss appears right away (testing)
+## [br]`--blueprints=all`  the demo character knows every weapon blueprint
 ## [br]`--auto-travel`  after winning a region, move on by itself (testing)
 ## [br]`--event=ID`  today's random event is ID (rescue, heli, horde_pass), early
 ##
@@ -35,7 +36,7 @@ extends Node3D
 signal ended_run(won: bool)
 
 const VEST_COLORS := [Color("d9443c"), Color("3d7bd9"), Color("e6c23a"), Color("43b05c")]
-const NAMES := ["나", "민준", "서연", "지훈"]
+const NAMES := ["나", "천정환", "김태우", "오지윤"]
 const CAM_PITCH := 58.0
 const ITEM_NAMES := {"food": "음식", "med": "약", "antidote": "해독제", "planks": "판자", "ammo": "탄약",
 	"bolts": "화살", "scrap": "고철", "cloth": "천", "parts": "부품", "fuel": "기름", "molotov": "화염병",
@@ -102,6 +103,8 @@ var making_character := false
 var team_mix := "balanced"
 ## What the run earned the character (results screen).
 var xp_report: Dictionary = {}
+## Blueprints (recipe ids) learned this run (results screen).
+var new_blueprints: Array[String] = []
 
 var _event_deck: EventDeck
 var _event_at := 2.0
@@ -213,7 +216,7 @@ func _ready() -> void:
 func _begin_run() -> void:
 	if _args.has("give"):
 		for id in str(_args["give"]).split(","):
-			player.loadout.equip(id)
+			player.loadout.equip(id, player.loadout.default_grade())
 			var ammo := player.loadout.ammo_of(player.loadout.slot_of(id))
 			if ammo != "":
 				stash.add(ammo, 20)
@@ -246,6 +249,8 @@ func _demo_profile(job: String) -> CharacterProfile:
 	var levels: Array = balance.dict("progression").get("levels", [0])
 	var lv := clampi(int(_args.get("level", 1)), 1, levels.size())
 	c.xp = int(levels[lv - 1])
+	if str(_args.get("blueprints", "")) == "all":
+		c.blueprints = recipes.blueprint_ids()
 	return c
 
 
@@ -309,6 +314,11 @@ func _set_team(n: int) -> void:
 	# The road south gets harder region by region.
 	scaling.zombie_mul *= journey.mul("zombies")
 	scaling.hp_mul *= journey.mul("zombie_hp")
+	# Grades and levels make survivors stronger; zombies keep up a little.
+	var lv := profile.level(balance.dict("progression")) if profile else 1
+	var lv_mul := 1.0 + balance.f("difficulty.zombie_hp_per_level", 0.0) * (lv - 1)
+	scaling.hp_mul *= balance.f("difficulty.zombie_hp", 1.0) * lv_mul
+	scaling.boss_hp_mul *= lv_mul
 	for item in scaling.start_bonus:
 		stash.add(str(item), int(scaling.start_bonus[item]))
 
@@ -377,9 +387,13 @@ func _apply_carry() -> void:
 	for k in mini(survivors.size(), journey.survivors.size()):
 		var d: Dictionary = journey.survivors[k]
 		var s := survivors[k]
+		var grades: Dictionary = d.get("grades", {})
+		var wear: Dictionary = d.get("wear", {})
 		for slot in ["melee", "gun", "body"]:
 			if str(d.get(slot, "")) != "":
-				s.loadout.equip(str(d[slot]))
+				s.loadout.equip(str(d[slot]), str(grades.get(slot, s.loadout.default_grade())))
+				if wear.has(slot):
+					s.loadout.wear[slot] = float(wear[slot])
 		s.stats.hp = s.stats.max_hp * float(d.get("hp_ratio", 1.0))
 		if d.get("infected", false):
 			s.stats.infected = true
@@ -608,15 +622,15 @@ func run_summary() -> String:
 		bars.append("%s=%d" % [b.id, int(b.state.hp)])
 	var weapons: Array[String] = []
 	for s in survivors:
-		weapons.append("%s/%s/%s" % [s.loadout.melee, s.loadout.gun, s.loadout.body])
+		weapons.append("%s:%s/%s:%s/%s" % [s.loadout.melee, s.loadout.grade_of("melee"), s.loadout.gun, s.loadout.grade_of("gun"), s.loadout.body])
 	var crafted := 0
 	var sick := 0
 	for s in survivors:
 		crafted += s.stats.items_crafted
 		if s.stats.infected:
 			sick += 1
-	return "RUN region=%s boss=%s boss_kills=%d event=%s team=%d hordes=%d t=%.0f phase=%s night=%d ended=%s won=%s downed=%d infected=%d zombies=%d goals=%d crafted=%d traps=%d stash=%s weapons=%s barricades=%s" % [
-		region.get("id", "?"), ("%d/%d" % [int(boss.hp), int(boss.max_hp)]) if boss and is_instance_valid(boss) else "-", boss_kills, event_id,
+	return "RUN bp=%d region=%s boss=%s boss_kills=%d event=%s team=%d hordes=%d t=%.0f phase=%s night=%d ended=%s won=%s downed=%d infected=%d zombies=%d goals=%d crafted=%d traps=%d stash=%s weapons=%s barricades=%s" % [
+		profile.blueprints.size() if profile else 0, region.get("id", "?"), ("%d/%d" % [int(boss.hp), int(boss.max_hp)]) if boss and is_instance_valid(boss) else "-", boss_kills, event_id,
 		survivors.size(), noise_hordes, _run_time, DayNightCycle.Phase.keys()[cycle.phase], cycle.night_index, ended, won, downed, sick, zombies.size(),
 		goals.done_count() if goals else 0, crafted, traps.size(), stash.counts, ",".join(weapons), ", ".join(bars)]
 
@@ -831,15 +845,19 @@ func on_searched(s: Survivor, spot: LootSpot) -> void:
 		sfx.play_ui("revive")
 		toast("%s: 보급 상자 → %s" % [s.display_name, Game.items_text(found)])
 		if (spot as SupplyCrate).always_weapon or rng.randf() < balance.f("supply_drop.weapon_chance", 1.0):
-			_offer_weapon(s, (spot as SupplyCrate).bonus_weapon)
+			_offer_weapon(s, (spot as SupplyCrate).bonus_weapon, "heli" if (spot as SupplyCrate).always_weapon else "supply")
+		if (spot as SupplyCrate).always_weapon:
+			_grant_blueprint("헬기 보급 상자에서", balance.i("blueprints.heli", 1))
 		return
 	toast("%s: %s에서 %s" % [s.display_name, spot.label, Game.items_text(found)])
 	var pool: Array = balance.get_value("loot.weapon_pools." + spot.kind, [])
 	if not pool.is_empty() and rng.randf() < balance.f("loot.weapon_chance", 0.0):
-		_offer_weapon(s, str(pool[rng.randi_range(0, pool.size() - 1)]))
+		_offer_weapon(s, str(pool[rng.randi_range(0, pool.size() - 1)]), "loot")
 	var gear := balance.dict("loot.gear." + spot.kind)
 	if not gear.is_empty() and rng.randf() < float(gear.get("chance", 0.0)):
-		_offer_weapon(s, LootTable.new(gear.get("items", {}), rng).roll())
+		_offer_weapon(s, LootTable.new(gear.get("items", {}), rng).roll(), "gear")
+	if world.shelter_at(spot.plane_pos()) != null and rng.randf() < balance.f("blueprints.search_chance", 0.0):
+		_grant_blueprint("%s에서" % spot.label, 1)
 	if rng.randf() < balance.f("loot.ambush_chance", 0.0):
 		var range_arr: Array = balance.get_value("loot.ambush_zombies", [1, 1])
 		var n := rng.randi_range(int(range_arr[0]), int(range_arr[1]))
@@ -853,17 +871,20 @@ func on_searched(s: Survivor, spot: LootSpot) -> void:
 
 
 ## Gives weapon [param id] to [param finder] if it is an upgrade, otherwise to
-## the teammate it helps most.
-func _offer_weapon(finder: Survivor, id: String) -> void:
+## the teammate it helps most. Its grade is rolled from
+## "weapon_grades.drops.<source>" (armour has no grade).
+func _offer_weapon(finder: Survivor, id: String, source: String = "loot") -> void:
 	if id == "":
 		return
-	var wname := item_name(id)
+	var g := roll_grade(source) if finder.loadout.slot_of(id) != "body" else finder.loadout.default_grade()
+	var gn := finder.loadout.grade_name(g) if finder.loadout.slot_of(id) != "body" else ""
+	var wname := (gn + " " if gn != "" else "") + item_name(id)
 	var order: Array[Survivor] = [finder]
 	for s in survivors:
 		if s != finder:
 			order.append(s)
 	for s in order:
-		if s.loadout.offer(id):
+		if s.loadout.offer(id, g):
 			sfx.play_ui("pickup", 2.0)
 			if s == finder:
 				toast("%s: %s 획득!" % [s.display_name, wname])
@@ -871,6 +892,38 @@ func _offer_weapon(finder: Survivor, id: String) -> void:
 				toast("%s: %s을(를) %s에게 넘겼다" % [finder.display_name, wname, s.display_name])
 			return
 	toast("%s을(를) 찾았지만 다들 더 좋은 무기가 있다" % wname)
+
+
+## A weapon grade id rolled from "weapon_grades.drops.<source>".
+func roll_grade(source: String) -> String:
+	var w := balance.dict("weapon_grades.drops." + source)
+	var g := LootTable.new(w, rng).roll() if not w.is_empty() else ""
+	return g if g != "" else player.loadout.default_grade()
+
+
+## [param s]'s weapon [param id] in [param slot] broke.
+func on_weapon_broke(s: Survivor, slot: String, id: String) -> void:
+	sfx.play("break", s.global_position, -4.0 if s.is_bot else 0.0, 0.1)
+	fx.splinters(s.global_position + Vector3(0, 1.0, 0), 6)
+	var back := s.loadout.display_name(slot)
+	if s == player:
+		toast("%s이(가) 부서졌다! %s로 돌아감. 작업대나 건물에서 새 무기를 구하자" % [item_name(id), back])
+	else:
+		toast("%s의 %s이(가) 부서졌다" % [s.display_name, item_name(id)])
+
+
+## Learns [param count] new weapon blueprints (설계도) for the player's
+## character; [param where] says where it came from. Saved at once.
+func _grant_blueprint(where: String, count: int = 1) -> void:
+	for _k in count:
+		var id := profile.pick_new_blueprint(recipes.blueprint_ids(), rng)
+		if id == "" or not profile.learn(id):
+			return
+		new_blueprints.append(id)
+		sfx.play_ui("revive", 0.0)
+		alert("%s 설계도 획득: %s — 이제 작업대에서 만들 수 있다" % [where, recipes.display_name(id)])
+	if _save_enabled:
+		SaveStore.save_roster(roster)
 
 
 ## Korean name of weapon or armour [param id].
@@ -919,6 +972,8 @@ func on_gassed(s: Survivor) -> void:
 func craft_blocker(s: Survivor, id: String) -> String:
 	if not recipes.recipes.has(id):
 		return "제작법 없음"
+	if recipes.locked(id, profile.blueprints if profile else []):
+		return "설계도 필요"
 	var missing := recipes.missing(stash, id)
 	if not missing.is_empty():
 		var parts: Array[String] = []
@@ -972,12 +1027,14 @@ func on_crafted(s: Survivor, id: String) -> void:
 		return
 	var wid := str(r.get("weapon", ""))
 	if wid != "":
+		var src := "crafted_carpenter" if s.profession.id == "carpenter" else "crafted"
 		if s == player and not (_autoplay and s.is_bot):
-			s.loadout.equip(wid)
+			var g := roll_grade(src) if s.loadout.slot_of(wid) != "body" else s.loadout.default_grade()
+			s.loadout.equip(wid, g)
 			sfx.play_ui("pickup", 2.0)
-			toast("%s: %s을(를) 만들어 들었다" % [s.display_name, item_name(wid)])
+			toast("%s: %s을(를) 만들어 들었다" % [s.display_name, s.loadout.graded_name(s.loadout.slot_of(wid))])
 		else:
-			_offer_weapon(s, wid)
+			_offer_weapon(s, wid, src)
 		return
 	var parts: Array[String] = []
 	for item in made:
@@ -1266,6 +1323,8 @@ func _end(p_won: bool) -> void:
 		return
 	ended = true
 	won = p_won
+	if won and profile:
+		_grant_blueprint("%s을(를) 지나며" % region.get("name", ""), balance.i("blueprints.region", 1))
 	_award_xp()
 	_hud.show_results(p_won)
 	ended_run.emit(p_won)
@@ -1340,6 +1399,7 @@ func _on_boss_died() -> void:
 	fx.shake(0.6)
 	alert("거인을 쓰러뜨렸다! 몸에서 %s" % Game.items_text(parts))
 	boss = null
+	_grant_blueprint("거인의 몸에서", balance.i("blueprints.boss", 1))
 
 
 ## Starts today's random event [param id] (see "events" in the balance file).
@@ -1464,6 +1524,7 @@ func travel_on() -> void:
 	journey.professions = []
 	for s in survivors:
 		snap.append({"melee": s.loadout.melee, "gun": s.loadout.gun, "body": s.loadout.body,
+			"grades": s.loadout.grades.duplicate(), "wear": s.loadout.wear.duplicate(),
 			"hp_ratio": s.stats.hp / s.stats.max_hp if not s.stats.is_downed else 0.3, "infected": s.stats.infected})
 		journey.professions.append(s.profession.id)
 	journey.team_size = survivors.size()

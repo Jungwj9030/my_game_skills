@@ -388,11 +388,17 @@ func _draw_bottom_bar(vs: Vector2) -> void:
 		sb.bg_color = Color(0.95, 0.8, 0.3, 0.28) if active else Color(1, 1, 1, 0.06)
 		sb.set_corner_radius_all(5)
 		_canvas.draw_style_box(sb, sr)
-		var label: String = "%s %s" % [sl[1], lo.display_name(sl[0])]
+		var label: String = "%s %s" % [sl[1], lo.graded_name(sl[0])]
 		var ammo := lo.ammo_of(sl[0])
 		if ammo != "":
-			label += "  (%s %d)" % [Game.ITEM_NAMES.get(ammo, ammo), game.stash.count(ammo)]
-		_text(sr.position + Vector2(8, 16), label, 13, Color.WHITE if active else Color(1, 1, 1, 0.6), 168)
+			label += " (%d)" % game.stash.count(ammo)
+		var gcol := Color(lo.grade_color(lo.grade_of(sl[0])))
+		_text(sr.position + Vector2(8, 16), label, 13, gcol if active else Color(gcol, 0.6), 168)
+		var dur := lo.durability_ratio(sl[0])
+		if lo.wear.has(sl[0]):
+			# Durability: how many swings or shots are left before it breaks.
+			_bar(Rect2(sr.position + Vector2(4, 19), Vector2(sr.size.x - 8, 3)), dur,
+				Color("ff6a4a") if dur < 0.25 else Color(1, 1, 1, 0.7))
 		sx += 184
 	if lo.body != "":
 		_text(Vector2(sx + 2, r.position.y + 70), lo.display_name("body"), 13, Color("c8d0a0"))
@@ -629,10 +635,12 @@ func _draw_workbench(vs: Vector2) -> void:
 			parts.append("%s %d" % [Game.ITEM_NAMES.get(item, item), int(cost[item])])
 		var ok := game.craft_blocker(p, id) == ""
 		var sel := id == p.craft_choice
+		var lock := book.locked(id, game.profile.blueprints if game.profile else [])
 		var col := Color(1, 1, 1, 0.95) if ok else Color(1, 1, 1, 0.4)
 		if sel:
 			_canvas.draw_rect(Rect2(x + 4, cy - 17, w - 8, 23), Color(0.95, 0.8, 0.3, 0.25))
-		_text(Vector2(x + 12, cy), ("▶ " if sel else "   ") + book.display_name(id), 15, col)
+		_text(Vector2(x + 12, cy), ("▶ " if sel else "   ") + book.display_name(id) + (" [설계도 필요]" if lock else ""), 15,
+			Color(1, 0.6, 0.5, 0.6) if lock else col)
 		_text(Vector2(x + 12, cy), ", ".join(parts), 13, col, w - 24, HORIZONTAL_ALIGNMENT_RIGHT)
 		cy += 24
 	# What the selected recipe does.
@@ -645,6 +653,8 @@ func _draw_workbench(vs: Vector2) -> void:
 	_canvas.draw_line(Vector2(x + 10, cy - 8), Vector2(x + w - 10, cy - 8), Color(1, 1, 1, 0.15))
 	_text(Vector2(x + 12, cy + 10), lines[0], 13, Color(1, 1, 1, 0.9), w - 24)
 	_text(Vector2(x + 12, cy + 28), lines[1], 13, Color(1, 1, 1, 0.7), w - 24)
+	if why == "설계도 필요":
+		why = "설계도 필요: 지역 클리어·거인·헬기 보급에서 얻는다"
 	if why != "":
 		_text(Vector2(x + 12, cy + 46), why, 13, Color("ff9a8a"), w - 24)
 
@@ -782,8 +792,16 @@ func _draw_results(vs: Vector2) -> void:
 		_text(Vector2(r.position.x + 40, xy), line, 17, Color("9fe08a") if int(xr["levels"]) > 0 else Color.WHITE)
 		_bar(Rect2(r.position.x + 40, xy + 10, r.size.x - 80, 6), float(xr["progress"]), Color("9fe08a"))
 		var perks: Array = xr.get("perks", [])
+		var news: Array[String] = []
 		if not perks.is_empty():
-			_text(Vector2(r.position.x + 40, xy + 34), "새 보너스: " + ", ".join(perks), 15, Color("ffd24a"), r.size.x - 80)
+			news.append("새 보너스: " + ", ".join(perks))
+		if not game.new_blueprints.is_empty():
+			var names: Array[String] = []
+			for id in game.new_blueprints:
+				names.append(game.recipes.display_name(id))
+			news.append("새 설계도: " + ", ".join(names))
+		if not news.is_empty():
+			_text(Vector2(r.position.x + 40, xy + 34), " · ".join(news), 15, Color("ffd24a"), r.size.x - 80)
 	var ky := r.end.y - 22
 	if more:
 		var nx := str(j.next_region().get("name", ""))
@@ -879,7 +897,8 @@ func _draw_character_select(vs: Vector2) -> void:
 		_text(r.position + Vector2(16, 118), "경험치 %d" % c.xp, 13, Color(1, 1, 1, 0.7))
 		var far := str(game.journey.regions[clampi(c.best_region - 1, 0, game.journey.regions.size() - 1)].get("name", "")) if c.best_region > 0 else "-"
 		_text(r.position + Vector2(16, 140), "최고 도달: %s · 거인 %d" % [far, c.bosses], 13, Color(1, 1, 1, 0.7), w - 24)
-		_text(r.position + Vector2(16, 162), "판 %d · 쓰러짐 %d" % [c.runs, c.deaths], 13, Color(1, 1, 1, 0.7), w - 24)
+		_text(r.position + Vector2(16, 162), "판 %d · 쓰러짐 %d · 설계도 %d/%d" % [c.runs, c.deaths, c.blueprints.size(), game.recipes.blueprint_ids().size()],
+			13, Color(1, 1, 1, 0.7), w - 24)
 		var perks := c.perks(prog)
 		if not perks.is_empty():
 			_text(r.position + Vector2(16, 186), "보너스: " + str(perks[-1].get("text", "")) + (" 외 %d" % (perks.size() - 1) if perks.size() > 1 else ""),

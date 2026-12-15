@@ -17,6 +17,8 @@ var deaths := 0
 ## Furthest region reached (1-based count of regions entered).
 var best_region := 0
 var bosses := 0
+## Weapon blueprints (설계도) earned: recipe ids this character can craft.
+var blueprints: Array = []
 
 
 ## A new level-1 character.
@@ -36,13 +38,29 @@ static func from_dict(d: Dictionary) -> CharacterProfile:
 	c.deaths = int(d.get("deaths", 0))
 	c.best_region = int(d.get("best_region", 0))
 	c.bosses = int(d.get("bosses", 0))
+	c.blueprints = (d.get("blueprints", []) as Array).duplicate()
 	return c
 
 
 ## Plain dictionary for saving.
 func to_dict() -> Dictionary:
 	return {"id": id, "name": name, "profession": profession, "xp": xp, "runs": runs,
-		"deaths": deaths, "best_region": best_region, "bosses": bosses}
+		"deaths": deaths, "best_region": best_region, "bosses": bosses, "blueprints": blueprints.duplicate()}
+
+
+## Learns blueprint [param id]. Returns false when already known.
+func learn(id: String) -> bool:
+	if id == "" or blueprints.has(id):
+		return false
+	blueprints.append(id)
+	return true
+
+
+## A blueprint from [param pool] this character does not have yet, picked
+## with [param rng] ("" when every one is known).
+func pick_new_blueprint(pool: Array, rng: RandomNumberGenerator) -> String:
+	var left := pool.filter(func(id: Variant) -> bool: return not blueprints.has(id))
+	return str(left[rng.randi_range(0, left.size() - 1)]) if not left.is_empty() else ""
 
 
 ## Level for [param p_xp] given cumulative XP thresholds [param table]
