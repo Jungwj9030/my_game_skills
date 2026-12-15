@@ -18,6 +18,9 @@ const DUSK := {"top": Color("4a4a72"), "horizon": Color("e08a56"), "ground": Col
 const NIGHT := {"top": Color("16223c"), "horizon": Color("26324c"), "ground": Color("08090c"),
 	"sun": Color("6a80c0"), "fog": Color("0d1422"), "bg": Color("070a12")}
 
+## Lightning just struck (Game plays the thunder).
+signal flashed
+
 var env: Environment
 var sun: DirectionalLight3D
 var moon: DirectionalLight3D
@@ -28,6 +31,13 @@ var _ash: CPUParticles3D
 var _ash_mat: StandardMaterial3D
 var _fires: Array[OmniLight3D] = []
 var _t := 0.0
+## Set by [Game]: rain outdoors tonight, so lightning may flash.
+var storm := false
+## Set by [Game]: 0 … 1, how close hunting zombies are (darkens the edges).
+var threat := 0.0
+var _bolt := 0.0
+var _bolt_in := 9.0
+var _rng := RandomNumberGenerator.new()
 
 
 ## Builds the environment, lights and ambience for [param world].
@@ -88,8 +98,11 @@ func setup(world: World, p_low: bool) -> void:
 	add_child(sun)
 	moon = DirectionalLight3D.new()
 	moon.light_color = NIGHT["sun"]
-	moon.rotation_degrees = Vector3(-62, 40, 0)
-	moon.shadow_blur = 2.0
+	# Low moon behind the scene (the camera looks north): people and zombies
+	# get a cold rim on top and throw long shadows toward the viewer, so they
+	# read as silhouettes against the street.
+	moon.rotation_degrees = Vector3(-34, 168, 0)
+	moon.shadow_blur = 1.2
 	moon.directional_shadow_max_distance = 50.0
 	moon.light_volumetric_fog_energy = 0.4
 	add_child(moon)
@@ -109,18 +122,24 @@ func update(k: float, dusk: float, fog_mul: float, indoor: bool, focus: Vector3,
 	sun.light_color = pal["sun"] if k < 0.9 else DAY["sun"]
 	sun.light_energy = lerpf(1.45, 0.0, k) + dusk * 0.35
 	sun.shadow_enabled = sun.light_energy > 0.05
-	moon.light_energy = lerpf(0.0, 0.32, k)
+	moon.light_energy = lerpf(0.0, 0.34, k)
 	moon.shadow_enabled = k > 0.6 and not low
-	env.ambient_light_energy = lerpf(0.55, 0.5, k)
+	# Night is dark where no lamp reaches: low sky light, so flashlights,
+	# street lamps and fires carry the scene.
+	env.ambient_light_energy = lerpf(0.55, 0.2, k)
 	env.background_color = pal["bg"]
 	env.fog_light_color = pal["fog"]
-	env.fog_density = lerpf(0.003, 0.022, k) * fog_mul
+	var haze := Look.haze(fog_mul)
+	env.fog_density = lerpf(0.003, 0.012, k) * haze
 	# Night mist that lamp and flashlight beams show up in (Forward+ only).
-	var mist := clampf((k - 0.4) / 0.6, 0.0, 1.0) * clampf(fog_mul, 0.6, 1.1)
+	var mist := clampf((k - 0.4) / 0.6, 0.0, 1.0) * clampf(haze, 0.6, 1.1)
 	env.volumetric_fog_enabled = mist > 0.01 and not low
-	env.volumetric_fog_density = 0.009 * mist
-	env.adjustment_saturation = lerpf(1.05, 0.72, k)
-	env.tonemap_exposure = lerpf(1.12, 1.3, k)
+	env.volumetric_fog_density = 0.012 * mist
+	env.adjustment_saturation = lerpf(1.05, 0.62, k)
+	env.adjustment_contrast = lerpf(1.06, 1.16, k)
+	env.tonemap_exposure = lerpf(1.12, 1.25, k)
+	Humanoid.set_eye_glow(clampf((k - 0.3) / 0.5, 0.0, 1.0))
+	_lightning(k, delta)
 	if indoor:
 		sun.light_energy *= 0.35
 		env.ambient_light_energy *= 0.7
@@ -132,6 +151,35 @@ func update(k: float, dusk: float, fog_mul: float, indoor: bool, focus: Vector3,
 	for i in _fires.size():
 		var f := _fires[i]
 		f.light_energy = (1.2 + 0.6 * k) * (0.75 + 0.25 * sin(_t * 11.0 + i * 2.1) * sin(_t * 7.3 + i))
+
+
+## Visible haze for a region × weather fog multiplier: thick fog stays thick,
+## but stacking (foggy region on a foggy day) no longer washes out the map.
+static func haze(fog_mul: float) -> float:
+	if fog_mul <= 1.0:
+		return fog_mul
+	return minf(1.0 + (fog_mul - 1.0) * 0.55, 2.6)
+
+
+## Rainy nights: now and then a double flash lights the whole street for a
+## blink — every zombie out there shows as a black shape for a moment.
+func _lightning(k: float, delta: float) -> void:
+	if _bolt > 0.0:
+		_bolt = maxf(_bolt - delta, 0.0)
+		var on := _bolt > 0.32 or (_bolt > 0.12 and _bolt < 0.2)
+		sun.light_color = Color("c8d8ff")
+		sun.rotation_degrees = Vector3(-70, 150, 0)
+		sun.light_energy = 4.0 if on else 0.0
+		sun.shadow_enabled = on
+		env.ambient_light_energy += 1.2 if on else 0.0
+		return
+	if not storm or k < 0.8:
+		return
+	_bolt_in -= delta
+	if _bolt_in <= 0.0:
+		_bolt_in = _rng.randf_range(9.0, 22.0)
+		_bolt = 0.42
+		flashed.emit()
 
 
 func _palette(k: float, dusk: float) -> Dictionary:
@@ -237,7 +285,7 @@ func _build_smoke(world: World) -> void:
 	var count := mini(3, picks.size())
 	for i in count:
 		var r: Rect2 = picks.pop_at(rng.randi_range(0, picks.size() - 1))
-		var h := _roof_height(world, r)
+		var h := world.roof_height(r)
 		var at := World.to3(r.get_center() + Vector2(rng.randf_range(-1, 1), rng.randf_range(-1, 1)), h)
 		var smoke := CPUParticles3D.new()
 		var qm := QuadMesh.new()
@@ -299,12 +347,3 @@ func _build_smoke(world: World) -> void:
 		light.position = at + Vector3(0, 1.2, 0)
 		add_child(light)
 		_fires.append(light)
-
-
-func _roof_height(world: World, r: Rect2) -> float:
-	# Building colliders are as tall as the building; read it back.
-	for c in world.get_children():
-		if c is StaticBody3D and absf(c.position.x - r.get_center().x) < 0.01 \
-				and absf(c.position.z - r.get_center().y) < 0.01:
-			return c.position.y * 2.0
-	return 6.0

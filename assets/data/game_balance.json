@@ -1062,6 +1062,40 @@
       "seconds": 3.0,
       "desc": "",
       "blueprint": true
+    },
+    "bed": {
+      "name": "침대",
+      "group": "은신처",
+      "cost": {
+        "cloth": 3,
+        "planks": 2
+      },
+      "furniture": "bed",
+      "seconds": 4.0,
+      "desc": "오늘 밤 묵을 건물에 놓는다. 거기서 자고 일어나면 체력 35% 회복"
+    },
+    "generator": {
+      "name": "발전기",
+      "group": "은신처",
+      "cost": {
+        "parts": 3,
+        "scrap": 3
+      },
+      "furniture": "generator",
+      "seconds": 5.0,
+      "desc": "밤에 B로 켠다(기름 1). 건물이 환해지고 바리케이드에 전기가 흐르지만, 소리가 좀비를 부른다"
+    },
+    "bench": {
+      "name": "정비대",
+      "group": "은신처",
+      "cost": {
+        "planks": 2,
+        "scrap": 2,
+        "parts": 1
+      },
+      "furniture": "bench",
+      "seconds": 4.0,
+      "desc": "거기서 밤을 보내면 아침에 모두의 무기 내구도 50% 회복"
     }
   },
   "traps": {
@@ -1310,7 +1344,7 @@
     }
   },
   "events": {
-    "_note": "낮마다 랜덤 사건 하나(at_day_progress 범위 안 무작위 시점). deck = 사건별 가중치(같은 사건 연속 안 나옴). first_day=false면 첫날은 건너뜀.",
+    "_note": "낮마다 랜덤 사건 하나(at_day_progress 범위 안 무작위 시점). deck = 사건별 가중치(같은 사건 연속 안 나옴). first_day=false면 첫날은 건너뜀. rescue·clerk·roof는 E를 hold_seconds 동안 눌러 구출(clerk은 deadline초 안에, roof는 확성기가 계속 좀비를 부름). heli·checkpoint는 상자(checkpoint는 열면 사이렌 → 무리).",
     "first_day": true,
     "at_day_progress": [
       0.12,
@@ -1319,7 +1353,10 @@
     "deck": {
       "rescue": 3,
       "heli": 2,
-      "horde_pass": 2
+      "horde_pass": 2,
+      "roof": 2,
+      "clerk": 2,
+      "checkpoint": 2
     },
     "rescue": {
       "name": "생존자 구출 요청",
@@ -1364,6 +1401,67 @@
       "runner_ratio": 0.1,
       "lure_seconds": 45.0,
       "alert": "[재난문자] 대규모 감염자 무리가 이동 중입니다. 소리를 내지 말고 길을 비키십시오."
+    },
+    "roof": {
+      "name": "옥상 방송",
+      "hold_seconds": 4.0,
+      "people": 3,
+      "label": "여기예요!",
+      "min_distance": 14.0,
+      "broadcast_noise_radius": 20.0,
+      "broadcast_noise_per_second": 0.8,
+      "zombies": 6,
+      "reward": {
+        "food": 3,
+        "med": 2,
+        "ammo": 8,
+        "cloth": 2
+      },
+      "blueprints": 1,
+      "alert": "[아파트 방송] 아아, 생존자 여러분은 옥상으로 올라오십시오… 옥상에 있습니다! 누구든 와 주세요! (확성기 소리가 좀비를 계속 부른다)",
+      "done": "옥상 생존자들이 밧줄로 물자를 내려 줬다. 고맙다며 설계도까지"
+    },
+    "clerk": {
+      "name": "편의점 알바 구출",
+      "hold_seconds": 3.0,
+      "deadline": 75.0,
+      "label": "편의점 알바",
+      "zombies": 5,
+      "look": {
+        "shirt": "3a8a6a",
+        "pants": "2a2e38",
+        "hair_style": "short"
+      },
+      "reward": {
+        "food": 5,
+        "med": 1,
+        "cloth": 2,
+        "fuel": 1
+      },
+      "alert": "[무전] 저 {place} 알바인데요… 창고에 갇혔어요. 문 밖에 좀비가… 오래는 못 버텨요, 빨리요!",
+      "done": "알바생이 창고 열쇠를 줬다: 삼각김밥, 라면, 생수…",
+      "expired": "편의점 쪽 무전이 끊겼다… 늦었다"
+    },
+    "checkpoint": {
+      "name": "군 검문소",
+      "min_distance": 18.0,
+      "guard_zombies": 5,
+      "guard_brute": 1,
+      "search_seconds": 4.0,
+      "contents": {
+        "ammo": 14,
+        "med": 2,
+        "parts": 2
+      },
+      "weapons": {
+        "rifle": 4,
+        "vest": 3,
+        "smg": 2
+      },
+      "siren_noise_radius": 30.0,
+      "siren_noise": 6.0,
+      "alert": "[재난문자] 국군 임시 검문소가 무너졌습니다. 군 보급품이 남아 있을 수 있으나 감염된 장병에 주의하십시오.",
+      "opened": "경보 사이렌이 울렸다! 사방에서 좀비가 몰려온다 — 챙겨서 뛰어라!"
     }
   },
   "journey": {
@@ -1400,7 +1498,7 @@
         "zombie_hp": 1.1,
         "boss_hp": 1.2,
         "rain": false,
-        "fog": 1.8,
+        "fog": 1.25,
         "ground": "6a6656",
         "intro": "[재난문자] 경부고속도로 평택 구간 통제. 휴게소에 고립된 시민은 3일간 버티십시오.",
         "weather": {
@@ -1951,5 +2049,76 @@
       "stat": "level",
       "goal": 10
     }
-  ]
+  ],
+  "shelter_kit": {
+    "_note": "은신처 가구. 작업대에서 만들면 오늘 밤 묵을 건물(밤 계획 G 기준)에 놓인다. bed.heal_ratio = 아침 회복(최대 체력 비율), bench.repair_ratio = 아침 무기 내구도 회복 비율, generator: fuel = 켤 때 드는 기름, noise_radius·noise_per_second = 켜져 있는 동안 매초 내는 소음(좀비 무리를 부름), shock_damage = 그 건물 바리케이드를 때린 좀비가 받는 전기 피해, light = 건물 조명 세기.",
+    "bed": {
+      "heal_ratio": 0.35
+    },
+    "bench": {
+      "repair_ratio": 0.5
+    },
+    "generator": {
+      "fuel": 1,
+      "noise_radius": 24.0,
+      "noise_per_second": 0.55,
+      "shock_damage": 14.0,
+      "light": 2.8
+    }
+  },
+  "tutorial": {
+    "_note": "첫 판 안내. steps는 순서대로 하나씩 보이고, 실제로 그 행동을 하면 넘어간다(id = 행동). tips는 그 일이 처음 일어날 때 한 번만 뜬다. 한 번 끝내거나 F1로 건너뛰면 다시 안 나온다(characters.json의 tutorial_done).",
+    "steps": [
+      {
+        "id": "move",
+        "key": "WASD",
+        "text": "WASD로 움직여 보자"
+      },
+      {
+        "id": "search",
+        "key": "E 길게",
+        "text": "반짝이는 곳 옆에서 E를 길게 눌러 물자를 뒤지자"
+      },
+      {
+        "id": "attack",
+        "key": "왼쪽 클릭",
+        "text": "좀비를 마우스 왼쪽 클릭으로 때리자 (총은 소리가 커서 좀비를 부른다)"
+      },
+      {
+        "id": "switch",
+        "key": "1 / 2",
+        "text": "1은 근접 무기, 2는 총. 바꿔 보자"
+      },
+      {
+        "id": "roll",
+        "key": "Space",
+        "text": "Space로 구르면 잠깐 안 맞는다. 한 번 굴러 보자 (Shift는 달리기)"
+      },
+      {
+        "id": "ping",
+        "key": "휠 클릭 · Q",
+        "text": "휠 클릭이나 Q로 동료에게 위치를 찍어 주자 (휠을 길게 누르면 종류 선택)"
+      },
+      {
+        "id": "repair",
+        "key": "E",
+        "text": "은신처 문·창문 앞에서 E로 판자를 대자. 밤엔 여기가 뚫리면 끝이다"
+      },
+      {
+        "id": "craft",
+        "key": "Tab · E",
+        "text": "작업대에서 Tab으로 고르고 E로 만들자 (함정, 무기, 침대·발전기)"
+      }
+    ],
+    "tips": {
+      "dusk": "곧 밤이다. 밤 좀비는 빠르다. 은신처로 돌아가 판자를 대자. G로 동료들이 어디서 밤을 보낼지 정한다",
+      "first_night": "밤엔 들키지 않는 게 먼저다. Ctrl로 걸으면 조용하고, 멈추면 '내 소음'이 줄어든다. 머리에 !가 뜬 좀비는 나를 쫓는다",
+      "downed": "동료가 쓰러졌다! 옆에서 E를 길게 눌러 살리자. 혼자 다 할 수 없다, 서로 챙겨야 산다",
+      "infected": "감염됐다. 시간이 지나면 체력이 깎인다. R로 해독제를 쓰거나 간호사에게 치료받자",
+      "hungry": "배가 고프다. F로 음식을 먹자",
+      "event": "사건이 생겼다. 화면 가장자리 화살표가 위치를 가리킨다. 해 지기 전에 다녀오자",
+      "boss": "거인은 한 명만 노린다. 노려지면 도망치고, 나머지가 등 뒤에서 때리자",
+      "death": "죽으면서 배운다. 경험치는 남는다. 다음엔 동료와 더 붙어 다니자"
+    }
+  }
 }

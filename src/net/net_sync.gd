@@ -163,13 +163,15 @@ func _slow_state() -> Dictionary:
 		"traps": traps,
 		"plan": game.team_together,
 		"event": game.event_id,
+		"kit": game.kit.to_dict(),
 	}
 	for key in ["crate", "event_crate"]:
 		var c: SupplyCrate = game.get(key)
 		if c and is_instance_valid(c):
 			out[key] = [c.position.x, c.position.z, c.searches_left, c.label]
 	if game.stranded and is_instance_valid(game.stranded):
-		out["stranded"] = [game.stranded.position.x, game.stranded.position.z, game.stranded.rescued, game.stranded.progress]
+		var st := game.stranded
+		out["stranded"] = [st.position.x, st.position.z, st.rescued, st.progress, st.raise, st.time_left]
 	return out
 
 
@@ -255,6 +257,7 @@ func apply_slow(d: Dictionary) -> void:
 	game.team_together = bool(d.get("plan", true))
 	game.event_id = str(d.get("event", ""))
 	_apply_traps(d.get("traps", []))
+	_apply_kit(d.get("kit", {}))
 	game.crate = _mirror_crate(game.crate, d.get("crate", []), false)
 	game.event_crate = _mirror_crate(game.event_crate, d.get("event_crate", []), true)
 	_mirror_stranded(d.get("stranded", []))
@@ -286,7 +289,9 @@ func _mirror_stranded(d: Array) -> void:
 		return
 	if st == null or not is_instance_valid(st):
 		st = Stranded.new()
-		st.setup(game, game.balance.dict("events.rescue"))
+		st.raise = float(d[4]) if d.size() > 4 else 0.0
+		var data := game.balance.dict("events." + game.event_id)
+		st.setup(game, data if not data.is_empty() else game.balance.dict("events.rescue"))
 		game.add_child(st)
 		st.position = Vector3(float(d[0]), 0.0, float(d[1]))
 		game.stranded = st
@@ -295,6 +300,19 @@ func _mirror_stranded(d: Array) -> void:
 		st.hold(0.0)
 		st.rescued = true
 	st.progress = float(d[3])
+	if d.size() > 5 and not st.rescued:
+		st.time_left = float(d[5])
+
+
+## Friend: furniture the team set up (and which generators are on).
+func _apply_kit(d: Dictionary) -> void:
+	if d.is_empty():
+		return
+	game.kit = ShelterKit.from_dict(d)
+	for sh in game.world.shelters:
+		for piece in game.kit.pieces(sh.name):
+			if not game.has_furniture(sh.name, str(piece)):
+				game.build_furniture(sh, str(piece))
 
 
 func _apply_traps(list: Array) -> void:

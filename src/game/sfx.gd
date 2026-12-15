@@ -11,7 +11,7 @@ extends Node
 const RATE := 22050
 const POOL_SIZE := 32
 ## Looping beds, faded with [method set_loop_volume].
-const LOOPS := ["rain", "drone", "heartbeat", "music_day", "music_night"]
+const LOOPS := ["rain", "drone", "heartbeat", "music_day", "music_night", "generator"]
 
 var _streams: Dictionary = {}
 var _pool: Array[AudioStreamPlayer3D] = []
@@ -162,6 +162,16 @@ func _build_all() -> void:
 	_streams["heartbeat"] = _make_loop(0.8, func(t: float, _i: int) -> float:
 		var a := _env(t, 0.005, 0.12) + _env(t - 0.22, 0.005, 0.12) * 0.7
 		return sin(TAU * 52.0 * t) * a * 0.9, 1.0)
+	_streams["generator"] = _make_loop(1.0, func(t: float, _i: int) -> float:
+		var chug := 0.6 + 0.4 * sin(TAU * 12.0 * t)
+		return (_saw(48.0 * t) * 0.5 + sin(TAU * 96.0 * t) * 0.3 + _noise() * 0.1) * chug * 0.5, 0.3)
+	_streams["thunder"] = _make(3.2, func(t: float, _i: int) -> float:
+		var crack := _noise() * _env(t, 0.005, 0.25) * 0.8
+		var roll := _noise() * _env(t - 0.15, 0.3, 3.0) * (0.75 + 0.25 * sin(TAU * 3.0 * t))
+		return crack + roll, 0.05)
+	_streams["radio"] = _make(0.9, func(t: float, _i: int) -> float:
+		var hiss := _noise() * 0.4 * (0.6 + 0.4 * sin(TAU * 13.0 * t))
+		return (hiss + sin(TAU * 1250.0 * t) * 0.15 * _env(t, 0.0, 0.08)) * _env(t, 0.02, 0.9), 0.6)
 	_build_extra()
 	_load_overrides()
 

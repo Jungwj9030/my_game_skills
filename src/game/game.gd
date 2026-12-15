@@ -14,6 +14,8 @@ extends Node3D
 ## [br]`--shots=DIR --shot-every=S`  save a PNG of the screen every S game seconds
 ## [br]`--quit-at=S`  print a run summary and quit after S game seconds
 ## [br]`--zoom=X`   camera distance multiplier (close-up screenshots)
+## [br]`--kit=bed,generator,bench`  carry that furniture from the start (set up at nightfall)
+## [br]`--power`  switch the generator on as soon as it is set up
 ## [br]`--night-in=KIND`  the (autoplay) player spends nights in building KIND
 ##   (mart, hospital, police, fire); with the night plan "together" the bots follow
 ## [br]`--team=N`   team size 1-4 (1 = 솔로, no bots); skips the team screen
@@ -28,7 +30,9 @@ extends Node3D
 ## [br]`--blueprints=all`  the demo character knows every weapon blueprint
 ## [br]`--auto-travel`  after winning a region, move on by itself (testing)
 ## [br]`--gfx=low`  skip SSAO, night mist and smoke columns (slow PCs)
-## [br]`--event=ID`  today's random event is ID (rescue, heli, horde_pass), early
+## [br]`--tutorial`  show the first-run guide and tips even in a demo run
+## [br]`--event=ID`  today's random event is ID (rescue, heli, horde_pass, roof,
+##   clerk, checkpoint), early
 ## [br]`--host[=N]`  open an online room at once; start when N people are in
 ##   (default 2). Testing; players normally use H on the team screen
 ## [br]`--join=IP`  join the room at IP at once (testing; normally J)
@@ -209,6 +213,22 @@ var _next_zid := 0
 var _net_quit_t := 0.0
 var _wander_t := 0.0
 var _wander_dir := Vector2.ZERO
+## Furniture set up in each building (bed, generator, bench).
+var kit := ShelterKit.new()
+var _kit_nodes: Dictionary = {}
+var _gen_acc := 0.0
+## First-run guide; null when it is not shown this run.
+var guide: Tutorial = null
+## Tip on screen (bottom centre) and how long it stays.
+var tip_text := ""
+var tip_time := 0.0
+var _tips_on := false
+var _tip_queue: Array[String] = []
+var _guide_from := Vector2.INF
+var _guide_weapon := ""
+var _event_acc := 0.0
+## Look-only props of today's event (checkpoint barriers); freed each morning.
+var _event_props: Node3D = null
 
 
 func _ready() -> void:
@@ -269,6 +289,7 @@ func _ready() -> void:
 		alert(str(balance.get_value("alerts.dusk", "해가 진다!"))))
 	cycle.run_won.connect(func() -> void: _end(true))
 	cycle.dusk_started.connect(func(_n: int) -> void: _turn_stranded())
+	cycle.dusk_started.connect(func(_n: int) -> void: show_tip("dusk"))
 	if net:
 		sync = NetSync.new()
 		add_child(sync)
@@ -336,6 +357,10 @@ func _ready() -> void:
 
 ## Starts the clock: night (with --night) or the first day.
 func _begin_run() -> void:
+	_start_guide()
+	if _args.has("kit"):
+		for piece in str(_args["kit"]).split(","):
+			kit.carry(piece)
 	if _args.has("give"):
 		for id in str(_args["give"]).split(","):
 			player.loadout.equip(id, player.loadout.default_grade())
@@ -550,6 +575,8 @@ func _setup_environment() -> void:
 	look = Look.new()
 	add_child(look)
 	look.setup(world, str(_args.get("gfx", "")) == "low")
+	look.flashed.connect(func() -> void:
+		get_tree().create_timer(0.5).timeout.connect(func() -> void: sfx.play_ui("thunder", -3.0)))
 	_env = look.env
 	_sun = look.sun
 	_moon_fill = look.moon
@@ -566,6 +593,7 @@ func _setup_environment() -> void:
 		sl.light_color = Color("e8f0ff")
 		sl.omni_range = 8.0
 		sl.position = World.to3(sh.center(), 2.6)
+		sl.set_meta("shelter", sh.name)
 		add_child(sl)
 		_shelter_lights.append(sl)
 	for p in world.streetlights:
@@ -699,6 +727,7 @@ func _process(delta: float) -> void:
 	sfx.set_loop_volume("rain", (-10.0 if night else -16.0) if _rain.emitting else -80.0, delta)
 	sfx.set_loop_volume("drone", -8.0 if night else (-16.0 if cycle.is_dusk() else -80.0), delta)
 	sfx.set_loop_volume("heartbeat", -2.0 if low else -80.0, delta)
+	sfx.set_loop_volume("generator", _generator_volume(), delta)
 	var calm := cycle.phase == DayNightCycle.Phase.DAY and not cycle.is_dusk() and not in_menu()
 	sfx.set_loop_volume("music_day", -20.0 if calm and not ended else -80.0, delta * 0.5)
 	sfx.set_loop_volume("music_night", -13.0 if night and not ended else -80.0, delta * 0.5)
@@ -755,6 +784,7 @@ func run_summary() -> String:
 func _physics_process(delta: float) -> void:
 	if net_puppet:
 		_update_lighting()
+		_tick_guide(delta)
 		return
 	if ended:
 		return
@@ -780,6 +810,9 @@ func _physics_process(delta: float) -> void:
 	if cycle.phase == DayNightCycle.Phase.DAY and event_id == "" and cycle.phase_progress() >= _event_at:
 		_start_event(str(_args["event"]) if _args.has("event") else _event_deck.draw())
 	_tick_flare(delta)
+	_tick_event(delta)
+	_tick_guide(delta)
+	_tick_generators(delta)
 	for t: Trap in traps.duplicate():
 		if not t.tick(delta):
 			traps.erase(t)
@@ -803,6 +836,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		toast("다음 판은 방장이 정한다")
 	elif net_puppet and event.is_action_pressed("team_plan") and not ended:
 		do_action(player, "plan")
+	elif net_puppet and event.is_action_pressed("power") and not ended:
+		do_action(player, "generator")
+	elif event.is_action_pressed("guide_skip") and guide and not guide.is_done():
+		guide.skip()
+		toast("안내를 껐다. Esc 메뉴에 조작법이 있다")
 	elif net_puppet:
 		return
 	elif event.is_action_pressed("pause") and not ended:
@@ -820,6 +858,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_tree().reload_current_scene()
 	elif event.is_action_pressed("debug_skip") and not ended:
 		cycle.skip_phase()
+	elif event.is_action_pressed("power") and not ended:
+		toggle_generator()
 	elif event.is_action_pressed("team_plan") and not ended:
 		team_together = not team_together
 		sfx.play_ui("click")
@@ -834,6 +874,7 @@ func _update_lighting() -> void:
 	elif cycle.is_dusk():
 		k = clampf(1.0 - cycle.time_left / cycle.dusk_warning_seconds, 0.0, 1.0)
 	var dusk := sin(k * PI)
+	look.storm = weather.is_raining() and not world.indoor
 	look.update(k, dusk, float(region.get("fog", 1.0)) * weather.mul("fog"), world.indoor,
 		World.to3(_cam_target), get_process_delta_time())
 	var wet_to := 1.0 if weather.is_raining() and not world.indoor else 0.0
@@ -844,15 +885,32 @@ func _update_lighting() -> void:
 	var flicker := 0.4 + 0.6 * float(int(_run_time * 7.0) % 9 != 0)
 	for i in _street_lights.size():
 		_street_lights[i].light_energy = (2.2 * (flicker if i == 3 else 1.0)) if lights_on else 0.0
-	_safehouse_light.light_energy = 1.4 if lights_on else 0.0
-	for sl in _shelter_lights:
-		sl.light_energy = 1.0 if lights_on else 0.0
+	var gen_light := balance.f("shelter_kit.generator.light", 2.8)
+	_safehouse_light.light_energy = (gen_light if kit.is_powered(world.safehouse.name) else 1.0) if lights_on else 0.0
+	_safehouse_light.light_color = Color("ffe2b0") if kit.is_powered(world.safehouse.name) else Color("d8f0ff")
+	for i in _shelter_lights.size():
+		var on := kit.is_powered(str(_shelter_lights[i].get_meta("shelter", "")))
+		_shelter_lights[i].light_energy = (gen_light if on else 1.0) if lights_on else 0.0
 	if lights_on != _night_windows_on:
 		_night_windows_on = lights_on
 		world.set_night_lights(lights_on)
 	for s in survivors:
 		s.set_flashlight(lights_on and not s.stats.is_downed)
-	_vignette.modulate.a = lerpf(_vignette.modulate.a, 0.85 if k > 0.5 else (0.55 if world.indoor else 0.35), 0.03)
+	# At night the edges close in, more so while something hunts nearby.
+	var threat := _night_threat() if k > 0.5 else 0.0
+	look.threat = lerpf(look.threat, threat, 0.05)
+	var edge := (0.85 + 0.15 * look.threat) if k > 0.5 else (0.55 if world.indoor else 0.35)
+	_vignette.modulate.a = lerpf(_vignette.modulate.a, edge, 0.03)
+
+
+## 0 … 1: how many hunting zombies are close to the player right now.
+func _night_threat() -> float:
+	var p := player.plane_pos()
+	var n := 0.0
+	for z in zombies:
+		if z.target != null and z.plane_pos().distance_squared_to(p) < 100.0:
+			n += 1.0
+	return clampf(n / 4.0, 0.0, 1.0)
 
 
 func _update_camera(delta: float) -> void:
@@ -896,7 +954,9 @@ func _on_phase_changed(phase: DayNightCycle.Phase, night_index: int) -> void:
 			s.stealth.reset()
 		_night_out = 0.0
 		_night_spotted_me = false
+		_set_up_furniture()
 		toast("%d번째 밤이 왔다. 새벽까지 버텨라!" % night_index)
+		show_tip("first_night")
 		if night_index >= cycle.nights_to_win:
 			toast("%s의 마지막 밤. 큰 놈이 온다는 소문이 있다…" % region.get("name", ""))
 	elif phase == DayNightCycle.Phase.DAY:
@@ -907,6 +967,7 @@ func _on_phase_changed(phase: DayNightCycle.Phase, night_index: int) -> void:
 		if _night_out >= balance.f("stealth.ghost_outdoor_seconds", 20.0) and not _night_spotted_me:
 			_ghost_nights += 1
 			toast("그림자처럼: 밤새 밖을 다녔는데 한 번도 들키지 않았다")
+		_furniture_morning()
 		for s in survivors:
 			if s.stats.is_downed:
 				s.stats.add_revive(s.stats.revive_seconds)
@@ -932,6 +993,9 @@ func _start_day() -> void:
 	if event_crate and is_instance_valid(event_crate):
 		event_crate.queue_free()
 	event_crate = null
+	if _event_props and is_instance_valid(_event_props):
+		_event_props.queue_free()
+	_event_props = null
 	_crate_dropped = false
 	if crate and is_instance_valid(crate):
 		crate.queue_free()
@@ -967,6 +1031,7 @@ func _on_goal_completed(goal: Dictionary) -> void:
 
 ## A survivor finished one search at [param spot].
 func on_searched(s: Survivor, spot: LootSpot) -> void:
+	guide_did(s, "search")
 	var found := spot.search()
 	for item in found:
 		stash.add(item)
@@ -986,7 +1051,9 @@ func on_searched(s: Survivor, spot: LootSpot) -> void:
 		if (spot as SupplyCrate).always_weapon or rng.randf() < balance.f("supply_drop.weapon_chance", 1.0):
 			_offer_weapon(s, (spot as SupplyCrate).bonus_weapon, "heli" if (spot as SupplyCrate).always_weapon else "supply")
 		if (spot as SupplyCrate).always_weapon:
-			_grant_blueprint("헬기 보급 상자에서", balance.i("blueprints.heli", 1))
+			_grant_blueprint("헬기 보급 상자에서" if event_id != "checkpoint" else "군 보급 상자에서", balance.i("blueprints.heli", 1))
+		if spot == event_crate and event_id == "checkpoint":
+			_siren(spot.plane_pos())
 		return
 	toast("%s: %s에서 %s" % [s.display_name, spot.label, Game.items_text(found)])
 	var pool: Array = balance.get_value("loot.weapon_pools." + spot.kind, [])
@@ -1095,6 +1162,10 @@ func night_shelter_for(s: Survivor) -> Shelter:
 ## A zombie infected [param s].
 func on_infected(s: Survivor) -> void:
 	sfx.play("hurt", s.global_position, 2.0, 0.3)
+	if s == player:
+		show_tip("infected")
+	elif s.peer_id != 0:
+		personal(s, "tip", ["infected"])
 	if not s.is_bot:
 		personal(s, "alert", [str(balance.get_value("alerts.infected", "감염됐다!"))])
 	else:
@@ -1126,6 +1197,9 @@ func craft_blocker(s: Survivor, id: String) -> String:
 	var r := recipes.get_recipe(id)
 	if r.get("trap", false) and trap_slot() == null:
 		return "함정 놓을 자리 없음"
+	var piece := str(r.get("furniture", ""))
+	if piece != "" and kit.pending.has(piece):
+		return "이미 챙겨 둠"
 	var wid := str(r.get("weapon", ""))
 	if wid != "":
 		if not s.is_bot or s == player:
@@ -1149,6 +1223,7 @@ func on_crafted(s: Survivor, id: String) -> void:
 	if not recipes.craft(stash, id, s.profession.id):
 		return
 	s.stats.items_crafted += 1
+	guide_did(s, "craft")
 	if goals:
 		goals.on_crafted()
 	var r := recipes.get_recipe(id)
@@ -1167,6 +1242,11 @@ func on_crafted(s: Survivor, id: String) -> void:
 		t.setup(self, b.outer_point() + b.normal * (balance.f("traps.distance", 1.6) + before * 1.2) + along, b, kind)
 		traps.append(t)
 		toast("%s: %s을(를) %s 앞에 깔았다" % [s.display_name, recipes.display_name(id), b.label])
+		return
+	var piece := str(r.get("furniture", ""))
+	if piece != "":
+		kit.carry(piece)
+		toast("%s: %s 완성! 밤이 오면 묵을 건물에 놓는다" % [s.display_name, recipes.display_name(id)])
 		return
 	var wid := str(r.get("weapon", ""))
 	if wid != "":
@@ -1208,6 +1288,7 @@ func trap_slot() -> Barricade:
 
 ## The player's attack connected (crosshair hit marker).
 func on_player_hit(killed: bool) -> void:
+	guide_did(player, "attack")
 	if _hud:
 		_hud.hit_marker(killed)
 
@@ -1338,6 +1419,8 @@ func _on_zombie_died(z: Zombie) -> void:
 
 func _on_survivor_down(s: Survivor) -> void:
 	sfx.play("down", s.global_position, 2.0)
+	if s != player:
+		show_tip("downed")
 	personal(s, "shake", [0.5])
 	if stash.take("adrenaline"):
 		s.self_revive_in = balance.f("survivor.adrenaline_seconds", 3.0)
@@ -1554,6 +1637,7 @@ func auto_ping_kind(pos: Vector2) -> String:
 func set_ping(pos: Vector2, kind: String = "auto", by: Survivor = null) -> void:
 	if by == null:
 		by = player
+	guide_did(by, "ping")
 	if kind == "auto" or not PINGS.has(kind):
 		kind = auto_ping_kind(pos)
 	var p: Dictionary = PINGS[kind]
@@ -1608,6 +1692,9 @@ func _end(p_won: bool) -> void:
 		return
 	ended = true
 	won = p_won
+	if not p_won and _tips_on and not roster.tips_seen.has("death"):
+		roster.tips_seen.append("death")
+		toast(str((balance.dict("tutorial").get("tips", {}) as Dictionary).get("death", "")))
 	if won and profile:
 		_grant_blueprint("%s을(를) 지나며" % region.get("name", ""), balance.i("blueprints.region", 1))
 	_award_xp()
@@ -1625,6 +1712,7 @@ func _end(p_won: bool) -> void:
 
 ## Spawns the boss 거인 at plane point [param at].
 func spawn_boss(at: Vector2) -> Boss:
+	show_tip("boss")
 	if boss and is_instance_valid(boss):
 		return boss
 	var b := Boss.new()
@@ -1699,6 +1787,232 @@ func _on_boss_died() -> void:
 	_grant_blueprint("거인의 몸에서", balance.i("blueprints.boss", 1))
 
 
+## Starts the first-run guide when this player has never finished it (or
+## with `--tutorial`). Tips show in real runs and with `--tutorial`.
+func _start_guide() -> void:
+	var demo := _autoplay or _args.has("idle") or _args.has("night") or _args.has("shots") or _args.has("class")
+	var forced := _args.has("tutorial")
+	_tips_on = forced or (not demo and Journey.current == null) or (Journey.current != null and _save_enabled)
+	if forced or (not demo and Journey.current == null and not roster.tutorial_done):
+		guide = Tutorial.from_defs(balance.dict("tutorial"), roster.tips_seen)
+		guide.step_done.connect(func(_st: Dictionary) -> void:
+			sfx.play_ui("pickup", 0.0))
+		guide.finished.connect(func() -> void:
+			roster.tutorial_done = true
+			if _save_enabled:
+				SaveStore.save_roster(roster)
+			if not guide.skipped:
+				sfx.play_ui("revive", -2.0)
+				toast("안내 끝! 이제 동료들과 살아남자"))
+	_guide_from = player.plane_pos()
+	_guide_weapon = player.weapon
+
+
+## The player ([param s]) did [param action] (for the first-run guide).
+func guide_did(s: Survivor, action: String) -> void:
+	if guide and s == player and not (_autoplay and s.is_bot):
+		guide.did(action)
+	elif s.peer_id != 0 and net and net.is_host():
+		personal(s, "guide", [action])
+
+
+## Shows tip [param id] (bottom centre) the first time it comes up.
+func show_tip(id: String) -> void:
+	if net and net.is_host() and not id in ["infected", "hungry"]:
+		net.send_msg("tip", [id])
+	if not _tips_on:
+		return
+	var seen: Array[String] = roster.tips_seen
+	if guide:
+		seen = guide.seen
+	if seen.has(id):
+		return
+	var text := str((balance.dict("tutorial").get("tips", {}) as Dictionary).get(id, ""))
+	if text == "":
+		return
+	seen.append(id)
+	if tip_time > 2.0:
+		_tip_queue.append(text)
+	else:
+		_show_tip_text(text)
+	if _save_enabled:
+		SaveStore.save_roster(roster)
+
+
+func _show_tip_text(text: String) -> void:
+	tip_text = text
+	tip_time = 9.0
+	sfx.play_ui("ping", -6.0)
+
+
+func _tick_guide(delta: float) -> void:
+	tip_time = maxf(tip_time - delta / maxf(Engine.time_scale, 0.01), 0.0)
+	if tip_time <= 0.0 and not _tip_queue.is_empty():
+		_show_tip_text(_tip_queue.pop_front())
+	if guide == null or guide.is_done():
+		return
+	if _guide_from != Vector2.INF and player.plane_pos().distance_to(_guide_from) > 3.0:
+		guide.did("move")
+	if player.weapon != _guide_weapon:
+		_guide_weapon = player.weapon
+		guide.did("switch")
+	if player.stats.hunger < player.stats.max_hunger * 0.3:
+		show_tip("hungry")
+
+
+## Nightfall: carried furniture goes into the building the team sleeps in.
+func _set_up_furniture() -> void:
+	if kit.pending.is_empty():
+		return
+	var sh := world.shelter_at(player.plane_pos())
+	if sh == null:
+		sh = night_shelter_for(player)
+	var placed := kit.set_up(sh.name)
+	for piece in placed:
+		_build_furniture(sh, piece)
+	if not placed.is_empty():
+		var names: Array[String] = []
+		for piece in placed:
+			names.append(recipes.display_name(piece))
+		toast("%s에 %s을(를) 놓았다" % [sh.name, ", ".join(names)])
+		if placed.has("generator"):
+			toast("발전기: B로 켜면 환해지고 바리케이드에 전기가 흐른다. 대신 소리가 좀비를 부른다")
+			if _args.has("power"):
+				stash.add("fuel", 1)
+				toggle_generator()
+
+
+## True when furniture [param piece] stands in shelter [param shelter_name].
+func has_furniture(shelter_name: String, piece: String) -> bool:
+	return _kit_nodes.has(shelter_name + ":" + piece)
+
+
+## Builds the look of [param piece] in [param sh] (also for a friend's mirror).
+func build_furniture(sh: Shelter, piece: String) -> void:
+	_build_furniture(sh, piece)
+
+
+## Furniture meshes in a corner of [param sh] (look only; rules are in [member kit]).
+func _build_furniture(sh: Shelter, piece: String) -> void:
+	var r := sh.rect.grow(-sh.wall - 0.9)
+	var root := Node3D.new()
+	add_child(root)
+	match piece:
+		"bed":
+			root.position = World.to3(Vector2(r.position.x + 0.5, r.position.y + 1.0))
+			world.box(Vector3(1.0, 0.3, 2.0), Vector3(0, 0.2, 0), Color("6a4a30"), 0.8, root)
+			world.box(Vector3(0.92, 0.16, 1.9), Vector3(0, 0.42, 0), Color("c8c0b0"), 0.95, root)
+			world.box(Vector3(0.6, 0.12, 0.35), Vector3(0, 0.55, -0.72), Color("e8e4dc"), 0.95, root)
+			world.box(Vector3(0.94, 0.06, 1.1), Vector3(0, 0.52, 0.35), Color("3d6a8a"), 0.95, root)
+		"generator":
+			root.position = World.to3(Vector2(r.end.x - 0.5, r.position.y + 0.6))
+			world.box(Vector3(1.0, 0.7, 0.7), Vector3(0, 0.4, 0), Color("c8a020"), 0.5, root)
+			world.box(Vector3(1.1, 0.08, 0.8), Vector3(0, 0.05, 0), Color("2a2a2a"), 0.6, root)
+			world.box(Vector3(0.5, 0.3, 0.02), Vector3(0, 0.45, 0.36), Color("1a1a1a"), 0.6, root)
+			world.box(Vector3(0.1, 0.4, 0.1), Vector3(0.38, 0.9, -0.2), Color("505050"), 0.4, root)
+			var lamp := world.box(Vector3(0.08, 0.08, 0.02), Vector3(-0.35, 0.6, 0.36), Color("40ff60"), 0.4, root)
+			lamp.set_meta("lamp", true)
+			root.set_meta("lamp", lamp)
+		"bench":
+			root.position = World.to3(Vector2(r.position.x + 0.9, r.end.y - 0.4))
+			world.box(Vector3(1.4, 0.08, 0.6), Vector3(0, 0.8, 0), Color("6a6f78"), 0.4, root)
+			for dx in [-0.6, 0.6]:
+				world.box(Vector3(0.08, 0.8, 0.5), Vector3(dx, 0.4, 0), Color("3a3d44"), 0.5, root)
+			world.box(Vector3(0.18, 0.18, 0.3), Vector3(-0.4, 0.93, 0), Color("2e5a9a"), 0.5, root)
+			world.box(Vector3(0.6, 0.04, 0.05), Vector3(0.25, 0.86, 0.1), Color("9aa0a8"), 0.3, root)
+	_kit_nodes[sh.name + ":" + piece] = root
+
+
+## Dawn: whoever slept in a building with a bed heals; a bench fixes weapons.
+func _furniture_morning() -> void:
+	var defs := balance.dict("shelter_kit")
+	var healed := 0
+	var fixed := 0
+	for s in survivors:
+		if s.stats.is_downed:
+			continue
+		var sh := world.shelter_at(s.plane_pos())
+		if sh == null:
+			continue
+		var m := kit.morning(sh.name, defs)
+		if float(m["heal_ratio"]) > 0.0:
+			s.stats.heal(s.stats.max_hp * float(m["heal_ratio"]))
+			healed += 1
+		if float(m["repair_ratio"]) > 0.0:
+			for slot in ["melee", "gun"]:
+				if s.loadout.wear.has(slot):
+					var mx := s.loadout.max_durability(s.loadout.in_slot(slot), s.loadout.grade_of(slot))
+					s.loadout.wear[slot] = minf(float(s.loadout.wear[slot]) + mx * float(m["repair_ratio"]), mx)
+			fixed += 1
+	kit.dawn()
+	if healed > 0:
+		toast("침대에서 푹 잤다: %d명 체력 회복" % healed)
+	if fixed > 0:
+		toast("밤새 정비대에서 무기를 손봤다: %d명 내구도 회복" % fixed)
+
+
+## B: switches the generator of the building [param s] (default: the
+## player) is in on or off.
+func toggle_generator(s: Survivor = null) -> void:
+	if s == null:
+		s = player
+	var sh := world.shelter_at(s.plane_pos())
+	if sh == null or not kit.has(sh.name, "generator"):
+		personal(s, "toast", ["발전기가 있는 건물 안에서만 켤 수 있다"])
+		return
+	if kit.is_powered(sh.name):
+		kit.power_off(sh.name)
+		sfx.play_ui("click")
+		toast("%s: 발전기를 껐다. 다시 켜려면 기름이 또 든다" % s.display_name)
+		return
+	if not (is_night() or cycle.is_dusk()):
+		personal(s, "toast", ["발전기는 해 질 무렵부터 켤 수 있다"])
+		return
+	var cost := balance.i("shelter_kit.generator.fuel", 1)
+	var why := kit.power_blocker(sh.name, stash.count("fuel"), cost)
+	if why != "":
+		personal(s, "toast", ["발전기: " + why])
+		return
+	stash.take("fuel", cost)
+	kit.power_on(sh.name)
+	sfx.play_ui("craft", 2.0)
+	alert("%s에 불이 들어왔다! 바리케이드에 전기가 흐른다… 그런데 소리가 너무 크다" % sh.name)
+
+
+func _tick_generators(delta: float) -> void:
+	if kit.powered.is_empty():
+		return
+	_gen_acc += delta
+	if _gen_acc < 1.0:
+		return
+	_gen_acc -= 1.0
+	for sh in world.shelters:
+		if kit.is_powered(sh.name):
+			make_noise(sh.center(), balance.f("shelter_kit.generator.noise_radius", 24.0),
+				balance.f("shelter_kit.generator.noise_per_second", 0.55), null)
+
+
+func _generator_volume() -> float:
+	if kit.powered.is_empty():
+		return -80.0
+	var best := INF
+	for sh in world.shelters:
+		if kit.is_powered(sh.name):
+			best = minf(best, sh.center().distance_to(player.plane_pos()))
+	return lerpf(-8.0, -40.0, clampf(best / 30.0, 0.0, 1.0))
+
+
+## A zombie [param z] hit barricade [param b]: a powered building shocks it.
+func on_barricade_struck(z: Zombie, b: Barricade) -> void:
+	for sh in world.shelters:
+		if sh.owns(b) and kit.is_powered(sh.name):
+			var at := World.to3(b.center(), 0.9)
+			fx.sparks(at)
+			sfx.play("hit", at, -6.0, 0.3)
+			z.take_hit(balance.f("shelter_kit.generator.shock_damage", 14.0), b.normal)
+			return
+
+
 ## Starts today's random event [param id] (see "events" in the balance file).
 func _start_event(id: String) -> void:
 	event_id = id if id != "" else "none"
@@ -1728,6 +2042,50 @@ func _start_event(id: String) -> void:
 			_fly_heli(p)
 			if net and net.is_host():
 				net.send_msg("heli", [p])
+		"roof":
+			var spot := _roof_spot(float(data.get("min_distance", 14.0)))
+			if spot.is_empty() or world.indoor or world.roof_height(spot[0]) < 2.5:
+				_start_event("rescue")
+				return
+			stranded = Stranded.new()
+			stranded.raise = world.roof_height(spot[0])
+			stranded.setup(self, data)
+			add_child(stranded)
+			stranded.position = World.to3(spot[1])
+			for _i in scaling.count(int(data.get("zombies", 6))):
+				var z := _spawn_zombie("normal", spot[1] + Vector2.from_angle(rng.randf() * TAU) * rng.randf_range(3.0, 7.0), false)
+				z.lure(spot[1], 999.0)
+			_event_acc = 0.0
+		"clerk":
+			var p := world.random_open_point(rng, 12.0)
+			var place := "가게"
+			for sh in world.shelters:
+				if sh.kind == "mart":
+					p = sh.center()
+					place = sh.name
+			data = data.duplicate()
+			data["alert"] = str(data.get("alert", "")).replace("{place}", place)
+			stranded = Stranded.new()
+			stranded.setup(self, data)
+			add_child(stranded)
+			stranded.position = World.to3(p)
+			for _i in scaling.count(int(data.get("zombies", 5))):
+				var z := _spawn_zombie("normal", p + Vector2.from_angle(rng.randf() * TAU) * rng.randf_range(1.8, 3.5), false, "mart")
+				z.lure(p, 999.0)
+		"checkpoint":
+			var p := _checkpoint_spot(float(data.get("min_distance", 18.0)))
+			_build_checkpoint(p)
+			var weapons: Dictionary = data.get("weapons", {})
+			event_crate = SupplyCrate.new()
+			event_crate.setup_crate({"label": "군 보급 상자", "contents": data.get("contents", {}),
+				"weapon": LootTable.new(weapons, rng).roll()})
+			event_crate.always_weapon = true
+			add_child(event_crate)
+			event_crate.position = World.to3(p)
+			for _i in scaling.count(int(data.get("guard_zombies", 5))):
+				_spawn_zombie("normal", p + Vector2.from_angle(rng.randf() * TAU) * rng.randf_range(2.0, 4.5), false, "soldier")
+			for _i in int(data.get("guard_brute", 0)):
+				_spawn_zombie("brute", p + Vector2(rng.randf_range(-3, 3), rng.randf_range(-3, 3)), false, "soldier")
 		"horde_pass":
 			var side := rng.randi_range(0, 3)
 			var other: int = [1, 0, 3, 2][side]
@@ -1739,7 +2097,109 @@ func _start_event(id: String) -> void:
 		_:
 			return
 	sfx.play_ui("warning", -2.0)
+	show_tip("event")
+	if id in ["rescue", "clerk", "roof"]:
+		sfx.play_ui("radio", -2.0)
 	alert(str(data.get("alert", "")))
+
+
+## Building to broadcast from (옥상 방송): [Rect2 building, Vector2 spot by its
+## south wall], at least [param min_dist] from the safehouse when possible.
+func _roof_spot(min_dist: float) -> Array:
+	var picks: Array = []
+	var best_h := 0.0
+	for b: Dictionary in world.buildings:
+		best_h = maxf(best_h, float(b["height"]))
+	for b: Dictionary in world.buildings:
+		var r: Rect2 = b["rect"]
+		# Apartments first; elsewhere the tallest things on the map.
+		if str(b["kind"]) != "apartment" and float(b["height"]) < best_h - 0.01:
+			continue
+		var p := Vector2(r.get_center().x, r.end.y + 1.3)
+		if world.is_blocked(p) or p.y > world.size.y - 1.0:
+			continue
+		picks.append([r, p, str(b["name"])])
+	var apts := picks.filter(func(a: Array) -> bool: return str(a[2]).contains("아파트"))
+	if not apts.is_empty():
+		picks = apts
+	if picks.is_empty():
+		return []
+	var far := picks.filter(func(a: Array) -> bool:
+		return (a[1] as Vector2).distance_to(world.safehouse_rect.get_center()) >= min_dist)
+	var pool := far if not far.is_empty() else picks
+	return pool[rng.randi_range(0, pool.size() - 1)]
+
+
+## An open point a few metres in from a map edge, far from the safehouse.
+func _checkpoint_spot(min_dist: float) -> Vector2:
+	var home := world.safehouse_rect.get_center()
+	var best := world.random_open_point(rng, min_dist)
+	for _i in 12:
+		var e := world.random_edge_point(rng)
+		var p := e.lerp(world.size * 0.5, 4.0 / maxf(e.distance_to(world.size * 0.5), 4.0))
+		if not world.is_blocked(p) and p.distance_to(home) >= min_dist:
+			return p
+	return best
+
+
+## Sandbags, a striped barrier and a sign around plane point [param p].
+func _build_checkpoint(p: Vector2) -> void:
+	if net and net.is_host():
+		net.send_msg("checkpoint", [p])
+	_event_props = Node3D.new()
+	add_child(_event_props)
+	_event_props.position = World.to3(p)
+	var sand := Color("8a7a5a")
+	for k in 5:
+		var a := -0.9 + k * 0.45
+		var at := Vector2.from_angle(a + PI * 0.5) * 2.4
+		world.box(Vector3(0.9, 0.35, 0.45), Vector3(at.x, 0.18, at.y), sand, 0.95, _event_props)
+		world.box(Vector3(0.8, 0.3, 0.42), Vector3(at.x, 0.5, at.y), sand.darkened(0.08), 0.95, _event_props)
+	world.box(Vector3(3.2, 0.12, 0.12), Vector3(0, 0.95, -2.2), Color("d8d0c0"), 0.6, _event_props)
+	for k in 4:
+		world.box(Vector3(0.36, 0.13, 0.13), Vector3(-1.2 + k * 0.8, 0.95, -2.2), Color("c02a20"), 0.6, _event_props)
+	world.box(Vector3(0.15, 1.1, 0.15), Vector3(-1.6, 0.55, -2.2), Color("3a3d40"), 0.5, _event_props)
+	world.box(Vector3(1.4, 0.7, 0.06), Vector3(1.8, 1.5, -1.4), Color("e8e0c8"), 0.7, _event_props)
+	world.box(Vector3(0.08, 1.4, 0.08), Vector3(1.8, 0.7, -1.4), Color("3a3d40"), 0.5, _event_props)
+	var l := Label3D.new()
+	l.text = "검문소"
+	l.font = font
+	l.font_size = 48
+	l.pixel_size = 0.01
+	l.modulate = Color("c02a20")
+	l.position = Vector3(1.8, 1.5, -1.36)
+	_event_props.add_child(l)
+	var lamp := OmniLight3D.new()
+	lamp.light_color = Color("ff5a40")
+	lamp.omni_range = 5.0
+	lamp.light_energy = 1.2
+	lamp.position = Vector3(-1.6, 1.3, -2.2)
+	_event_props.add_child(lamp)
+
+
+## Per second while an event runs: the rooftop loudspeaker keeps calling
+## zombies in; a 편의점 알바 nobody reached in time turns.
+func _tick_event(delta: float) -> void:
+	if stranded == null or not is_instance_valid(stranded) or not stranded.waiting():
+		return
+	if stranded.expired():
+		var data := balance.dict("events." + event_id)
+		toast(str(data.get("expired", "무전이 끊겼다… 늦었다")))
+		_turn_stranded(true)
+		return
+	if event_id != "roof":
+		return
+	_event_acc += delta
+	if _event_acc < 1.0:
+		return
+	_event_acc -= 1.0
+	var data := balance.dict("events.roof")
+	var p := stranded.plane_pos()
+	var radius := float(data.get("broadcast_noise_radius", 20.0))
+	for z in zombies:
+		if z.state == Zombie.State.WANDER and z.plane_pos().distance_to(p) <= radius:
+			z.lure(p, 6.0)
+	make_noise(p, radius, float(data.get("broadcast_noise_per_second", 0.8)), null)
 
 
 ## Where today's event wants the team (HUD arrow), or Vector2.INF.
@@ -1754,31 +2214,52 @@ func event_marker() -> Vector2:
 ## HUD label for [method event_marker].
 func event_marker_label() -> String:
 	if stranded and is_instance_valid(stranded) and stranded.waiting():
-		return "구조 요청"
-	return "헬기 보급"
+		return {"roof": "옥상 생존자", "clerk": "편의점 알바"}.get(event_id, "구조 요청")
+	return "군 검문소" if event_id == "checkpoint" else "헬기 보급"
 
 
 ## [param s] rescued today's stranded survivor.
 func on_rescued(s: Survivor) -> void:
-	var reward := balance.dict("events.rescue.reward")
+	var data := balance.dict("events." + (event_id if event_id in ["roof", "clerk"] else "rescue"))
+	var reward: Dictionary = data.get("reward", {})
 	var parts: Array[String] = []
 	for item in reward:
 		stash.add(str(item), int(reward[item]))
 		for k in int(reward[item]):
 			parts.append(str(item))
 	sfx.play_ui("revive", 0.0)
+	if data.has("done"):
+		alert(str(data["done"]))
 	toast("%s: 생존자를 구했다! 답례로 %s" % [s.display_name, Game.items_text(parts)])
+	if int(data.get("blueprints", 0)) > 0:
+		_grant_blueprint("옥상 생존자에게서", int(data["blueprints"]))
 
 
 ## Dusk: a survivor nobody came for turns.
-func _turn_stranded() -> void:
+func _turn_stranded(quiet: bool = false) -> void:
 	if stranded and is_instance_valid(stranded) and stranded.waiting():
 		var p := stranded.plane_pos()
 		stranded.queue_free()
 		stranded = null
 		_spawn_zombie("runner", p, true)
 		sfx.play("scream", World.to3(p), 4.0, 0.1)
-		toast("구조 무전이 끊겼다… 그 생존자는 좀비가 됐다")
+		if not quiet:
+			toast("구조 무전이 끊겼다… 그 생존자는 좀비가 됐다")
+
+
+## The checkpoint crate trips the alarm: nearby zombies come at once and a
+## horde follows.
+func _siren(p: Vector2) -> void:
+	var data := balance.dict("events.checkpoint")
+	var radius := float(data.get("siren_noise_radius", 30.0))
+	for z in zombies:
+		if z.plane_pos().distance_to(p) <= radius:
+			z.lure(p, 20.0)
+	sfx.play_ui("warning", 2.0)
+	sfx.play("scream", World.to3(p), 6.0, 0.0)
+	fx.shake(0.4)
+	_noise_horde(p, null)
+	alert(str(data.get("opened", "경보가 울렸다!")))
 
 
 ## The helicopter crate's flare keeps making noise until it is opened.
@@ -1932,6 +2413,10 @@ func _apply_personal(kind: String, args: Array) -> void:
 			fx.damage_number(args[0], float(args[1]), bool(args[2]), str(args[3]))
 		"hurt":
 			_hurt_flash = maxf(_hurt_flash, float(args[0]))
+		"guide":
+			guide_did(player, str(args[0]))
+		"tip":
+			show_tip(str(args[0]))
 		"ui":
 			var r := sfx.relay
 			sfx.relay = Callable()
@@ -1989,6 +2474,9 @@ func apply_action(s: Survivor, action: String, args: Array) -> void:
 		"plan":
 			team_together = not team_together
 			toast("밤 계획: %s" % ("동료들이 방장이 있는 건물로 모인다" if team_together else "동료들은 %s에서 버틴다" % world.safehouse.name))
+		"generator":
+			if not ended:
+				toggle_generator(s)
 		"blueprints":
 			if args.size() > 0 and args[0] is Array:
 				s.blueprints = args[0]
@@ -2155,6 +2643,7 @@ func _begin_puppet() -> void:
 	player.blueprints = profile.blueprints
 	goals = DayGoals.from_defs([])
 	_cam_target = player.plane_pos()
+	_start_guide()
 	net.send_ready()
 	toast("방장의 게임에 들어왔다. %s 자리" % player.display_name)
 	alert(str(region.get("intro", balance.get_value("alerts.start", ""))))
@@ -2191,6 +2680,11 @@ func net_send_input(s: Survivor) -> void:
 
 ## Friend: the host's day/night phase changed to [param phase].
 func net_phase_changed(phase: DayNightCycle.Phase) -> void:
+	if phase == DayNightCycle.Phase.DAY and _event_props and is_instance_valid(_event_props):
+		_event_props.queue_free()
+		_event_props = null
+	if phase == DayNightCycle.Phase.NIGHT:
+		show_tip("first_night")
 	_phase_muls = balance.dict("day_night.night" if phase == DayNightCycle.Phase.NIGHT else "day_night.day")
 	for s in survivors:
 		s.stealth.reset()
@@ -2239,6 +2733,10 @@ func net_on_msg(kind: String, args: Array) -> void:
 			t.setup(self, str(args[0]), args[1], args[2])
 		"heli":
 			_fly_heli(args[0])
+		"checkpoint":
+			_build_checkpoint(args[0])
+		"tip":
+			show_tip(str(args[0]))
 		"end":
 			_net_end(args)
 
