@@ -206,6 +206,9 @@ func _build_extra() -> void:
 	_streams["horde"] = _make(1.6, func(t: float, _i: int) -> float:
 		var a := sin(TAU * (80.0 + 12.0 * sin(TAU * 3.0 * t)) * t) * 0.5 + sin(TAU * 123.0 * t) * 0.25
 		return (a + _noise() * 0.25) * _env(t, 0.3, 1.6) * 0.8, 0.3)
+	_streams["ping"] = _make(0.35, func(t: float, _i: int) -> float:
+		var f := 880.0 if t < 0.12 else 1320.0
+		return sin(TAU * f * t) * _env(fmod(t, 0.12), 0.002, 0.2) * 0.4, 1.0)
 	_streams["click"] = _make(0.05, func(t: float, _i: int) -> float:
 		return sin(TAU * 1400.0 * t) * _env(t, 0.001, 0.04) * 0.35, 1.0)
 	# Day: a slow minor pad (A minor → F → C → G) with a soft pluck per bar.

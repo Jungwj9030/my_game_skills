@@ -21,6 +21,7 @@ const KEYS := {
 	"throw_decoy": [KEY_T],
 	"throw_molotov": [KEY_V],
 	"sprint": [KEY_SHIFT],
+	"walk": [KEY_CTRL],
 	"roll": [KEY_SPACE],
 	"travel": [KEY_ENTER, KEY_KP_ENTER],
 	"pause": [KEY_ESCAPE],
@@ -38,6 +39,11 @@ static func ensure_actions() -> void:
 				var ev := InputEventKey.new()
 				ev.physical_keycode = key
 				InputMap.action_add_event(action, ev)
+	if not InputMap.has_action("ping_wheel"):
+		InputMap.add_action("ping_wheel")
+		var mm := InputEventMouseButton.new()
+		mm.button_index = MOUSE_BUTTON_MIDDLE
+		InputMap.action_add_event("ping_wheel", mm)
 	if not InputMap.has_action("attack"):
 		InputMap.add_action("attack")
 		var mb := InputEventMouseButton.new()

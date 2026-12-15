@@ -55,6 +55,24 @@ var noise: NoiseMeter
 var choosing_team := false
 ## Hordes drawn by noise this run (run summary).
 var noise_hordes := 0
+## Pings sent this run (records).
+var pings_sent := 0
+## The player's kills this run by zombie type (records and codex).
+var run_kills := {}
+## Achievement names earned at the end of this run (results screen).
+var new_achievements: Array[String] = []
+## Codex screen open (from the character menu).
+var codex_open := false
+var _best_found := 0
+var _ghost_nights := 0
+var _night_out := 0.0
+var _night_spotted_me := false
+## Today's weather (rolled each morning). See [Weather].
+var weather: Weather
+## Times a survivor was spotted at night this run (run summary).
+var spotted_count := 0
+var _phase_muls: Dictionary = {}
+var _reveal_cd := {}
 ## Nail traps outside the safehouse.
 var traps: Array[Trap] = []
 ## True while the profession screen is up (the game is paused).
@@ -68,6 +86,24 @@ var ended := false
 var won := false
 var ping_pos := Vector2.ZERO
 var ping_time_left := 0.0
+## Kind of the last ping: "here", "ammo", "danger" or "help" (see [constant PINGS]).
+var ping_kind := "here"
+## Who sent the last ping ("help" follows them).
+var ping_by: Survivor = null
+## Ping wheel state for the HUD (middle mouse held).
+var ping_wheel_open := false
+var ping_wheel_center := Vector2.ZERO
+var ping_wheel_world := Vector2.ZERO
+var ping_wheel_choice := ""
+var _ping_mat: StandardMaterial3D
+## Pings: what each says and its colour. The wheel puts them up/right/down/left.
+const PINGS := {
+	"ammo": {"text": "여기 탄약!", "color": "ffd24a", "reply": "챙길게!"},
+	"danger": {"text": "위험!", "color": "ff4a3a", "reply": "조심해!"},
+	"help": {"text": "도와줘!", "color": "7dff8a", "reply": "간다!"},
+	"here": {"text": "여기로 모여!", "color": "5fd0ff", "reply": "알았어!"},
+}
+const WHEEL_ORDER := ["ammo", "danger", "help", "here"]
 var player: Survivor
 var fx: Fx
 var sfx: Sfx
@@ -157,6 +193,8 @@ func _ready() -> void:
 	stash = TeamStash.from_balance(balance)
 	recipes = RecipeBook.from_defs(balance.dict("recipes"))
 	noise = NoiseMeter.from_defs(balance.dict("noise"))
+	weather = Weather.of("clear", balance.dict("weather.kinds"))
+	_phase_muls = balance.dict("day_night.day")
 	scaling = TeamScaling.from_defs(balance.dict("team_scaling"), 4)
 	_event_deck = EventDeck.new(balance.dict("events.deck"), rng)
 	journey = Journey.current
@@ -226,6 +264,7 @@ func _begin_run() -> void:
 			b.state.add_plank()
 			b.state.add_plank()
 		_start_goals()
+		_roll_weather()
 		cycle.skip_phase()
 	else:
 		_start_day()
@@ -504,7 +543,7 @@ func _setup_view() -> void:
 	_rain.initial_velocity_min = 16.0
 	_rain.initial_velocity_max = 20.0
 	_rain.particle_flag_align_y = true
-	_rain.emitting = bool(region.get("rain", true))
+	_rain.emitting = false
 	add_child(_rain)
 	_ping_marker = MeshInstance3D.new()
 	var cm := CylinderMesh.new()
@@ -517,6 +556,7 @@ func _setup_view() -> void:
 	pm.albedo_color = Color(0.4, 0.9, 1.0, 0.7)
 	pm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_ping_marker.material_override = pm
+	_ping_mat = pm
 	_ping_marker.visible = false
 	add_child(_ping_marker)
 	var overlay := CanvasLayer.new()
@@ -589,9 +629,12 @@ func _process(delta: float) -> void:
 	sfx.set_loop_volume("music_day", -20.0 if calm and not ended else -80.0, delta * 0.5)
 	sfx.set_loop_volume("music_night", -13.0 if night and not ended else -80.0, delta * 0.5)
 	if ping_time_left > 0.0:
+		if ping_kind == "help" and ping_by and is_instance_valid(ping_by):
+			ping_pos = ping_by.plane_pos()
 		_ping_marker.visible = true
 		_ping_marker.position = World.to3(ping_pos, 1.5)
-		_ping_marker.scale = Vector3.ONE * (1.0 + 0.3 * sin(_run_time * 8.0))
+		var pulse := 1.0 + 0.3 * sin(_run_time * 8.0)
+		_ping_marker.scale = Vector3(pulse, 1.0, pulse)
 	else:
 		_ping_marker.visible = false
 	_update_camera(delta)
@@ -629,8 +672,8 @@ func run_summary() -> String:
 		crafted += s.stats.items_crafted
 		if s.stats.infected:
 			sick += 1
-	return "RUN bp=%d region=%s boss=%s boss_kills=%d event=%s team=%d hordes=%d t=%.0f phase=%s night=%d ended=%s won=%s downed=%d infected=%d zombies=%d goals=%d crafted=%d traps=%d stash=%s weapons=%s barricades=%s" % [
-		profile.blueprints.size() if profile else 0, region.get("id", "?"), ("%d/%d" % [int(boss.hp), int(boss.max_hp)]) if boss and is_instance_valid(boss) else "-", boss_kills, event_id,
+	return "RUN weather=%s spotted=%d bp=%d region=%s boss=%s boss_kills=%d event=%s team=%d hordes=%d t=%.0f phase=%s night=%d ended=%s won=%s downed=%d infected=%d zombies=%d goals=%d crafted=%d traps=%d stash=%s weapons=%s barricades=%s" % [
+		weather.id, spotted_count, profile.blueprints.size() if profile else 0, region.get("id", "?"), ("%d/%d" % [int(boss.hp), int(boss.max_hp)]) if boss and is_instance_valid(boss) else "-", boss_kills, event_id,
 		survivors.size(), noise_hordes, _run_time, DayNightCycle.Phase.keys()[cycle.phase], cycle.night_index, ended, won, downed, sick, zombies.size(),
 		goals.done_count() if goals else 0, crafted, traps.size(), stash.counts, ",".join(weapons), ", ".join(bars)]
 
@@ -709,8 +752,12 @@ func _update_lighting() -> void:
 	_env.ambient_light_color = Color("9aa4b0").lerp(Color("2a3450"), k)
 	_env.background_color = Color("6d7682").lerp(Color("ff9a60"), dusk * 0.5).lerp(Color("070a12"), k)
 	_env.fog_light_color = Color("7a8494").lerp(Color("0c1220"), k)
-	_env.fog_density = lerpf(0.004, 0.03, k) * float(region.get("fog", 1.0))
-	var lights_on := k > 0.5
+	_env.fog_density = lerpf(0.004, 0.03, k) * float(region.get("fog", 1.0)) * weather.mul("fog")
+	if world.indoor:
+		# Underground: the sun barely reaches, the ceiling lights stay on.
+		_sun.light_energy *= 0.35
+		_env.ambient_light_energy *= 0.75
+	var lights_on := k > 0.5 or world.indoor
 	var flicker := 0.4 + 0.6 * float(int(_run_time * 7.0) % 9 != 0)
 	for i in _street_lights.size():
 		_street_lights[i].light_energy = (2.2 * (flicker if i == 3 else 1.0)) if lights_on else 0.0
@@ -723,7 +770,7 @@ func _update_lighting() -> void:
 	_env.adjustment_saturation = lerpf(1.1, 0.75, k)
 	for s in survivors:
 		s.set_flashlight(lights_on and not s.stats.is_downed)
-	_vignette.modulate.a = lerpf(_vignette.modulate.a, 0.85 if lights_on else 0.35, 0.03)
+	_vignette.modulate.a = lerpf(_vignette.modulate.a, 0.85 if k > 0.5 else (0.55 if world.indoor else 0.35), 0.03)
 
 
 func _update_camera(delta: float) -> void:
@@ -760,15 +807,24 @@ func _on_phase_changed(phase: DayNightCycle.Phase, night_index: int) -> void:
 		_spawned_this_night = 0
 		_boss_spawned = false
 		sfx.play_ui("night")
+		_phase_muls = balance.dict("day_night.night")
 		for z in zombies:
 			z.aggressive = true
+		for s in survivors:
+			s.stealth.reset()
+		_night_out = 0.0
+		_night_spotted_me = false
 		toast("%d번째 밤이 왔다. 새벽까지 버텨라!" % night_index)
 		if night_index >= cycle.nights_to_win:
 			toast("%s의 마지막 밤. 큰 놈이 온다는 소문이 있다…" % region.get("name", ""))
 	elif phase == DayNightCycle.Phase.DAY:
 		_wave = null
+		_phase_muls = balance.dict("day_night.day")
 		for z in zombies:
 			z.aggressive = false
+		if _night_out >= balance.f("stealth.ghost_outdoor_seconds", 20.0) and not _night_spotted_me:
+			_ghost_nights += 1
+			toast("그림자처럼: 밤새 밖을 다녔는데 한 번도 들키지 않았다")
 		for s in survivors:
 			if s.stats.is_downed:
 				s.stats.add_revive(s.stats.revive_seconds)
@@ -783,6 +839,7 @@ func _on_phase_changed(phase: DayNightCycle.Phase, night_index: int) -> void:
 
 func _start_day() -> void:
 	_start_goals()
+	_roll_weather()
 	event_id = ""
 	var at: Array = balance.get_value("events.at_day_progress", [0.2, 0.5])
 	_event_at = rng.randf_range(float(at[0]), float(at[1]))
@@ -885,6 +942,8 @@ func _offer_weapon(finder: Survivor, id: String, source: String = "loot") -> voi
 			order.append(s)
 	for s in order:
 		if s.loadout.offer(id, g):
+			if s == player and g == "best":
+				_best_found += 1
 			sfx.play_ui("pickup", 2.0)
 			if s == finder:
 				toast("%s: %s 획득!" % [s.display_name, wname])
@@ -1167,6 +1226,8 @@ func _spawn_zombie(type: String, pos: Vector2, aggressive: bool, outfit: String 
 
 func _on_zombie_died(z: Zombie) -> void:
 	zombies.erase(z)
+	if z.last_hit_by == player:
+		run_kills[z.type] = int(run_kills.get(z.type, 0)) + 1
 	if z == boss:
 		_on_boss_died()
 		return
@@ -1192,6 +1253,8 @@ func _on_survivor_down(s: Survivor) -> void:
 		toast("%s 쓰러짐! 아드레날린 주사를 놓는다..." % s.display_name)
 		return
 	toast("%s 쓰러짐! 가까이 가서 E 길게 눌러 살려라" % s.display_name)
+	if s.is_bot:
+		s.say("일으켜 줘!", Color("7dff8a"), 3.5)
 	for o in survivors:
 		if not o.stats.is_downed or o.self_revive_in > 0.0:
 			return
@@ -1229,6 +1292,8 @@ func on_scream(z: Zombie) -> void:
 ## wandering zombies within [param radius] hunt [param source] (when given),
 ## and [param amount] goes on the noise meter. A full meter brings a horde.
 func make_noise(pos: Vector2, radius: float, amount: float, source: Survivor) -> void:
+	if source and amount > 0.0:
+		add_stealth(source, radius / maxf(balance.f("stealth.loud_radius", 12.0), 0.1))
 	if source:
 		for z in zombies:
 			if z.state == Zombie.State.WANDER and z.plane_pos().distance_to(pos) <= radius:
@@ -1285,11 +1350,135 @@ func on_burned(s: Survivor) -> void:
 		toast("앗 뜨거! 불에서 나와라")
 
 
-## Sets a ping (Q) at plane point [param pos] that bots walk to for a while.
-func set_ping(pos: Vector2) -> void:
-	ping_pos = pos
+## Rolls today's weather from the region's weights (or --weather=ID) and
+## announces it. Rain and fog last through the night after.
+func _roll_weather() -> void:
+	var kinds := balance.dict("weather.kinds")
+	var id := str(_args["weather"]) if _args.has("weather") else Weather.pick(region.get("weather", {"clear": 1}), kinds, rng)
+	weather = Weather.of(id, kinds)
+	if world.indoor:
+		weather = Weather.of("clear", kinds)
+	if _rain:
+		_rain.emitting = weather.is_raining()
+	if not world.indoor:
+		toast("오늘 날씨: %s · %s" % [weather.label(), weather.data.get("note", "")])
+
+
+## True during the night phase (zombies fast and strong, stealth rules).
+func is_night() -> bool:
+	return cycle.phase == DayNightCycle.Phase.NIGHT
+
+
+## Day/night zombie multiplier for [param key] ("speed", "damage").
+func zombie_phase_mul(key: String) -> float:
+	return float(_phase_muls.get(key, 1.0))
+
+
+## Advances [param s]'s night meter for [param delta] seconds (called by the
+## survivor every frame after moving). Zombies within touching distance fill
+## it fast; when it fills, zombies around come for [param s].
+func tick_stealth(s: Survivor, delta: float) -> void:
+	if not is_night() or s.stats.is_downed:
+		return
+	var r := balance.f("stealth.contact_radius", 1.6)
+	var me := s.plane_pos()
+	var contacts := 0
+	if world.shelter_at(me) != null:
+		# Holed up: the horde knows anyway, so the meter just settles.
+		s.stealth.tick(delta, "still")
+		return
+	if s == player:
+		_night_out += delta
+	for z in zombies:
+		if absf(z.global_position.x - s.global_position.x) <= r + z.radius and me.distance_to(z.plane_pos()) <= r + z.radius:
+			contacts += 1
+	if s.stealth.tick(delta, s.motion, contacts, weather.mul("fill_mul")):
+		_on_spotted(s)
+	if s.stealth.spotted:
+		_reveal_cd[s] = float(_reveal_cd.get(s, 0.0)) - delta
+		if float(_reveal_cd[s]) <= 0.0:
+			_reveal_cd[s] = 0.5
+			_reveal(s)
+
+
+## Adds a chunk to [param s]'s night meter (a swing, a gunshot).
+func add_stealth(s: Survivor, amount: float) -> void:
+	if is_night() and s and not s.stats.is_downed and s.stealth.add(amount):
+		_on_spotted(s)
+
+
+func _on_spotted(s: Survivor) -> void:
+	spotted_count += 1
+	if s == player:
+		_night_spotted_me = true
+	_reveal_cd[s] = 0.5
+	_reveal(s)
+	if s == player:
+		sfx.play_ui("warning", -6.0)
+		if world.shelter_at(s.plane_pos()) == null:
+			toast("들켰다! 멈춰 서거나 Ctrl로 걸어서 따돌려라")
+	elif s.is_bot:
+		s.say("들켰어!", Color("ff7a5a"))
+
+
+## Zombies around a spotted [param s] come for them.
+func _reveal(s: Survivor) -> void:
+	var rr := balance.f("stealth.reveal_radius", 13.0)
+	var me := s.plane_pos()
+	for z in zombies:
+		if z.target_locked or z.state != Zombie.State.WANDER:
+			continue
+		if z.plane_pos().distance_to(me) <= rr:
+			z.alert(s)
+
+
+## Wheel option for a mouse offset [param off] from the wheel centre
+## (up 탄약, right 위험, down 도와줘, left 모여), or "" inside the dead zone.
+static func wheel_choice(off: Vector2) -> String:
+	if off.length() < 24.0:
+		return ""
+	var a := fposmod(off.angle() + PI / 2.0 + PI / 4.0, TAU)
+	return WHEEL_ORDER[int(a / (PI / 2.0)) % 4]
+
+
+## What a quick ping at [param pos] means: 위험 near a zombie, 여기 탄약 near
+## supplies (a loot spot with loot, a supply crate), else 여기로 모여.
+func auto_ping_kind(pos: Vector2) -> String:
+	for z in zombies:
+		if z.plane_pos().distance_to(pos) <= 2.5:
+			return "danger"
+	for spot in world.loot_spots:
+		if spot.has_loot() and spot.plane_pos().distance_to(pos) <= 2.0:
+			return "ammo"
+	for c in [crate, event_crate]:
+		if c and is_instance_valid(c) and World.to2(c.global_position).distance_to(pos) <= 2.5:
+			return "ammo"
+	return "here"
+
+
+## [param by] pings plane point [param pos] with [param kind] ("auto" picks
+## one, see [method auto_ping_kind]). Bots walk there for a while ("help"
+## follows the pinger), the pinger says it, and a teammate answers.
+func set_ping(pos: Vector2, kind: String = "auto", by: Survivor = null) -> void:
+	if by == null:
+		by = player
+	if kind == "auto" or not PINGS.has(kind):
+		kind = auto_ping_kind(pos)
+	var p: Dictionary = PINGS[kind]
+	ping_kind = kind
+	ping_by = by
+	ping_pos = by.plane_pos() if kind == "help" else pos
 	ping_time_left = balance.f("bots.ping_follow_seconds", 12.0)
-	toast("동료들에게 핑: 여기로!")
+	var col := Color(str(p["color"]))
+	_ping_mat.albedo_color = Color(col, 0.7)
+	by.say(str(p["text"]), col)
+	sfx.play_ui("ping", -6.0)
+	toast("%s: %s" % [by.display_name, p["text"]])
+	pings_sent += 1
+	for s in survivors:
+		if s != by and s.is_bot and not s.stats.is_downed:
+			s.say(str(p["reply"]), Color("dfe6ee"), 1.8)
+			break
 
 
 ## Shows a short message in the HUD log.
@@ -1379,6 +1568,7 @@ func on_boss_warn(_b: Boss, next: Survivor) -> void:
 		toast("곧 거인이 나를 노린다! 준비해라")
 	else:
 		toast("곧 거인이 %s을(를) 노린다 (노란 화살표)" % next.display_name)
+		next.say("거인이 날 노려! 뒤를 쳐!", Color("ffb347"))
 
 
 ## The boss now hunts [param t].
@@ -1553,6 +1743,17 @@ func _award_xp() -> void:
 	var ups := profile.add_xp(gained, prog)
 	profile.bosses += boss_kills
 	profile.best_region = maxi(profile.best_region, journey.index + 1)
+	var run := {"kills": st.kills, "nights": nights, "rescues": st.rescues, "revives": st.revives_given,
+		"crafted": st.items_crafted, "pings": pings_sent, "ghost_nights": _ghost_nights,
+		"best_weapons": _best_found, "best_run_nights": journey.index * cycle.nights_to_win + nights}
+	for t in run_kills:
+		run["kills_" + str(t)] = int(run_kills[t])
+	profile.add_records(run)
+	roster.add_codex(run_kills)
+	var defs: Array = balance.get_value("achievements", [])
+	new_achievements.clear()
+	for id in profile.earn_achievements(defs, prog):
+		new_achievements.append(str(Achievements.find(defs, id).get("name", id)))
 	if not won or journey.is_last():
 		profile.runs += 1
 		profile.deaths += 0 if won else 1

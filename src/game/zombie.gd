@@ -85,8 +85,15 @@ var _flash_mat: StandardMaterial3D
 var _hp_bar: MeshInstance3D
 ## Damage multiplier of the last hit (a boss's weak back shows bigger numbers).
 var last_hit_mul := 1.0
+## Survivor who hit this zombie last (who gets the kill in the records).
+var last_hit_by: Survivor = null
 ## When true, [method _decide] keeps [member target] (a boss's aggro picks it).
 var target_locked := false
+## "!" over the head while this zombie hunts the player, "?" when it lost them.
+var _mark: Label3D
+var _mark_pop := 0.0
+var _lost_t := 0.0
+var _was_on_player := false
 
 
 ## Configures the zombie from its [param p_type] block in the balance file.
@@ -186,6 +193,21 @@ func _build_model() -> void:
 	_hp_bar.position.y = 2.1 * s
 	_hp_bar.visible = false
 	add_child(_hp_bar)
+	_mark = Label3D.new()
+	_mark.text = "!"
+	_mark.font_size = 96
+	_mark.pixel_size = 0.006
+	_mark.outline_size = 22
+	_mark.modulate = Color("ff3b2f")
+	_mark.outline_modulate = Color(0, 0, 0, 0.9)
+	_mark.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	_mark.no_depth_test = true
+	_mark.fixed_size = false
+	if game.font:
+		_mark.font = game.font
+	_mark.position.y = 2.45 * s
+	_mark.visible = false
+	add_child(_mark)
 
 
 ## Outfit palettes: shirt, pants, and an accent used by [method _dress].
@@ -315,6 +337,8 @@ func plane_pos() -> Vector2:
 func take_hit(amount: float, dir: Vector2, _by: Survivor = null) -> bool:
 	if hp <= 0.0:
 		return false
+	if _by:
+		last_hit_by = _by
 	game.sfx.play("hit", global_position, -2.0)
 	hp -= amount
 	_hit_flash = 0.1
@@ -437,7 +461,7 @@ func _physics_process(delta: float) -> void:
 						_attack_cd = attack_cooldown
 						_lunge = 0.25
 						_swipe_right = not _swipe_right
-						target.take_zombie_hit(damage, me.direction_to(target.plane_pos()))
+						target.take_zombie_hit(damage * _phase_mul("damage"), me.direction_to(target.plane_pos()))
 				else:
 					dir = me.direction_to(_goal_point())
 				if type == "screamer" and _scream_cd <= 0.0 and dist <= sight:
@@ -458,6 +482,7 @@ func _physics_process(delta: float) -> void:
 					_wander_to = game.world.random_open_point(game.rng, 0.0)
 			dir = me.direction_to(game.world.next_waypoint(me, _wander_to))
 	var move_speed := speed if (state != State.WANDER or _lure_time > 0.0) else speed * 0.5
+	move_speed *= _phase_mul("speed")
 	if _slow_time > 0.0:
 		move_speed *= _slow_mul
 	if _sidestep > 0.0:
@@ -521,6 +546,52 @@ func _animate() -> void:
 	_hp_bar.visible = hp < max_hp
 	if _hp_bar.visible:
 		_hp_bar.scale.x = maxf(hp / max_hp, 0.02)
+	_update_mark(dt)
+
+
+## Shows "!" while this zombie hunts the player (popping when it first
+## notices them) and "?" for a moment after it loses them.
+func _update_mark(dt: float) -> void:
+	if type == "boss":
+		return
+	var on_player := state != State.WANDER and target != null and target == game.player
+	if on_player and not _was_on_player:
+		_mark_pop = 0.45
+		_lost_t = 0.0
+		if game.is_night():
+			game.sfx.play("groan", global_position, 2.0, 0.2)
+	elif _was_on_player and not on_player and state == State.WANDER and not game.player.stats.is_downed:
+		_lost_t = 1.4
+	_was_on_player = on_player
+	_mark_pop = maxf(_mark_pop - dt, 0.0)
+	_lost_t = maxf(_lost_t - dt, 0.0)
+	_mark.visible = on_player or _lost_t > 0.0
+	if not _mark.visible:
+		return
+	_mark.text = "!" if on_player else "?"
+	_mark.modulate = Color("ff3b2f") if on_player else Color("ffd24a")
+	var k := 1.0 + 0.9 * sin(_mark_pop / 0.45 * PI) if _mark_pop > 0.0 else 1.0
+	_mark.scale = Vector3.ONE * k
+
+
+## Day/night multiplier for [param key] ("speed", "damage"); bosses keep theirs.
+func _phase_mul(key: String) -> float:
+	return 1.0 if type == "boss" else game.zombie_phase_mul(key)
+
+
+## True when this zombie can tell where [param s] is, [param d] metres away.
+## Night: only a survivor who is spotted or holed up in a building (or right
+## in its face). Day: within sight (shorter in fog, and against a walker).
+## A horde (aggressive by day) always knows.
+func senses(s: Survivor, d: float) -> bool:
+	if game.is_night():
+		return s.exposed() or d <= radius + 0.6
+	if aggressive:
+		return true
+	var mul := game.weather.mul("sight_mul")
+	if s.walking:
+		mul *= game.balance.f("stealth.day_walk_sight_mul", 0.6)
+	return d <= sight * mul
 
 
 func _decide() -> void:
@@ -543,18 +614,26 @@ func _decide() -> void:
 		if s.stats.is_downed:
 			continue
 		var d := me.distance_to(s.plane_pos())
-		if d < best:
+		if d < best and senses(s, d):
 			best = d
 			nearest = s
 	if target_locked:
 		pass
-	elif nearest and (aggressive or best <= sight or state != State.WANDER):
+	elif nearest:
 		if target == null or best < me.distance_to(target.plane_pos()) - 1.2:
 			target = nearest
 	if target == null:
 		state = State.WANDER
 		return
-	if not aggressive and state == State.CHASE and me.distance_to(target.plane_pos()) > sight * 2.5:
+	var td := me.distance_to(target.plane_pos())
+	if not target_locked and game.is_night():
+		# A hidden survivor who slipped far enough away is lost in the dark.
+		if not senses(target, td) and td > game.balance.f("stealth.lose_radius", 7.0):
+			target = null
+			_via = null
+			state = State.WANDER
+			return
+	elif not aggressive and state == State.CHASE and td > sight * 2.5:
 		target = null
 		state = State.WANDER
 		return

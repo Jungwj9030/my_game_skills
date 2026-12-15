@@ -19,6 +19,12 @@ var best_region := 0
 var bosses := 0
 ## Weapon blueprints (설계도) earned: recipe ids this character can craft.
 var blueprints: Array = []
+## Lifetime records (기록): counters such as "kills", "kills_runner",
+## "nights", "rescues", "ghost_nights"; keys starting with "best_" keep the
+## highest value instead of adding up. See [method add_records].
+var records: Dictionary = {}
+## Achievement ids earned (업적), in the order they were earned.
+var achievements: Array = []
 
 
 ## A new level-1 character.
@@ -39,13 +45,50 @@ static func from_dict(d: Dictionary) -> CharacterProfile:
 	c.best_region = int(d.get("best_region", 0))
 	c.bosses = int(d.get("bosses", 0))
 	c.blueprints = (d.get("blueprints", []) as Array).duplicate()
+	var rec: Variant = d.get("records", {})
+	if rec is Dictionary:
+		for k in rec:
+			c.records[str(k)] = int(rec[k])
+	c.achievements = (d.get("achievements", []) as Array).duplicate()
 	return c
 
 
 ## Plain dictionary for saving.
 func to_dict() -> Dictionary:
 	return {"id": id, "name": name, "profession": profession, "xp": xp, "runs": runs,
-		"deaths": deaths, "best_region": best_region, "bosses": bosses, "blueprints": blueprints.duplicate()}
+		"deaths": deaths, "best_region": best_region, "bosses": bosses, "blueprints": blueprints.duplicate(),
+		"records": records.duplicate(), "achievements": achievements.duplicate()}
+
+
+## Adds one run's [param run] counters to [member records]; "best_*" keys
+## keep the larger value.
+func add_records(run: Dictionary) -> void:
+	for k in run:
+		var key := str(k)
+		var v := int(run[k])
+		if key.begins_with("best_"):
+			records[key] = maxi(int(records.get(key, 0)), v)
+		else:
+			records[key] = int(records.get(key, 0)) + v
+
+
+## Everything achievements can look at: [member records] plus level, runs,
+## bosses, furthest region and blueprints known.
+func totals(prog: Dictionary) -> Dictionary:
+	var t := records.duplicate()
+	t["level"] = level(prog)
+	t["runs"] = runs
+	t["bosses"] = bosses
+	t["best_region"] = best_region
+	t["blueprints"] = blueprints.size()
+	return t
+
+
+## Records new achievements from [param defs] reached now; returns their ids.
+func earn_achievements(defs: Array, prog: Dictionary) -> Array[String]:
+	var fresh := Achievements.check(defs, totals(prog), achievements)
+	achievements.append_array(fresh)
+	return fresh
 
 
 ## Learns blueprint [param id]. Returns false when already known.

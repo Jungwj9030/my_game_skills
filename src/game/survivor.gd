@@ -38,6 +38,14 @@ var want_roll := false
 var stamina: Stamina
 ## True on frames the survivor is running.
 var sprinting := false
+## Hold to walk quietly (Ctrl): slow, but the night meter fills very slowly.
+var want_walk := false
+## True on frames the survivor is walking quietly.
+var walking := false
+## How the survivor moved this frame: "still", "walk", "move" or "sprint".
+var motion := "still"
+## Night "내 소음" meter: when it fills, nearby zombies notice this survivor.
+var stealth: StealthMeter
 ## Workbench recipe this survivor makes when holding interact at the bench.
 var craft_choice := ""
 
@@ -88,6 +96,8 @@ var _roll_t := 0.0
 var _roll_cd := 0.0
 var _roll_dir := Vector2.DOWN
 var _dodge_toast := 0.0
+var _bubble: Label3D
+var _bubble_t := 0.0
 
 
 ## Configures the survivor. Call before adding to the tree.
@@ -109,6 +119,7 @@ func setup(p_game: Game, p_index: int, p_name: String, p_color: Color, p_is_bot:
 	_interact_range = game.balance.f("survivor.interact_range", 1.5)
 	_mv = game.balance.dict("movement")
 	stamina = Stamina.from_defs(_mv)
+	stealth = StealthMeter.from_defs(game.balance.dict("stealth"))
 	collision_layer = World.LAYER_SURVIVOR
 	collision_mask = World.LAYER_WALL
 	var shape := CollisionShape3D.new()
@@ -173,6 +184,11 @@ func _build_model() -> void:
 	_light.shadow_enabled = true
 	_body.spine.add_child(_light)
 	_name_label = _make_label(display_name + (" [BOT]" if is_bot else ""), vest_color.lightened(0.45), 2.2)
+	_bubble = _make_label("", Color.WHITE, 3.6)
+	_bubble.font_size = 46
+	_bubble.outline_size = 14
+	_bubble.outline_modulate = Color(0.05, 0.06, 0.1, 0.95)
+	_bubble.visible = false
 	_down_label = _make_label("쓰러짐! E로 살리기", Color("ff6b6b"), 1.2)
 	_down_label.visible = false
 	_sick_label = _make_label("감염", Color("a8e040"), 2.5)
@@ -312,8 +328,14 @@ func _physics_process(delta: float) -> void:
 	_fire_flash = maxf(_fire_flash - delta, 0.0)
 	_roll_cd = maxf(_roll_cd - delta, 0.0)
 	_dodge_toast = maxf(_dodge_toast - delta, 0.0)
+	if _bubble_t > 0.0:
+		_bubble_t -= delta
+		_bubble.visible = _bubble_t > 0.0
+		_bubble.modulate.a = clampf(_bubble_t / 0.4, 0.0, 1.0)
 	stamina.tick(delta)
 	sprinting = false
+	walking = false
+	motion = "still"
 	if stats.is_downed:
 		_roll_t = 0.0
 		want_roll = false
@@ -336,6 +358,8 @@ func _physics_process(delta: float) -> void:
 		want_roll = false
 		var rs := float(_mv.get("roll_distance", 3.6)) / maxf(float(_mv.get("roll_seconds", 0.4)), 0.05)
 		velocity = Vector3(_roll_dir.x, 0.0, _roll_dir.y) * rs
+		motion = "sprint"
+		game.tick_stealth(self, delta)
 		move_and_slide()
 		global_position.y = 0.0
 		_animate()
@@ -359,13 +383,21 @@ func _physics_process(delta: float) -> void:
 	if want_sprint and not interacting and move_dir.length() > 0.1 and stamina.sprint(delta):
 		sprinting = true
 		mv *= float(_mv.get("sprint_mul", 1.5))
+	elif want_walk and not interacting and move_dir.length() > 0.1:
+		walking = true
+		mv *= game.balance.f("stealth.walk_mul", 0.45)
 	velocity = Vector3(mv.x, 0.0, mv.y)
 	move_and_slide()
 	global_position.y = 0.0
+	if interacting:
+		motion = "walk"
+	elif get_real_velocity().length() > 0.3:
+		motion = "sprint" if sprinting else ("walk" if walking else "move")
+	game.tick_stealth(self, delta)
 	var stride_before := int(_walk / PI)
 	_walk += get_real_velocity().length() * delta * 2.2
 	if int(_walk / PI) != stride_before:
-		game.sfx.play("step", global_position, (-22.0 if is_bot else -13.0) + (5.0 if sprinting else 0.0), 0.15)
+		game.sfx.play("step", global_position, (-22.0 if is_bot else -13.0) + (5.0 if sprinting else 0.0) - (8.0 if walking else 0.0), 0.15)
 		if sprinting and int(_walk / PI) % 2 == 0:
 			# Running feet are heard by wandering zombies close by.
 			game.make_noise(plane_pos(), float(_mv.get("sprint_noise_radius", 5.0)), 0.0, self)
@@ -671,6 +703,22 @@ func take_zombie_hit(amount: float, dir: Vector2) -> void:
 		game.on_infected(self)
 
 
+## Shows a speech bubble over the head for [param seconds] ("위험!", "도와줘!").
+func say(text: String, col: Color = Color.WHITE, seconds: float = 2.6) -> void:
+	if _bubble == null:
+		return
+	_bubble.text = "“%s”" % text
+	_bubble.modulate = col
+	_bubble.visible = true
+	_bubble_t = seconds
+
+
+## True when zombies at night know where this survivor is: spotted (내 소음
+## full) or holed up in a building, which the night horde always finds.
+func exposed() -> bool:
+	return stealth.spotted or game.world.shelter_at(plane_pos()) != null
+
+
 ## True in the untouchable part of a dodge roll.
 func is_dodging() -> bool:
 	return _roll_t > 0.0 and _roll_t > float(_mv.get("roll_seconds", 0.42)) - float(_mv.get("roll_invuln_seconds", 0.3))
@@ -811,6 +859,7 @@ func _attack() -> void:
 			if not is_bot and _cooldown > 0.0 and game.rng.randf() < 0.05:
 				game.toast("기름이 없어 %s 시동이 꺼졌다" % loadout.display_name("melee"))
 		_swing = minf(0.18, _cooldown + 0.04)
+		game.add_stealth(self, game.balance.f("stealth.attack_fill", 0.12))
 		if wid == "chainsaw":
 			game.sfx.play("chainsaw", global_position, -6.0 if is_bot else -1.0, 0.1)
 		else:

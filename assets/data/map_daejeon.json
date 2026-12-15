@@ -1,0 +1,722 @@
+{
+  "_note": "대전: 지하철 대전역 승강장. 멈춘 전동차와 기둥 사이에서 버틴다. tools/maps/make_region_maps.py가 만든다.",
+  "theme": "subway",
+  "indoor": true,
+  "size": [
+    75.0,
+    50.0
+  ],
+  "safehouse": {
+    "name": "역무실",
+    "rect": [
+      31.875,
+      21.25,
+      11.25,
+      7.5
+    ],
+    "wall": 0.5,
+    "height": 1.3,
+    "workbench": [
+      34.8,
+      22.4
+    ],
+    "openings": [
+      {
+        "id": "door",
+        "label": "역무실 문",
+        "side": "south",
+        "offset": 0.5,
+        "width": 2.25
+      },
+      {
+        "id": "north",
+        "label": "역무실 북쪽 창",
+        "side": "north",
+        "offset": 0.5,
+        "width": 1.875
+      },
+      {
+        "id": "west",
+        "label": "역무실 서쪽 창",
+        "side": "west",
+        "offset": 0.5,
+        "width": 1.875
+      },
+      {
+        "id": "east",
+        "label": "역무실 동쪽 창",
+        "side": "east",
+        "offset": 0.5,
+        "width": 1.875
+      }
+    ]
+  },
+  "buildings": [
+    {
+      "name": "멈춘 전동차",
+      "kind": "train",
+      "rect": [
+        1,
+        8.6,
+        12,
+        3.3
+      ],
+      "color": "c8ccd0",
+      "loot_side": "south",
+      "height": 2.6,
+      "loot": false
+    },
+    {
+      "name": "멈춘 전동차",
+      "kind": "train",
+      "rect": [
+        14,
+        8.6,
+        12,
+        3.3
+      ],
+      "color": "c8ccd0",
+      "loot_side": "south",
+      "height": 2.6,
+      "loot": true
+    },
+    {
+      "name": "멈춘 전동차",
+      "kind": "train",
+      "rect": [
+        27,
+        8.6,
+        12,
+        3.3
+      ],
+      "color": "c8ccd0",
+      "loot_side": "south",
+      "height": 2.6,
+      "loot": false
+    },
+    {
+      "name": "멈춘 전동차",
+      "kind": "train",
+      "rect": [
+        36,
+        38.1,
+        12,
+        3.3
+      ],
+      "color": "c8ccd0",
+      "loot_side": "north",
+      "height": 2.6,
+      "loot": false,
+      "stripe": "c8a02a"
+    },
+    {
+      "name": "멈춘 전동차",
+      "kind": "train",
+      "rect": [
+        49,
+        38.1,
+        12,
+        3.3
+      ],
+      "color": "c8ccd0",
+      "loot_side": "north",
+      "height": 2.6,
+      "loot": true,
+      "stripe": "c8a02a"
+    },
+    {
+      "name": "멈춘 전동차",
+      "kind": "train",
+      "rect": [
+        62,
+        38.1,
+        12,
+        3.3
+      ],
+      "color": "c8ccd0",
+      "loot_side": "north",
+      "height": 2.6,
+      "loot": false,
+      "stripe": "c8a02a"
+    }
+  ],
+  "blocks": [
+    {
+      "kind": "pillar",
+      "rect": [
+        5.5,
+        16.0,
+        1.0,
+        1.0
+      ],
+      "height": 4.5
+    },
+    {
+      "kind": "pillar",
+      "rect": [
+        14.5,
+        16.0,
+        1.0,
+        1.0
+      ],
+      "height": 4.5
+    },
+    {
+      "kind": "pillar",
+      "rect": [
+        23.5,
+        16.0,
+        1.0,
+        1.0
+      ],
+      "height": 4.5
+    },
+    {
+      "kind": "pillar",
+      "rect": [
+        50.5,
+        16.0,
+        1.0,
+        1.0
+      ],
+      "height": 4.5
+    },
+    {
+      "kind": "pillar",
+      "rect": [
+        59.5,
+        16.0,
+        1.0,
+        1.0
+      ],
+      "height": 4.5
+    },
+    {
+      "kind": "pillar",
+      "rect": [
+        68.5,
+        16.0,
+        1.0,
+        1.0
+      ],
+      "height": 4.5
+    },
+    {
+      "kind": "pillar",
+      "rect": [
+        5.5,
+        32.5,
+        1.0,
+        1.0
+      ],
+      "height": 4.5
+    },
+    {
+      "kind": "pillar",
+      "rect": [
+        14.5,
+        32.5,
+        1.0,
+        1.0
+      ],
+      "height": 4.5
+    },
+    {
+      "kind": "pillar",
+      "rect": [
+        23.5,
+        32.5,
+        1.0,
+        1.0
+      ],
+      "height": 4.5
+    },
+    {
+      "kind": "pillar",
+      "rect": [
+        50.5,
+        32.5,
+        1.0,
+        1.0
+      ],
+      "height": 4.5
+    },
+    {
+      "kind": "pillar",
+      "rect": [
+        59.5,
+        32.5,
+        1.0,
+        1.0
+      ],
+      "height": 4.5
+    },
+    {
+      "kind": "pillar",
+      "rect": [
+        68.5,
+        32.5,
+        1.0,
+        1.0
+      ],
+      "height": 4.5
+    },
+    {
+      "kind": "invisible",
+      "rect": [
+        20,
+        2,
+        6,
+        2
+      ],
+      "height": 1.0
+    },
+    {
+      "kind": "invisible",
+      "rect": [
+        55,
+        45,
+        6,
+        2
+      ],
+      "height": 1.0
+    }
+  ],
+  "decor": [
+    {
+      "kind": "tiles",
+      "rect": [
+        0,
+        0,
+        75,
+        8
+      ],
+      "color": "a8a49a"
+    },
+    {
+      "kind": "rails",
+      "rect": [
+        -20,
+        8,
+        115,
+        4.5
+      ]
+    },
+    {
+      "kind": "tiles",
+      "rect": [
+        0,
+        12.5,
+        75,
+        25
+      ],
+      "color": "bcb8ac"
+    },
+    {
+      "kind": "rails",
+      "rect": [
+        -20,
+        37.5,
+        115,
+        4.5
+      ]
+    },
+    {
+      "kind": "tiles",
+      "rect": [
+        0,
+        42,
+        75,
+        8
+      ],
+      "color": "a8a49a"
+    },
+    {
+      "kind": "safety_line",
+      "rect": [
+        0,
+        12.5,
+        75,
+        0.35
+      ]
+    },
+    {
+      "kind": "safety_line",
+      "rect": [
+        0,
+        37.15,
+        75,
+        0.35
+      ]
+    },
+    {
+      "kind": "safety_line",
+      "rect": [
+        0,
+        7.65,
+        75,
+        0.35
+      ]
+    },
+    {
+      "kind": "safety_line",
+      "rect": [
+        0,
+        42,
+        75,
+        0.35
+      ]
+    },
+    {
+      "kind": "escalator",
+      "rect": [
+        20,
+        2,
+        6,
+        2
+      ],
+      "text": "출구 1"
+    },
+    {
+      "kind": "escalator",
+      "rect": [
+        55,
+        45,
+        6,
+        2
+      ],
+      "text": "출구 4"
+    },
+    {
+      "kind": "sign",
+      "pos": [
+        37.5,
+        15.2
+      ],
+      "text": "대전역  Daejeon",
+      "y": 3.6,
+      "px": 80,
+      "color": "8fd0ff"
+    },
+    {
+      "kind": "sign",
+      "pos": [
+        37.5,
+        35.2
+      ],
+      "text": "← 판암 · 반석 →",
+      "y": 3.4,
+      "px": 56
+    }
+  ],
+  "streetlights": [
+    [
+      10,
+      15
+    ],
+    [
+      25,
+      15
+    ],
+    [
+      50,
+      15
+    ],
+    [
+      65,
+      15
+    ],
+    [
+      10,
+      35
+    ],
+    [
+      25,
+      35
+    ],
+    [
+      50,
+      35
+    ],
+    [
+      65,
+      35
+    ],
+    [
+      30,
+      4
+    ],
+    [
+      45,
+      46
+    ],
+    [
+      37.5,
+      31.5
+    ]
+  ],
+  "props": [
+    {
+      "kind": "trash",
+      "pos": [
+        18,
+        21
+      ]
+    },
+    {
+      "kind": "trash",
+      "pos": [
+        56,
+        29
+      ]
+    },
+    {
+      "kind": "crate",
+      "pos": [
+        48,
+        23
+      ]
+    },
+    {
+      "kind": "crate",
+      "pos": [
+        27,
+        30
+      ]
+    },
+    {
+      "kind": "bike",
+      "pos": [
+        9,
+        4
+      ]
+    }
+  ],
+  "roads": {
+    "horizontal_z": [],
+    "vertical_x": [],
+    "width": 3.4
+  },
+  "shelters": [
+    {
+      "name": "역내 편의점",
+      "kind": "mart",
+      "rect": [
+        5,
+        20,
+        11,
+        7.5
+      ],
+      "wall": 0.5,
+      "height": 1.5,
+      "color": "e0e4e6",
+      "sign_color": "2fa84f",
+      "floor": "a29e92",
+      "zombie_outfit": "mart",
+      "openings": [
+        {
+          "id": "door",
+          "label": "편의점 문",
+          "side": "east",
+          "offset": 0.5,
+          "width": 2.25
+        },
+        {
+          "id": "back",
+          "label": "편의점 뒷문",
+          "side": "north",
+          "offset": 0.8,
+          "width": 1.875
+        }
+      ],
+      "spots": [
+        {
+          "label": "진열대",
+          "pos": [
+            3.0,
+            4.0
+          ]
+        },
+        {
+          "label": "냉장 코너",
+          "pos": [
+            8.5,
+            2.0
+          ]
+        },
+        {
+          "label": "창고",
+          "pos": [
+            8.5,
+            6.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "매표소",
+      "kind": "office",
+      "rect": [
+        59,
+        20,
+        11,
+        7.5
+      ],
+      "wall": 0.5,
+      "height": 1.5,
+      "color": "d8dce0",
+      "sign_color": "2a6ab0",
+      "floor": "9aa4a6",
+      "zombie_outfit": "office",
+      "openings": [
+        {
+          "id": "door",
+          "label": "매표소 문",
+          "side": "west",
+          "offset": 0.5,
+          "width": 2.25
+        },
+        {
+          "id": "north",
+          "label": "매표소 창구",
+          "side": "north",
+          "offset": 0.6,
+          "width": 1.875
+        }
+      ],
+      "spots": [
+        {
+          "label": "금고",
+          "pos": [
+            2.0,
+            2.0
+          ]
+        },
+        {
+          "label": "분실물 보관함",
+          "pos": [
+            6.0,
+            5.0
+          ]
+        },
+        {
+          "label": "직원 사물함",
+          "pos": [
+            9.5,
+            2.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "화장실·창고",
+      "kind": "warehouse",
+      "rect": [
+        46,
+        1,
+        12,
+        6.3
+      ],
+      "wall": 0.5,
+      "height": 1.5,
+      "color": "c8c4b8",
+      "sign_color": "6a6a6a",
+      "floor": "9a968a",
+      "zombie_outfit": "",
+      "openings": [
+        {
+          "id": "door",
+          "label": "창고 문",
+          "side": "south",
+          "offset": 0.5,
+          "width": 2.25
+        },
+        {
+          "id": "east",
+          "label": "창고 동쪽 문",
+          "side": "east",
+          "offset": 0.5,
+          "width": 1.875
+        }
+      ],
+      "spots": [
+        {
+          "label": "청소 용품",
+          "pos": [
+            2.0,
+            2.0
+          ]
+        },
+        {
+          "label": "비품 상자",
+          "pos": [
+            6.0,
+            4.5
+          ]
+        },
+        {
+          "label": "화장실",
+          "pos": [
+            10.0,
+            2.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "지하철 경찰센터",
+      "kind": "police",
+      "rect": [
+        14,
+        43,
+        13,
+        6.5
+      ],
+      "wall": 0.5,
+      "height": 1.5,
+      "color": "c8ccd4",
+      "sign_color": "1e3c8a",
+      "floor": "9ea4ae",
+      "zombie_outfit": "police",
+      "openings": [
+        {
+          "id": "door",
+          "label": "경찰센터 문",
+          "side": "north",
+          "offset": 0.5,
+          "width": 2.25
+        },
+        {
+          "id": "east",
+          "label": "경찰센터 동쪽 창",
+          "side": "east",
+          "offset": 0.5,
+          "width": 1.875
+        }
+      ],
+      "spots": [
+        {
+          "label": "무기 보관함",
+          "pos": [
+            2.2,
+            2.0
+          ]
+        },
+        {
+          "label": "사물함",
+          "pos": [
+            7.0,
+            1.6
+          ]
+        },
+        {
+          "label": "압수품 창고",
+          "pos": [
+            10.5,
+            4.6
+          ]
+        }
+      ]
+    }
+  ]
+}
