@@ -2,8 +2,9 @@ extends GdUnitTestSuite
 ## Tests that every synthesized sound exists and loops are marked as loops.
 
 const SOUNDS := ["swing", "hit", "kill", "gun", "empty", "groan", "groan2", "scream", "hammer", "thud",
-	"break", "pickup", "search", "hurt", "down", "revive", "night", "dawn", "warning"]
-const LOOPS := ["rain", "drone", "heartbeat"]
+	"break", "pickup", "search", "hurt", "down", "revive", "night", "dawn", "warning",
+	"hit_2", "hit_3", "kill_2", "swing_2", "shotgun", "step", "step_2", "trap", "craft", "click"]
+const LOOPS := ["rain", "drone", "heartbeat", "music_day", "music_night"]
 
 
 func test_every_sound_is_built_with_audio_data() -> void:

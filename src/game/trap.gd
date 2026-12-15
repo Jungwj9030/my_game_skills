@@ -52,4 +52,5 @@ func tick(delta: float) -> bool:
 	if hit:
 		_cd = float(_data.get("hit_interval", 0.6))
 		_game.fx.splinters(global_position + Vector3(0, 0.2, 0), 3)
+		_game.sfx.play("trap", global_position, -4.0, 0.15)
 	return uses_left > 0

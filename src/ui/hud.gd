@@ -2,8 +2,10 @@ class_name Hud
 extends CanvasLayer
 ## On-screen HUD: clock, team status, stash, prompts, message log, pause and
 ## result screens. Reads game state each frame; the game never calls into the
-## HUD except for [method push_message], [method set_paused] and
-## [method show_results].
+## HUD except for [method push_message], [method set_paused],
+## [method show_alert], [method hit_marker] and [method show_results].
+## Panels are rounded StyleBoxFlat boxes; item and job icons are drawn shapes,
+## so the HUD needs no image files.
 
 const MESSAGE_SECONDS := 5.0
 const MAX_MESSAGES := 5
@@ -16,6 +18,10 @@ var _results := false
 var _alert_text := ""
 var _alert_t := 0.0
 var _card_rects: Array[Rect2] = []
+var _marker_t := 0.0
+var _marker_kill := false
+var _time := 0.0
+var _lag: Dictionary = {}
 
 
 func _ready() -> void:
@@ -68,11 +74,26 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _process(delta: float) -> void:
-	_alert_t = maxf(_alert_t - delta / maxf(Engine.time_scale, 0.001), 0.0)
+	var real := delta / maxf(Engine.time_scale, 0.001)
+	_alert_t = maxf(_alert_t - real, 0.0)
+	_marker_t = maxf(_marker_t - real, 0.0)
+	_time += real
 	for m in _messages:
 		m["t"] = float(m["t"]) - delta
 	_messages = _messages.filter(func(m: Dictionary) -> bool: return float(m["t"]) > 0.0)
+	# The crosshair replaces the OS cursor while playing.
+	var aiming := game != null and not game.choosing_profession and not _paused and not _results \
+			and DisplayServer.get_name() != "headless"
+	var want := Input.MOUSE_MODE_HIDDEN if aiming else Input.MOUSE_MODE_VISIBLE
+	if Input.mouse_mode != want:
+		Input.mouse_mode = want
 	_canvas.queue_redraw()
+
+
+## Flashes the crosshair hit marker (gold on a kill).
+func hit_marker(killed: bool) -> void:
+	_marker_t = 0.16
+	_marker_kill = killed
 
 
 func _text(pos: Vector2, s: String, size: int, col: Color = Color.WHITE, width: float = -1,
@@ -81,100 +102,308 @@ func _text(pos: Vector2, s: String, size: int, col: Color = Color.WHITE, width: 
 	_canvas.draw_string(game.font, pos, s, align, width, size, col)
 
 
-func _bar(r: Rect2, ratio: float, col: Color) -> void:
-	_canvas.draw_rect(r, Color(0, 0, 0, 0.55))
-	_canvas.draw_rect(Rect2(r.position, Vector2(r.size.x * clampf(ratio, 0, 1), r.size.y)), col)
+## Rounded translucent panel; [param accent] draws a coloured strip on the left.
+func _panel(r: Rect2, accent: Color = Color(0, 0, 0, 0), alpha: float = 0.72) -> void:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.06, 0.07, 0.09, alpha)
+	sb.set_corner_radius_all(8)
+	sb.border_color = Color(1, 1, 1, 0.07)
+	sb.set_border_width_all(1)
+	_canvas.draw_style_box(sb, r)
+	if accent.a > 0.0:
+		var st := StyleBoxFlat.new()
+		st.bg_color = accent
+		st.corner_radius_top_left = 8
+		st.corner_radius_bottom_left = 8
+		_canvas.draw_style_box(st, Rect2(r.position, Vector2(5, r.size.y)))
+
+
+## Rounded bar with a dark track; the fill lags slightly in [param key].
+func _bar(r: Rect2, ratio: float, col: Color, key: String = "") -> void:
+	ratio = clampf(ratio, 0.0, 1.0)
+	var track := StyleBoxFlat.new()
+	track.bg_color = Color(0, 0, 0, 0.55)
+	track.set_corner_radius_all(int(r.size.y * 0.5))
+	_canvas.draw_style_box(track, r)
+	if key != "":
+		# Recent damage shows as a pale chunk that drains after the real bar.
+		var lag := float(_lag.get(key, ratio))
+		lag = ratio if ratio > lag else lerpf(lag, ratio, 0.04)
+		_lag[key] = lag
+		if lag > ratio + 0.002:
+			var ghost := StyleBoxFlat.new()
+			ghost.bg_color = Color(1, 0.9, 0.8, 0.55)
+			ghost.set_corner_radius_all(int(r.size.y * 0.5))
+			_canvas.draw_style_box(ghost, Rect2(r.position, Vector2(r.size.x * lag, r.size.y)))
+	if ratio <= 0.0:
+		return
+	var fill := StyleBoxFlat.new()
+	fill.bg_color = col
+	fill.set_corner_radius_all(int(r.size.y * 0.5))
+	_canvas.draw_style_box(fill, Rect2(r.position, Vector2(maxf(r.size.x * ratio, r.size.y), r.size.y)))
+
+
+## Small drawn icon for an item or profession, centred on [param c].
+func _icon(kind: String, c: Vector2, s: float) -> void:
+	var h := s * 0.5
+	match kind:
+		"food":
+			_canvas.draw_rect(Rect2(c - Vector2(h * 0.7, h * 0.8), Vector2(h * 1.4, h * 1.6)), Color("e8913a"))
+			_canvas.draw_rect(Rect2(c - Vector2(h * 0.7, h * 0.2), Vector2(h * 1.4, h * 0.4)), Color("f5e6c8"))
+		"med":
+			_canvas.draw_rect(Rect2(c - Vector2(h, h), Vector2(s, s)), Color("f4f4f0"))
+			_canvas.draw_rect(Rect2(c - Vector2(h * 0.7, h * 0.22), Vector2(h * 1.4, h * 0.44)), Color("d83030"))
+			_canvas.draw_rect(Rect2(c - Vector2(h * 0.22, h * 0.7), Vector2(h * 0.44, h * 1.4)), Color("d83030"))
+		"planks":
+			for k in 3:
+				var y := c.y - h * 0.8 + k * h * 0.6
+				_canvas.draw_rect(Rect2(Vector2(c.x - h, y), Vector2(s, h * 0.45)), Color("b8844a").darkened(k * 0.12))
+		"ammo":
+			for k in 3:
+				var x := c.x - h * 0.8 + k * h * 0.6
+				_canvas.draw_rect(Rect2(Vector2(x, c.y - h * 0.3), Vector2(h * 0.4, h * 1.2)), Color("c9a23a"))
+				_canvas.draw_circle(Vector2(x + h * 0.2, c.y - h * 0.3), h * 0.2, Color("e8c860"))
+		"scrap":
+			var pts := PackedVector2Array()
+			for k in 6:
+				pts.append(c + Vector2.from_angle(k * TAU / 6.0 + 0.3) * h * (0.75 + 0.25 * (k % 2)))
+			_canvas.draw_colored_polygon(pts, Color("9aa0a8"))
+			_canvas.draw_circle(c, h * 0.25, Color("5a5e62"))
+		"cloth":
+			_canvas.draw_rect(Rect2(c - Vector2(h, h * 0.8), Vector2(s, h * 1.6)), Color("8fc0e0"))
+			_canvas.draw_line(c + Vector2(-h, h * 0.2), c + Vector2(h, -h * 0.4), Color("5a8ab0"), 2.0)
+		"nurse":
+			_canvas.draw_circle(c, h, Color("f4f4f0"))
+			_canvas.draw_rect(Rect2(c - Vector2(h * 0.6, h * 0.2), Vector2(h * 1.2, h * 0.4)), Color("d83030"))
+			_canvas.draw_rect(Rect2(c - Vector2(h * 0.2, h * 0.6), Vector2(h * 0.4, h * 1.2)), Color("d83030"))
+		"courier":
+			_canvas.draw_rect(Rect2(c - Vector2(h, h * 0.8), Vector2(s, h * 1.6)), Color("d8382c"))
+			_canvas.draw_rect(Rect2(c - Vector2(h * 0.7, h * 0.15), Vector2(h * 1.4, h * 0.3)), Color("f4f4f0"))
+		"carpenter":
+			_canvas.draw_rect(Rect2(c + Vector2(-h * 0.15, -h * 0.4), Vector2(h * 0.3, h * 1.4)), Color("a07040"))
+			_canvas.draw_rect(Rect2(c + Vector2(-h * 0.8, -h * 0.9), Vector2(h * 1.6, h * 0.55)), Color("9aa0a8"))
+		"reservist":
+			var star := PackedVector2Array()
+			for k in 10:
+				star.append(c + Vector2.from_angle(-PI / 2 + k * TAU / 10.0) * h * (1.0 if k % 2 == 0 else 0.45))
+			_canvas.draw_colored_polygon(star, Color("8fae5a"))
+		"sun":
+			_canvas.draw_circle(c, h * 0.6, Color("ffc94a"))
+			for k in 8:
+				var d := Vector2.from_angle(k * TAU / 8.0)
+				_canvas.draw_line(c + d * h * 0.8, c + d * h * 1.1, Color("ffc94a"), 2.0)
+		"moon":
+			_canvas.draw_circle(c, h * 0.8, Color("c8d4ff"))
+			_canvas.draw_circle(c + Vector2(h * 0.4, -h * 0.25), h * 0.65, Color(0.06, 0.07, 0.09))
+
+
+## A key-cap badge (e.g. "E") with its label to the right. Returns the badge width.
+func _key(pos: Vector2, key: String, size: int = 15) -> float:
+	var w := maxf(size * 1.6, game.font.get_string_size(key, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x + 12)
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.92, 0.92, 0.88, 0.95)
+	sb.set_corner_radius_all(4)
+	sb.border_color = Color(0.5, 0.5, 0.48)
+	sb.border_width_bottom = 3
+	_canvas.draw_style_box(sb, Rect2(pos - Vector2(0, size + 4), Vector2(w, size + 10)))
+	_canvas.draw_string(game.font, pos + Vector2(0, 1), key, HORIZONTAL_ALIGNMENT_CENTER, w, size, Color(0.1, 0.1, 0.12))
+	return w
 
 
 func _draw_hud() -> void:
 	if game == null or game.font == null:
 		return
 	var vs := _canvas.get_viewport_rect().size
+	_draw_clock(vs)
+	var y := _draw_team()
+	_draw_goals(Vector2(10, y + 8))
+	_draw_bottom_bar(vs)
+	_draw_workbench(vs)
+	_draw_crate_arrow(vs)
+	_draw_barricades(vs)
+	if _alert_t > 0.0:
+		_draw_alert(vs)
+	_draw_prompt(vs)
+	_draw_messages(vs)
+	_draw_crosshair()
+	if _paused:
+		_draw_pause(vs)
+	if _results:
+		_draw_results(vs)
+	if game.choosing_profession:
+		_draw_profession_select(vs)
+
+
+func _draw_clock(vs: Vector2) -> void:
 	var c := game.cycle
-	# Clock.
 	var mm := int(c.time_left) / 60
 	var ss := int(c.time_left) % 60
+	var night := c.phase == DayNightCycle.Phase.NIGHT
 	var clock := ""
 	var col := Color.WHITE
-	if c.phase == DayNightCycle.Phase.NIGHT:
+	if night:
 		clock = "%d번째 밤 · 새벽까지 %d:%02d" % [c.night_index, mm, ss]
 		col = Color("9db8ff")
 	elif c.phase == DayNightCycle.Phase.DAY:
 		clock = "%d일차 낮 · 해 지기까지 %d:%02d" % [c.night_index, mm, ss]
 		col = Color("ff8a5c") if c.is_dusk() else Color.WHITE
-	_canvas.draw_rect(Rect2(vs.x * 0.5 - 220, 8, 440, 40), Color(0, 0, 0, 0.45))
-	_text(Vector2(vs.x * 0.5 - 220, 37), clock, 22, col, 440, HORIZONTAL_ALIGNMENT_CENTER)
-	_text(Vector2(vs.x * 0.5 - 220, 66), "밤 %d / %d" % [mini(c.night_index, c.nights_to_win), c.nights_to_win], 15,
-		Color(1, 1, 1, 0.8), 440, HORIZONTAL_ALIGNMENT_CENTER)
-	# Team.
-	var y := 14.0
+	var r := Rect2(vs.x * 0.5 - 210, 8, 420, 58)
+	_panel(r)
+	_icon("moon" if night else "sun", r.position + Vector2(26, 24), 22)
+	_text(r.position + Vector2(44, 31), clock, 21, col, 360, HORIZONTAL_ALIGNMENT_CENTER)
+	# Phase progress, with a pip for each night.
+	var prog := clampf(c.phase_progress(), 0.0, 1.0)
+	_bar(Rect2(r.position + Vector2(48, 41), Vector2(300, 6)), prog, Color("7d9cff") if night else (Color("ff8a5c") if c.is_dusk() else Color("f2d14b")))
+	for k in c.nights_to_win:
+		var done := k < c.night_index - 1
+		var cur := k == c.night_index - 1
+		var pc := r.position + Vector2(370 + k * 14, 44)
+		_canvas.draw_circle(pc, 5, Color("9dff9d") if done else (Color("f2d14b") if cur else Color(1, 1, 1, 0.25)))
+
+
+func _draw_team() -> float:
+	var y := 10.0
 	for s in game.survivors:
-		_canvas.draw_rect(Rect2(10, y, 230, 54), Color(0, 0, 0, 0.45))
-		_canvas.draw_rect(Rect2(10, y, 6, 54), s.vest_color)
-		var tag := s.display_name + (" BOT" if s.is_bot else " (나)")
-		_text(Vector2(24, y + 19), tag, 16, s.vest_color.lightened(0.3))
+		var r := Rect2(10, y, 236, 50)
+		_panel(r, s.vest_color)
+		var ic := r.position + Vector2(24, 25)
+		_canvas.draw_circle(ic, 15, s.vest_color.darkened(0.45))
+		_icon(s.profession.id if s.profession.id != "" else "med", ic, 16)
+		var tag := s.display_name + ("" if s.is_bot else " (나)")
+		_text(r.position + Vector2(46, 19), tag, 15, s.vest_color.lightened(0.35))
 		if s.stats.is_downed:
-			_text(Vector2(150, y + 19), "쓰러짐", 15, Color("ff6b6b"))
-		elif s.profession.id != "":
-			_text(Vector2(24, y + 19), s.profession.display_name(), 13, Color(1, 1, 1, 0.7), 200, HORIZONTAL_ALIGNMENT_RIGHT)
-		_bar(Rect2(24, y + 26, 200, 9), s.stats.hp / s.stats.max_hp, Color("d84a4a"))
-		_bar(Rect2(24, y + 39, 200, 7), s.stats.hunger / s.stats.max_hunger, Color("e0a040"))
-		y += 60
-	_text(Vector2(14, y + 14), "빨강 = 체력 · 주황 = 배고픔", 12, Color(1, 1, 1, 0.6))
-	# Stash and weapon.
+			var blink := 0.6 + 0.4 * sin(_time * 8.0)
+			_text(r.position + Vector2(46, 19), "쓰러짐!", 14, Color(1, 0.4, 0.4, blink), 180, HORIZONTAL_ALIGNMENT_RIGHT)
+		else:
+			_text(r.position + Vector2(46, 19), s.profession.display_name() + (" · BOT" if s.is_bot else ""), 12,
+				Color(1, 1, 1, 0.6), 180, HORIZONTAL_ALIGNMENT_RIGHT)
+		var hp := s.stats.hp / s.stats.max_hp
+		_bar(Rect2(r.position + Vector2(46, 26), Vector2(180, 9)), hp,
+			Color("d84a4a") if hp > 0.3 else Color(1, 0.25 + 0.2 * sin(_time * 10.0), 0.25), "hp%d" % s.index)
+		_bar(Rect2(r.position + Vector2(46, 38), Vector2(180, 5)), s.stats.hunger / s.stats.max_hunger, Color("e0a040"))
+		y += 56
+	return y
+
+
+func _draw_bottom_bar(vs: Vector2) -> void:
 	var st := game.stash
-	var stash_line := "음식 %d   약 %d   판자 %d   탄약 %d   고철 %d   천 %d" % [st.count("food"), st.count("med"),
-		st.count("planks"), st.count("ammo"), st.count("scrap"), st.count("cloth")]
-	_canvas.draw_rect(Rect2(10, vs.y - 78, 520, 68), Color(0, 0, 0, 0.45))
-	_text(Vector2(22, vs.y - 50), stash_line, 18)
-	var lo := game.player.loadout
-	var melee := "[1] " + lo.display_name("melee")
-	var gun := "[2] " + lo.display_name("gun")
-	var wtext := ("▶%s   %s" if game.player.weapon == "melee" else "%s   ▶%s") % [melee, gun]
-	_text(Vector2(22, vs.y - 22), "%s   F 먹기 · H 약 · Q 핑 · Esc" % wtext, 14, Color(1, 1, 1, 0.85))
-	_draw_goals(Vector2(10, y + 30))
-	_draw_workbench(vs)
-	_draw_crate_arrow(vs)
-	if _alert_t > 0.0:
-		_draw_alert(vs)
-	# Barricades.
-	var bx := vs.x - 230
-	_canvas.draw_rect(Rect2(bx - 10, 14, 230, 30 + 22 * game.world.barricades.size()), Color(0, 0, 0, 0.45))
-	_text(Vector2(bx, 36), "바리케이드", 16)
-	var by := 58.0
-	for b in game.world.barricades:
-		_text(Vector2(bx, by), b.label, 14)
-		_bar(Rect2(bx + 80, by - 11, 120, 10), b.state.hp / b.state.max_hp(), Color("c9903c"))
-		by += 22
-	# Interact prompt.
+	var r := Rect2(10, vs.y - 92, 560, 82)
+	_panel(r)
+	var x := r.position.x + 22
+	for item: String in ["food", "med", "planks", "ammo", "scrap", "cloth"]:
+		_icon(item, Vector2(x, r.position.y + 22), 18)
+		var n := st.count(item)
+		var low: bool = (item == "ammo" and n <= 3) or (item == "food" and n == 0) or (item == "planks" and n == 0)
+		_text(Vector2(x + 14, r.position.y + 29), str(n), 18, Color("ff7a6a") if low else Color.WHITE)
+		_text(Vector2(x - 10, r.position.y + 46), Game.ITEM_NAMES.get(item, item), 11, Color(1, 1, 1, 0.5))
+		x += 70
+	# Weapon slots.
 	var p := game.player
-	if not p.stats.is_downed and not game.ended:
-		var prompt := p.interact_label()
-		if prompt != "":
-			_text(Vector2(0, vs.y * 0.5 + 90), prompt, 18, Color("f2d14b"), vs.x, HORIZONTAL_ALIGNMENT_CENTER)
-		var ratio := p.interact_ratio()
-		if ratio > 0.0:
-			_bar(Rect2(vs.x * 0.5 - 90, vs.y * 0.5 + 100, 180, 10), ratio, Color("f2d14b"))
-	elif p.stats.is_downed and not game.ended:
+	var lo := p.loadout
+	var slots := [["melee", "1"], ["gun", "2"]]
+	var sx := r.position.x + 14
+	for sl in slots:
+		var active: bool = p.weapon == sl[0]
+		var sr := Rect2(sx, r.position.y + 54, 150, 22)
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(0.95, 0.8, 0.3, 0.28) if active else Color(1, 1, 1, 0.06)
+		sb.set_corner_radius_all(5)
+		_canvas.draw_style_box(sb, sr)
+		var label: String = "%s %s" % [sl[1], lo.display_name(sl[0])]
+		if sl[0] == "gun":
+			label += "  (%d)" % game.stash.count("ammo")
+		_text(sr.position + Vector2(8, 16), label, 13, Color.WHITE if active else Color(1, 1, 1, 0.6))
+		sx += 158
+	_text(Vector2(sx + 4, r.position.y + 70), "F 먹기 · H 약 · Q 핑 · Esc", 12, Color(1, 1, 1, 0.6))
+
+
+func _draw_barricades(vs: Vector2) -> void:
+	var bars := game.world.barricades
+	var r := Rect2(vs.x - 236, 10, 226, 36 + 22 * bars.size())
+	_panel(r)
+	_text(r.position + Vector2(12, 24), "바리케이드", 15, Color("f2d14b"))
+	var by := r.position.y + 48
+	for b in bars:
+		var ratio := b.state.hp / b.state.max_hp()
+		var col := Color("c9903c") if ratio > 0.25 else Color("ff6040")
+		# An open (unboarded) opening is only alarming at night.
+		var open_col := Color(1, 0.45, 0.4) if game.cycle.phase == DayNightCycle.Phase.NIGHT else Color(1, 1, 1, 0.5)
+		_text(Vector2(r.position.x + 12, by), b.label, 13, Color(1, 1, 1, 0.85) if b.state.is_intact() else open_col)
+		_bar(Rect2(r.position.x + 82, by - 10, 104, 9), ratio, col, "bar_" + b.id)
+		_text(Vector2(r.position.x + 190, by), str(b.state.planks()), 13, Color(1, 1, 1, 0.7))
+		by += 22
+
+
+func _draw_prompt(vs: Vector2) -> void:
+	var p := game.player
+	if game.ended or game.choosing_profession:
+		return
+	if p.stats.is_downed:
 		_text(Vector2(0, vs.y * 0.5 + 90), "쓰러졌다! 동료가 살려주기를 기다려라", 20, Color("ff6b6b"), vs.x, HORIZONTAL_ALIGNMENT_CENTER)
-	# Messages.
-	var my := vs.y - 100.0
+		return
+	var prompt := p.interact_label()
+	if prompt == "":
+		return
+	# "E 길게: …" → key badge + text.
+	var text := prompt.trim_prefix("E 길게: ")
+	var has_key := text != prompt
+	var tw := game.font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 17).x
+	var total := tw + (40 if has_key else 0)
+	var x := vs.x * 0.5 - total * 0.5
+	var y := vs.y * 0.5 + 96
+	_panel(Rect2(x - 14, y - 26, total + 28, 40 + (10 if p.interact_ratio() > 0.0 else 0)), Color(0, 0, 0, 0), 0.6)
+	if has_key:
+		_key(Vector2(x, y), "E")
+		x += 40
+	_text(Vector2(x, y), text, 17, Color("f2d14b"))
+	var ratio := p.interact_ratio()
+	if ratio > 0.0:
+		_bar(Rect2(vs.x * 0.5 - total * 0.5, y + 8, total, 6), ratio, Color("f2d14b"))
+
+
+func _draw_messages(vs: Vector2) -> void:
+	var my := vs.y - 108.0
 	for k in range(_messages.size() - 1, -1, -1):
 		var m := _messages[k]
 		var a := clampf(float(m["t"]), 0.0, 1.0)
-		_text(Vector2(vs.x - 620, my), m["text"], 16, Color(1, 1, 1, a), 600, HORIZONTAL_ALIGNMENT_RIGHT)
-		my -= 24
-	if _paused:
-		_canvas.draw_rect(Rect2(Vector2.ZERO, vs), Color(0, 0, 0, 0.6))
-		_text(Vector2(0, vs.y * 0.4), "일시정지", 40, Color.WHITE, vs.x, HORIZONTAL_ALIGNMENT_CENTER)
-		var help := ["WASD 이동 · 마우스 조준 · 왼쪽 클릭 공격", "E 길게: 뒤지기 / 판자 막기 / 동료 살리기",
-			"1 근접 무기 · 2 총 · F 먹기 · H 약 · Q 핑", "작업대 옆에서 Tab(또는 C)으로 고르고 E 길게: 제작", "Esc 계속하기"]
-		for k in help.size():
-			_text(Vector2(0, vs.y * 0.4 + 50 + k * 30), help[k], 18, Color(1, 1, 1, 0.85), vs.x, HORIZONTAL_ALIGNMENT_CENTER)
-	if _results:
-		_draw_results(vs)
-	if game.choosing_profession:
-		_draw_profession_select(vs)
+		var tw := game.font.get_string_size(m["text"], HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(0.06, 0.07, 0.09, 0.55 * a)
+		sb.set_corner_radius_all(6)
+		_canvas.draw_style_box(sb, Rect2(vs.x - tw - 34, my - 18, tw + 22, 25))
+		_text(Vector2(vs.x - tw - 23, my), m["text"], 15, Color(1, 1, 1, a))
+		my -= 29
+
+
+func _draw_crosshair() -> void:
+	if game.ended or game.choosing_profession or _paused or game.player.stats.is_downed:
+		return
+	var m := _canvas.get_local_mouse_position()
+	var gun := game.player.weapon == "gun"
+	var spread := 7.0 + (8.0 if gun and game.player.loadout.gun == "shotgun" else 0.0)
+	var col := Color(1, 1, 1, 0.85)
+	for d in [Vector2.RIGHT, Vector2.LEFT, Vector2.UP, Vector2.DOWN]:
+		_canvas.draw_line(m + d * spread, m + d * (spread + 7), Color(0, 0, 0, 0.6), 4.0)
+		_canvas.draw_line(m + d * spread, m + d * (spread + 7), col, 2.0)
+	_canvas.draw_circle(m, 1.6, col)
+	if _marker_t > 0.0:
+		var mc := Color("ffd24a") if _marker_kill else Color(1, 1, 1)
+		var e := 6.0 + (1.0 - _marker_t / 0.16) * 4.0
+		for d in [Vector2(1, 1), Vector2(-1, 1), Vector2(1, -1), Vector2(-1, -1)]:
+			_canvas.draw_line(m + d * e, m + d * (e + 6), mc, 2.5)
+
+
+func _draw_pause(vs: Vector2) -> void:
+	_canvas.draw_rect(Rect2(Vector2.ZERO, vs), Color(0, 0, 0, 0.6))
+	var r := Rect2(vs.x * 0.5 - 300, vs.y * 0.25, 600, 300)
+	_panel(r, Color(0, 0, 0, 0), 0.9)
+	_text(Vector2(r.position.x, r.position.y + 56), "일시정지", 36, Color.WHITE, r.size.x, HORIZONTAL_ALIGNMENT_CENTER)
+	var rows := [["WASD", "이동"], ["클릭", "공격 (마우스로 조준)"], ["E", "길게: 뒤지기 · 판자 막기 · 살리기 · 제작"],
+		["1 / 2", "근접 무기 / 총"], ["F / H", "먹기 / 약"], ["Q", "동료 부르기(핑)"], ["Tab", "작업대 제작법 바꾸기"], ["Esc", "계속하기"]]
+	for k in rows.size():
+		var y := r.position.y + 100 + k * 25
+		var w := _key(Vector2(r.position.x + 90, y), rows[k][0], 13)
+		_text(Vector2(r.position.x + 100 + w, y), rows[k][1], 15, Color(1, 1, 1, 0.85))
 
 
 func _draw_profession_select(vs: Vector2) -> void:
@@ -195,9 +424,16 @@ func _draw_profession_select(vs: Vector2) -> void:
 		var r := Rect2(x0 + i * (w + 16), y0, w, h)
 		_card_rects.append(r)
 		var hover := r.has_point(mouse)
-		_canvas.draw_rect(r, Color(0.14, 0.15, 0.18, 0.95) if not hover else Color(0.22, 0.24, 0.3, 0.98))
-		_canvas.draw_rect(Rect2(r.position, Vector2(w, 6)), Game.VEST_COLORS[i] if i < Game.VEST_COLORS.size() else Color.WHITE)
-		_text(r.position + Vector2(16, 44), "[%d] %s" % [i + 1, p.display_name()], 24, Color("f2d14b"))
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(0.12, 0.13, 0.16, 0.96) if not hover else Color(0.2, 0.22, 0.28, 0.98)
+		sb.set_corner_radius_all(12)
+		sb.border_color = Color("f2d14b") if hover else Color(1, 1, 1, 0.1)
+		sb.set_border_width_all(2)
+		_canvas.draw_style_box(sb, r)
+		_canvas.draw_circle(r.position + Vector2(w - 40, 40), 24, Color(1, 1, 1, 0.08))
+		_icon(p.id, r.position + Vector2(w - 40, 40), 28)
+		var kw := _key(r.position + Vector2(16, 48), str(i + 1), 16)
+		_text(r.position + Vector2(24 + kw, 48), p.display_name(), 24, Color("f2d14b"))
 		var lines := p.summary().split(", ")
 		for k in lines.size():
 			_text(r.position + Vector2(16, 82 + k * 26), "· " + lines[k], 15, Color(1, 1, 1, 0.9), w - 24)
@@ -212,7 +448,7 @@ func _draw_workbench(vs: Vector2) -> void:
 	var w := 340.0
 	var x := vs.x - w - 14
 	var y := 160.0
-	_canvas.draw_rect(Rect2(x, y, w, 40 + 26 * book.order.size()), Color(0, 0, 0, 0.6))
+	_panel(Rect2(x, y, w, 40 + 26 * book.order.size()), Color("f2d14b"))
 	_text(Vector2(x + 12, y + 26), "작업대 · Tab/C 고르기 · E 길게 만들기", 15, Color("f2d14b"))
 	var cy := y + 52
 	for id in book.order:
@@ -234,7 +470,7 @@ func _draw_goals(at: Vector2) -> void:
 	if game.goals == null or game.cycle.phase != DayNightCycle.Phase.DAY:
 		return
 	var list := game.goals.goals
-	_canvas.draw_rect(Rect2(at, Vector2(300, 30 + 22 * list.size())), Color(0, 0, 0, 0.45))
+	_panel(Rect2(at, Vector2(300, 30 + 22 * list.size())))
 	_text(at + Vector2(10, 21), "오늘의 목표 (%d/%d)" % [game.goals.done_count(), list.size()], 16, Color("f2d14b"))
 	var gy := at.y + 44
 	for g in list:
@@ -269,31 +505,59 @@ func _draw_crate_arrow(vs: Vector2) -> void:
 
 
 func _draw_alert(vs: Vector2) -> void:
+	# Phone-notification style: slides down in its first 0.3 s, fades at the end.
 	var a := clampf(_alert_t, 0.0, 1.0)
-	var w := minf(760.0, vs.x - 40)
-	var r := Rect2(Vector2(vs.x * 0.5 - w * 0.5, 84), Vector2(w, 64))
-	_canvas.draw_rect(r, Color(0.08, 0.08, 0.1, 0.88 * a))
-	_canvas.draw_rect(Rect2(r.position, Vector2(6, r.size.y)), Color(0.9, 0.2, 0.2, a))
-	_text(r.position + Vector2(18, 22), "긴급재난문자", 14, Color(1, 0.45, 0.4, a))
-	_text(r.position + Vector2(18, 48), _alert_text, 15, Color(1, 1, 1, a), w - 30)
+	var slide := clampf((7.0 - _alert_t) / 0.3, 0.0, 1.0)
+	var w := minf(720.0, vs.x - 40)
+	var r := Rect2(Vector2(vs.x * 0.5 - w * 0.5, lerpf(20.0, 76.0, ease(slide, 0.4))), Vector2(w, 62))
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.13, 0.13, 0.15, 0.94 * a)
+	sb.set_corner_radius_all(14)
+	sb.shadow_color = Color(0, 0, 0, 0.4 * a)
+	sb.shadow_size = 8
+	_canvas.draw_style_box(sb, r)
+	var ic := r.position + Vector2(28, 31)
+	_canvas.draw_circle(ic, 15, Color(0.85, 0.2, 0.2, a))
+	_text(ic + Vector2(-4, 7), "!", 20, Color(1, 1, 1, a))
+	_text(r.position + Vector2(54, 22), "긴급재난문자", 13, Color(1, 0.5, 0.45, a))
+	_text(r.position + Vector2(r.size.x - 70, 22), "지금", 12, Color(1, 1, 1, 0.5 * a))
+	_text(r.position + Vector2(54, 46), _alert_text, 15, Color(1, 1, 1, a), w - 70)
 
 
 func _draw_results(vs: Vector2) -> void:
-	_canvas.draw_rect(Rect2(Vector2.ZERO, vs), Color(0, 0, 0, 0.7))
+	_canvas.draw_rect(Rect2(Vector2.ZERO, vs), Color(0, 0, 0, 0.72))
+	var r := Rect2(vs.x * 0.5 - 360, vs.y * 0.16, 720, 140 + 52 * game.survivors.size() + 60)
+	_panel(r, Color(0, 0, 0, 0), 0.92)
 	var title := "구조 헬기 도착! 세 번의 밤을 버텼다" if game.won else "전원 쓰러짐… 게임 오버"
-	_text(Vector2(0, vs.y * 0.28), title, 36, Color("9dff9d") if game.won else Color("ff6b6b"), vs.x, HORIZONTAL_ALIGNMENT_CENTER)
-	var x0 := vs.x * 0.5 - 300
-	var y := vs.y * 0.28 + 60
-	_text(Vector2(x0, y), "생존자", 18, Color(1, 1, 1, 0.7))
-	_text(Vector2(x0 + 220, y), "처치", 18, Color(1, 1, 1, 0.7))
-	_text(Vector2(x0 + 340, y), "부활", 18, Color(1, 1, 1, 0.7))
-	_text(Vector2(x0 + 460, y), "파밍", 18, Color(1, 1, 1, 0.7))
-	_text(Vector2(x0 + 560, y), "제작", 18, Color(1, 1, 1, 0.7))
+	_text(Vector2(r.position.x, r.position.y + 52), title, 32, Color("9dff9d") if game.won else Color("ff6b6b"), r.size.x, HORIZONTAL_ALIGNMENT_CENTER)
+	var nights := game.cycle.night_index - (0 if game.won else 1)
+	_text(Vector2(r.position.x, r.position.y + 82), "버틴 밤 %d / %d" % [clampi(nights, 0, game.cycle.nights_to_win), game.cycle.nights_to_win],
+		16, Color(1, 1, 1, 0.7), r.size.x, HORIZONTAL_ALIGNMENT_CENTER)
+	var cols := [["처치", 330], ["부활", 420], ["파밍", 510], ["제작", 600]]
+	var y := r.position.y + 122
+	for c in cols:
+		_text(Vector2(r.position.x + float(c[1]), y), c[0], 15, Color(1, 1, 1, 0.6))
+	# MVP: most kills + 3×revives + items found + 2×crafted.
+	var best: Survivor = null
+	var best_score := -1
 	for s in game.survivors:
-		y += 34
-		_text(Vector2(x0, y), "%s · %s%s" % [s.display_name, s.profession.display_name(), " BOT" if s.is_bot else ""], 20, s.vest_color.lightened(0.3))
-		_text(Vector2(x0 + 220, y), str(s.stats.kills), 20)
-		_text(Vector2(x0 + 340, y), str(s.stats.revives_given), 20)
-		_text(Vector2(x0 + 460, y), str(s.stats.items_found), 20)
-		_text(Vector2(x0 + 560, y), str(s.stats.items_crafted), 20)
-	_text(Vector2(0, y + 60), "R 다시 하기", 22, Color.WHITE, vs.x, HORIZONTAL_ALIGNMENT_CENTER)
+		var score := s.stats.kills + s.stats.revives_given * 3 + s.stats.items_found + s.stats.items_crafted * 2
+		if score > best_score:
+			best_score = score
+			best = s
+	for s in game.survivors:
+		y += 52
+		var row := Rect2(r.position.x + 24, y - 32, r.size.x - 48, 44)
+		_panel(row, s.vest_color, 0.5)
+		_canvas.draw_circle(row.position + Vector2(30, 22), 15, s.vest_color.darkened(0.45))
+		_icon(s.profession.id, row.position + Vector2(30, 22), 16)
+		_text(row.position + Vector2(54, 28), "%s · %s%s" % [s.display_name, s.profession.display_name(), " BOT" if s.is_bot else ""],
+			18, s.vest_color.lightened(0.35))
+		if s == best:
+			_text(row.position + Vector2(230, 28), "★ MVP", 15, Color("ffd24a"))
+		var vals := [s.stats.kills, s.stats.revives_given, s.stats.items_found, s.stats.items_crafted]
+		for k in vals.size():
+			_text(Vector2(r.position.x + float(cols[k][1]), y), str(vals[k]), 20)
+	var ky := r.end.y - 26
+	var kw := _key(Vector2(vs.x * 0.5 - 60, ky), "R", 16)
+	_text(Vector2(vs.x * 0.5 - 60 + kw + 10, ky), "다시 하기", 18)

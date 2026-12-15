@@ -9,7 +9,9 @@ extends Node
 ## `game.sfx.play_ui("pickup")`. Loops: [method set_loop_volume].
 
 const RATE := 22050
-const POOL_SIZE := 24
+const POOL_SIZE := 32
+## Looping beds, faded with [method set_loop_volume].
+const LOOPS := ["rain", "drone", "heartbeat", "music_day", "music_night"]
 
 var _streams: Dictionary = {}
 var _pool: Array[AudioStreamPlayer3D] = []
@@ -33,7 +35,7 @@ func _ready() -> void:
 		var u := AudioStreamPlayer.new()
 		add_child(u)
 		_ui.append(u)
-	for loop_name in ["rain", "drone", "heartbeat"]:
+	for loop_name in LOOPS:
 		var lp := AudioStreamPlayer.new()
 		lp.stream = _streams[loop_name]
 		lp.volume_db = -80.0
@@ -47,9 +49,17 @@ func _ready() -> void:
 func play(sound: String, pos: Vector3, volume_db: float = 0.0, pitch_jitter: float = 0.08) -> void:
 	if not _streams.has(sound):
 		return
+	# Variants ("hit", "hit_2", "hit_3") are picked at random so repeats differ.
+	var pick := sound
+	var n := 1
+	while _streams.has("%s_%d" % [sound, n + 1]):
+		n += 1
+	if n > 1:
+		var k := _rng.randi_range(1, n)
+		pick = sound if k == 1 else "%s_%d" % [sound, k]
 	var p := _pool[_next]
 	_next = (_next + 1) % _pool.size()
-	p.stream = _streams[sound]
+	p.stream = _streams[pick]
 	p.global_position = pos
 	p.volume_db = volume_db + _volume_db
 	p.pitch_scale = 1.0 + _rng.randf_range(-pitch_jitter, pitch_jitter)
@@ -68,7 +78,7 @@ func play_ui(sound: String, volume_db: float = 0.0) -> void:
 			return
 
 
-## Fades loop [param loop_name] ("rain", "drone", "heartbeat") toward
+## Fades loop [param loop_name] (one of [constant LOOPS]) toward
 ## [param volume_db]; -80 is silent.
 func set_loop_volume(loop_name: String, volume_db: float, delta: float) -> void:
 	var lp: AudioStreamPlayer = _loops.get(loop_name)
@@ -145,7 +155,59 @@ func _build_all() -> void:
 	_streams["heartbeat"] = _make_loop(0.8, func(t: float, _i: int) -> float:
 		var a := _env(t, 0.005, 0.12) + _env(t - 0.22, 0.005, 0.12) * 0.7
 		return sin(TAU * 52.0 * t) * a * 0.9, 1.0)
+	_build_extra()
 	_load_overrides()
+
+
+## Variants, footsteps, shotgun, trap, crafting, UI click and the two music beds.
+func _build_extra() -> void:
+	_streams["hit_2"] = _make(0.14, func(t: float, _i: int) -> float:
+		var f := lerpf(180.0, 70.0, t / 0.14)
+		return (sin(TAU * f * t) * 0.7 + _noise() * 0.5 * _env(t, 0.001, 0.05)) * _env(t, 0.002, 0.14), 0.45)
+	_streams["hit_3"] = _make(0.18, func(t: float, _i: int) -> float:
+		var f := lerpf(120.0, 45.0, t / 0.18)
+		return (sin(TAU * f * t) + _noise() * 0.25) * _env(t, 0.003, 0.18) * 0.9, 0.4)
+	_streams["kill_2"] = _make(0.4, func(t: float, _i: int) -> float:
+		var splat := _noise() * _env(t, 0.002, 0.18) * 0.8
+		return (splat + sin(TAU * lerpf(90.0, 35.0, t / 0.4) * t) * _env(t, 0.004, 0.4) * 0.7), 0.3)
+	_streams["swing_2"] = _make(0.2, func(t: float, _i: int) -> float:
+		return _noise() * _env(t, 0.05, 0.2) * 0.45, 0.18)
+	_streams["shotgun"] = _make(0.7, func(t: float, _i: int) -> float:
+		var crack := _noise() * _env(t, 0.001, 0.14)
+		var boom := sin(TAU * lerpf(70.0, 28.0, t / 0.7) * t) * _env(t, 0.002, 0.7)
+		var tail := _noise() * _env(t, 0.05, 0.7) * 0.2
+		return clampf(crack * 1.4 + boom * 1.1 + tail, -1.0, 1.0), 0.6)
+	_streams["step"] = _make(0.12, func(t: float, _i: int) -> float:
+		return (_noise() * 0.6 * _env(t, 0.002, 0.08) + sin(TAU * 70.0 * t) * _env(t, 0.002, 0.1) * 0.5), 0.35)
+	_streams["step_2"] = _make(0.13, func(t: float, _i: int) -> float:
+		return (_noise() * 0.5 * _env(t, 0.004, 0.1) + sin(TAU * 60.0 * t) * _env(t, 0.003, 0.12) * 0.5), 0.3)
+	_streams["trap"] = _make(0.3, func(t: float, _i: int) -> float:
+		var ring := sin(TAU * 1250.0 * t) * 0.4 + sin(TAU * 1870.0 * t) * 0.25
+		return (ring * _env(t, 0.001, 0.3) + _noise() * _env(t, 0.001, 0.05)), 0.8)
+	_streams["craft"] = _make(0.5, func(t: float, _i: int) -> float:
+		var k := fmod(t, 0.12)
+		return (sin(TAU * 900.0 * t) * 0.3 + _noise() * 0.5) * _env(k, 0.001, 0.08) * (1.0 if t < 0.36 else 0.0), 0.7)
+	_streams["click"] = _make(0.05, func(t: float, _i: int) -> float:
+		return sin(TAU * 1400.0 * t) * _env(t, 0.001, 0.04) * 0.35, 1.0)
+	# Day: a slow minor pad (A minor → F → C → G) with a soft pluck per bar.
+	var day_chords := [[220.0, 261.6, 329.6], [174.6, 220.0, 261.6], [130.8, 196.0, 261.6], [196.0, 246.9, 293.7]]
+	_streams["music_day"] = _make_loop(8.0, func(t: float, _i: int) -> float:
+		var bar := int(t / 2.0) % 4
+		var bt := fmod(t, 2.0)
+		var chord: Array = day_chords[bar]
+		var pad := 0.0
+		for f in chord:
+			pad += sin(TAU * float(f) * t) * (0.6 + 0.4 * sin(TAU * 0.5 * t))
+		pad *= 0.08 * minf(bt / 0.4, 1.0) * minf((2.0 - bt) / 0.4, 1.0)
+		var pluck := sin(TAU * float(chord[2]) * 2.0 * t) * _env(bt, 0.005, 0.9) * 0.15
+		return pad + pluck, 0.25)
+	# Night: a low pulsing heartbeat bass under a dissonant drone.
+	_streams["music_night"] = _make_loop(6.0, func(t: float, _i: int) -> float:
+		var beat := fmod(t, 0.6)
+		var bass := sin(TAU * 49.0 * t) * (_env(beat, 0.005, 0.25) + 0.25) * 0.5
+		var drone := (sin(TAU * 98.0 * t) + sin(TAU * 103.8 * t) * 0.7 + sin(TAU * 146.8 * t) * 0.3) * 0.12
+		var tick := _noise() * _env(fmod(t + 0.3, 0.6), 0.001, 0.03) * 0.15
+		return bass + drone + tick, 0.2)
 
 
 func _load_overrides() -> void:

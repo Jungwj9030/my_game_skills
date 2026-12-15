@@ -28,5 +28,6 @@ func update(s: Survivor, _delta: float) -> void:
 		var order := s.game.recipes.order
 		if not order.is_empty():
 			s.craft_choice = order[(order.find(s.craft_choice) + 1) % order.size()]
+			s.game.sfx.play_ui("click")
 	if Input.is_action_just_pressed("ping"):
 		s.game.set_ping(mouse)
