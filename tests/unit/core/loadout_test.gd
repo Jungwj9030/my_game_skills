@@ -48,3 +48,21 @@ func test_body_slot_starts_empty_and_takes_armor() -> void:
 	assert_str(l.in_slot("body")).is_equal("vest")
 	assert_float(l.stat("body", "damage_taken", 1.0)).is_equal(0.6)
 	assert_str(l.melee).is_equal("bat")
+
+
+func test_equip_ignores_tier_but_not_the_same_weapon() -> void:
+	var lo := Loadout.new(Balance.load_file().dict("weapons"), "pipe", "pistol")
+	assert_bool(lo.equip("spear")).is_true()
+	assert_str(lo.melee).is_equal("spear")
+	assert_bool(lo.equip("spear")).is_false()
+	assert_bool(lo.equip("nope")).is_false()
+
+
+func test_ammo_of_reads_weapon_ammo() -> void:
+	var lo := Loadout.new(Balance.load_file().dict("weapons"), "bat", "pistol")
+	assert_str(lo.ammo_of("gun")).is_equal("ammo")
+	assert_str(lo.ammo_of("melee")).is_equal("")
+	lo.equip("crossbow")
+	assert_str(lo.ammo_of("gun")).is_equal("bolts")
+	lo.equip("chainsaw")
+	assert_str(lo.ammo_of("melee")).is_equal("fuel")

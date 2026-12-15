@@ -187,6 +187,25 @@ func _build_extra() -> void:
 	_streams["craft"] = _make(0.5, func(t: float, _i: int) -> float:
 		var k := fmod(t, 0.12)
 		return (sin(TAU * 900.0 * t) * 0.3 + _noise() * 0.5) * _env(k, 0.001, 0.08) * (1.0 if t < 0.36 else 0.0), 0.7)
+	_streams["chainsaw"] = _make(0.14, func(t: float, _i: int) -> float:
+		var buzz := signf(sin(TAU * 95.0 * t)) * 0.4 + sin(TAU * 190.0 * t) * 0.3
+		return (buzz + _noise() * 0.35) * _env(t, 0.005, 0.14) * 0.7, 0.2)
+	_streams["crossbow"] = _make(0.22, func(t: float, _i: int) -> float:
+		var twang := sin(TAU * lerpf(320.0, 180.0, t / 0.22) * t) * _env(t, 0.001, 0.22)
+		return twang * 0.6 + _noise() * _env(t, 0.001, 0.03) * 0.4, 0.4)
+	_streams["flame"] = _make(0.2, func(t: float, _i: int) -> float:
+		return _noise() * _env(t, 0.02, 0.2) * 0.45, 0.06)
+	_streams["fire"] = _make(1.2, func(t: float, _i: int) -> float:
+		var crackle := _noise() * (0.3 + 0.7 * float(_rng.randf() < 0.04))
+		return crackle * _env(t, 0.05, 1.2) * 0.5, 0.1)
+	_streams["glass"] = _make(0.4, func(t: float, _i: int) -> float:
+		var ring := sin(TAU * 2600.0 * t) * 0.3 + sin(TAU * 3900.0 * t) * 0.2
+		return (ring * _env(t, 0.001, 0.25) + _noise() * _env(t, 0.001, 0.1) * 0.8), 0.9)
+	_streams["pop"] = _make(0.18, func(t: float, _i: int) -> float:
+		return (_noise() * _env(t, 0.001, 0.06) * 1.2 + sin(TAU * 160.0 * t) * _env(t, 0.001, 0.18) * 0.5), 0.6)
+	_streams["horde"] = _make(1.6, func(t: float, _i: int) -> float:
+		var a := sin(TAU * (80.0 + 12.0 * sin(TAU * 3.0 * t)) * t) * 0.5 + sin(TAU * 123.0 * t) * 0.25
+		return (a + _noise() * 0.25) * _env(t, 0.3, 1.6) * 0.8, 0.3)
 	_streams["click"] = _make(0.05, func(t: float, _i: int) -> float:
 		return sin(TAU * 1400.0 * t) * _env(t, 0.001, 0.04) * 0.35, 1.0)
 	# Day: a slow minor pad (A minor → F → C → G) with a soft pluck per bar.

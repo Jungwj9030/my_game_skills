@@ -70,6 +70,11 @@ var _armor_meshes: Array[MeshInstance3D] = []
 var _sick_label: Label3D
 var _sick_mat: StandardMaterial3D
 var _gas_flash := 0.0
+## Seconds until an 아드레날린 주사 stands this downed survivor up (0 = none).
+var self_revive_in := 0.0
+## Fractional ammo used by weapons that fire many times per item (전기톱, 화염방사기).
+var _ammo_credit := {}
+var _fire_flash := 0.0
 
 
 ## Configures the survivor. Call before adding to the tree.
@@ -275,9 +280,18 @@ func _physics_process(delta: float) -> void:
 	_cooldown = maxf(_cooldown - delta, 0.0)
 	_swing = maxf(_swing - delta, 0.0)
 	_recoil = maxf(_recoil - delta, 0.0)
+	_fire_flash = maxf(_fire_flash - delta, 0.0)
 	if stats.is_downed:
 		velocity = Vector3.ZERO
 		_clear_interact()
+		if self_revive_in > 0.0:
+			self_revive_in -= delta
+			if self_revive_in <= 0.0:
+				self_revive_in = 0.0
+				stats.add_revive(stats.revive_seconds)
+				game.fx.heal_glow(global_position)
+				game.sfx.play("revive", global_position, 0.0)
+				game.toast("%s: 아드레날린 주사로 스스로 일어났다!" % display_name)
 		_animate()
 		return
 	if controller:
@@ -303,10 +317,12 @@ func _animate() -> void:
 		_shown_melee = loadout.melee
 		var col := Color(str(game.balance.dict("weapons." + loadout.melee).get("color", "c9a26b")))
 		_melee_mesh.material_override = game.world.mat(col, 0.6)
-		_melee_mesh.scale = Vector3(1.8, 1.1, 1.8) if loadout.melee == "axe" else Vector3.ONE
+		_melee_mesh.scale = _model_scale(loadout.melee)
 	if loadout.gun != _shown_gun:
 		_shown_gun = loadout.gun
-		_gun_mesh.scale = Vector3(1, 2.2, 1) if loadout.gun == "shotgun" else (Vector3(1.1, 2.8, 1.1) if loadout.gun == "rifle" else Vector3.ONE)
+		var gcol := Color(str(game.balance.dict("weapons." + loadout.gun).get("color", "1e1e1e")))
+		_gun_mesh.material_override = game.world.mat(gcol, 0.4)
+		_gun_mesh.scale = _model_scale(loadout.gun)
 	if loadout.body != _shown_body:
 		_shown_body = loadout.body
 		_wear_armor(loadout.body)
@@ -557,6 +573,15 @@ func take_zombie_hit(amount: float, dir: Vector2) -> void:
 		game.on_infected(self)
 
 
+## Fire (our own 화염병) for [param amount] (this frame's share).
+func take_fire(amount: float) -> void:
+	stats.take_damage(amount * loadout.stat("body", "damage_taken", 1.0))
+	_fire_flash = 0.3
+	_gas_flash = 0.2
+	if not is_bot and _fire_flash > 0.0:
+		game.on_burned(self)
+
+
 ## Stinker gas for [param amount] (this frame's share). A 소방복 ignores it.
 func take_gas(amount: float) -> void:
 	if loadout.stat("body", "gas_immune", 0.0) > 0.0:
@@ -579,6 +604,13 @@ func _wear_armor(id: String) -> void:
 	_armor_meshes.append(_body.box(_body.spine, Vector3(0.5, 0.4, 0.3), Vector3(0, 0.32, 0), col))
 	if id == "vest":
 		_armor_meshes.append(_body.box(_body.spine, Vector3(0.3, 0.14, 0.02), Vector3(0, 0.4, 0.16), Color("d8d8d0")))
+	elif id == "padded":
+		# Magazines taped round the chest and forearms with grey duct tape.
+		for y in [0.18, 0.34, 0.5]:
+			_armor_meshes.append(_body.box(_body.spine, Vector3(0.53, 0.05, 0.33), Vector3(0, y, 0), Color("b0b4b8")))
+		_armor_meshes.append(_body.box(_body.spine, Vector3(0.2, 0.26, 0.02), Vector3(0.08, 0.32, 0.16), Color("d8c070")))
+		_armor_meshes.append(_body.box(_body.fore_l, Vector3(0.14, 0.24, 0.14), Vector3(0, -0.12, 0), col))
+		_armor_meshes.append(_body.box(_body.fore_r, Vector3(0.14, 0.24, 0.14), Vector3(0, -0.12, 0), col))
 	else:
 		for y in [0.2, 0.42]:
 			_armor_meshes.append(_body.box(_body.spine, Vector3(0.52, 0.05, 0.32), Vector3(0, y, 0), Color("e8e8a0")))
@@ -600,6 +632,35 @@ func _damage_mul() -> float:
 	return game.balance.f("bots.damage_multiplier", 1.0) if is_bot else 1.0
 
 
+## Mesh scale of weapon [param id] ("model" in its stats, else plain).
+func _model_scale(id: String) -> Vector3:
+	var m: Array = game.balance.dict("weapons." + id).get("model", [1, 1, 1])
+	return Vector3(float(m[0]), float(m[1]), float(m[2]))
+
+
+## True when the weapon in [param slot] can be used at full strength: it needs
+## no ammo, or the stash has (or this survivor has credit for) its ammo.
+func has_ammo(slot: String) -> bool:
+	var item := loadout.ammo_of(slot)
+	return item == "" or game.stash.count(item) > 0 or float(_ammo_credit.get(item, 0.0)) > 0.0
+
+
+## Uses one shot of the weapon in [param slot]'s ammo. Weapons with
+## "uses_per_ammo" take one item per that many uses. Returns false when empty.
+func _use_ammo(slot: String) -> bool:
+	var item := loadout.ammo_of(slot)
+	if item == "":
+		return true
+	var per := maxi(int(loadout.stat(slot, "uses_per_ammo", 1.0)), 1)
+	var credit := float(_ammo_credit.get(item, 0.0))
+	if credit <= 0.0:
+		if not game.stash.take(item):
+			return false
+		credit += 1.0
+	_ammo_credit[item] = credit - 1.0 / per
+	return true
+
+
 func _attack() -> void:
 	_cooldown = weapon_stat("cooldown", "", 0.4)
 	var dmg := weapon_stat("damage", "", 30.0) * _damage_mul()
@@ -608,39 +669,73 @@ func _attack() -> void:
 		dmg *= profession.mul("gun_damage")
 	var dir := aim_dir.normalized()
 	var me := plane_pos()
+	var wid := loadout.in_slot(weapon)
 	if weapon == "gun":
-		if not game.stash.take("ammo"):
+		if not _use_ammo("gun"):
 			weapon = "melee"
 			game.sfx.play("empty", global_position)
 			if not is_bot:
-				game.toast("탄약이 없다! 근접 무기로 바꿈")
+				game.toast("%s이(가) 없다! 근접 무기로 바꿈" % Game.ITEM_NAMES.get(loadout.ammo_of("gun"), "탄약"))
 			return
-		var shotgun := loadout.gun == "shotgun"
-		game.sfx.play("shotgun" if shotgun else "gun", global_position, -3.0 if is_bot else 0.0, 0.08)
-		game.fx.muzzle(World.to3(me + dir * 0.7, 1.1), World.to3(dir))
-		_recoil = 0.2 if shotgun else 0.12
-		if not is_bot:
-			game.fx.shake(0.32 if shotgun else 0.18)
-			game.fx.kick(dir, 0.3 if shotgun else 0.16)
-		var pellets := maxi(int(weapon_stat("pellets", "", 1)), 1)
-		var spread := deg_to_rad(weapon_stat("spread_degrees", "", 0.0))
-		for k in pellets:
-			var off := lerpf(-spread * 0.5, spread * 0.5, (k + 0.5) / pellets) if pellets > 1 else 0.0
-			_fire_ray(me, dir.rotated(off), dmg)
-		game.make_noise(me)
+		var cone := weapon_stat("cone_degrees", "", 0.0)
+		if cone > 0.0:
+			_spray_fire(me, dir, dmg, deg_to_rad(cone))
+		else:
+			var loud := wid == "shotgun" or wid == "pipe_gun"
+			var snd := "crossbow" if wid == "crossbow" else ("shotgun" if loud else "gun")
+			game.sfx.play(snd, global_position, -3.0 if is_bot else 0.0, 0.08)
+			if wid != "crossbow":
+				game.fx.muzzle(World.to3(me + dir * 0.7, 1.1), World.to3(dir))
+			_recoil = 0.2 if loud else 0.12
+			if not is_bot:
+				game.fx.shake(0.32 if loud else (0.08 if wid == "smg" else 0.18))
+				game.fx.kick(dir, 0.3 if loud else 0.16)
+			var pellets := maxi(int(weapon_stat("pellets", "", 1)), 1)
+			var spread := deg_to_rad(weapon_stat("spread_degrees", "", 0.0))
+			for k in pellets:
+				var off := lerpf(-spread * 0.5, spread * 0.5, (k + 0.5) / pellets) if pellets > 1 else 0.0
+				if pellets == 1 and spread > 0.0:
+					off = game.rng.randf_range(-spread * 0.5, spread * 0.5)
+				_fire_ray(me, dir.rotated(off), dmg)
 	else:
-		_swing = 0.18
-		game.sfx.play("swing", global_position, -4.0, 0.15)
+		if not _use_ammo("melee"):
+			dmg *= weapon_stat("out_of_ammo_damage", "", 1.0)
+			if not is_bot and _cooldown > 0.0 and game.rng.randf() < 0.05:
+				game.toast("기름이 없어 %s 시동이 꺼졌다" % loadout.display_name("melee"))
+		_swing = minf(0.18, _cooldown + 0.04)
+		if wid == "chainsaw":
+			game.sfx.play("chainsaw", global_position, -6.0 if is_bot else -1.0, 0.1)
+		else:
+			game.sfx.play("swing", global_position, -4.0, 0.15)
 		var reach := weapon_stat("range", "", 1.6)
 		var half_arc := deg_to_rad(weapon_stat("arc_degrees", "", 100.0)) * 0.5
-		var axe := loadout.melee == "axe"
+		var heavy := weapon_stat("damage", "", 30.0) >= 70.0
 		for z: Zombie in game.zombies.duplicate():
 			var to := z.plane_pos() - me
 			if to.length() <= reach + z.radius and absf(dir.angle_to(to)) <= half_arc:
 				_hit_zombie(z, dmg, dir)
-				if not is_bot:
-					game.fx.hitstop(0.07 if axe else 0.04)
-					game.fx.shake(0.22 if axe else 0.12)
+				if not is_bot and wid != "chainsaw":
+					game.fx.hitstop(0.07 if heavy else 0.04)
+					game.fx.shake(0.22 if heavy else 0.12)
+	var noise := weapon_stat("noise", "", 0.0)
+	if noise > 0.0 or weapon == "gun":
+		game.make_noise(me, weapon_stat("noise_radius", "", 0.0), noise, self)
+
+
+## 화염방사기: burns every zombie in a cone of [param cone] radians.
+func _spray_fire(me: Vector2, dir: Vector2, dmg: float, cone: float) -> void:
+	var reach := weapon_stat("range", "", 5.0)
+	game.fx.flame_jet(World.to3(me + dir * 0.7, 1.1), World.to3(dir), reach)
+	game.sfx.play("flame", global_position, -6.0 if is_bot else -2.0, 0.1)
+	_recoil = 0.05
+	for z: Zombie in game.zombies.duplicate():
+		var to := z.plane_pos() - me
+		if to.length() <= reach + z.radius and absf(dir.angle_to(to)) <= cone * 0.5:
+			var killed := z.burn(dmg)
+			if not is_bot:
+				game.on_player_hit(killed)
+			if killed:
+				_on_hit(true)
 
 
 func _fire_ray(me: Vector2, dir: Vector2, dmg: float) -> void:
@@ -649,18 +744,17 @@ func _fire_ray(me: Vector2, dir: Vector2, dmg: float) -> void:
 	var hit := get_world_3d().direct_space_state.intersect_ray(q)
 	if not hit.is_empty():
 		end = World.to2(hit["position"])
-	var best: Zombie = null
-	var best_t := INF
+	# Zombies along the line, nearest first; "pierce" says how many one shot hits.
+	var hits: Array = []
 	for z in game.zombies:
 		var closest := Geometry2D.get_closest_point_to_segment(z.plane_pos(), me, end)
 		if closest.distance_to(z.plane_pos()) <= z.radius + 0.1:
-			var t := me.distance_to(closest)
-			if t < best_t:
-				best_t = t
-				best = z
-	if best:
-		end = me + dir * best_t
-		_hit_zombie(best, dmg, dir)
+			hits.append([me.distance_to(closest), z])
+	hits.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
+	var pierce := maxi(int(weapon_stat("pierce", "", 1)), 1)
+	for k in mini(pierce, hits.size()):
+		end = me + dir * float(hits[k][0])
+		_hit_zombie(hits[k][1], dmg, dir)
 	game.fx.tracer(World.to3(me + dir * 0.7, 1.1), World.to3(end, 1.1))
 
 

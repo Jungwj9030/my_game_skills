@@ -50,7 +50,7 @@ func update(s: Survivor, delta: float) -> void:
 		var err := deg_to_rad(g.balance.f("bots.aim_error_degrees", 10.0) * s.profession.mul("aim_error"))
 		s.aim_dir = to.normalized().rotated(_rng.randf_range(-err, err))
 		var reach := s.weapon_stat("range", "melee", 1.6) + _fight.radius
-		if _fight.type == "stinker" and s.loadout.stat("body", "gas_immune", 0.0) <= 0.0 and g.stash.count("ammo") > 0:
+		if _fight.type == "stinker" and s.loadout.stat("body", "gas_immune", 0.0) <= 0.0 and s.has_ammo("gun"):
 			# Never melee the stinker: back off and shoot.
 			s.set_weapon("gun")
 			s.want_attack = to.length() <= s.weapon_stat("range", "gun", 15.0) * 0.8
@@ -62,7 +62,7 @@ func update(s: Survivor, delta: float) -> void:
 		if to.length() <= reach:
 			s.set_weapon("melee")
 			s.want_attack = true
-		elif _may_shoot(g) and to.length() <= s.weapon_stat("range", "gun", 15.0) * 0.7:
+		elif _may_shoot(s) and to.length() <= s.weapon_stat("range", "gun", 15.0) * 0.7:
 			s.set_weapon("gun")
 			s.want_attack = true
 		elif _may_leave_to_fight(g, s):
@@ -103,8 +103,8 @@ func _decide(s: Survivor) -> void:
 	var z := _nearest_zombie(s)
 	if z:
 		var d := s.plane_pos().distance_to(z.plane_pos())
-		var engage := s.weapon_stat("range", "gun", 15.0) * 0.6 if _may_shoot(g) else 4.5
-		if z.type == "stinker" and g.stash.count("ammo") > 0:
+		var engage := s.weapon_stat("range", "gun", 15.0) * 0.6 if _may_shoot(s) else 4.5
+		if z.type == "stinker" and s.has_ammo("gun"):
 			engage = s.weapon_stat("range", "gun", 15.0) * 0.8
 		if d <= engage:
 			_fight = z
@@ -180,15 +180,26 @@ func _is_crafter(s: Survivor) -> bool:
 	return best == s
 
 
-## Recipe the crafter bot should make now, or "" for none. Priority: a trap
-## while an opening has room, planks when low, a pipe someone can use,
-## bandages when meds are low, ammo when low.
+## Recipe the crafter bot should make now, or "" for none. Priority: a nail
+## trap while an opening has room, planks when low, an adrenaline shot when
+## the team has none, barbed wire, a cheap melee weapon someone can use,
+## bolts for a crossbow, bandages when meds are low, ammo when low. Bots leave
+## the big projects (전기톱, 화염방사기, 투척물) to the player.
 func pick_recipe(s: Survivor) -> String:
 	var g := s.game
 	var wants: Array[String] = ["trap"]
 	if g.stash.count("planks") < 4:
 		wants.append("plate")
-	wants.append("pipe")
+	if g.stash.count("adrenaline") == 0 and g.stash.count("med") >= 4:
+		wants.append("adrenaline")
+	wants.append("wire")
+	wants.append_array(["pipe", "nail_bat", "spear"])
+	var crossbows := 0
+	for o in g.survivors:
+		if o.loadout.gun == "crossbow":
+			crossbows += 1
+	if crossbows > 0 and g.stash.count("bolts") < 6 * crossbows:
+		wants.append("bolts")
 	if g.stash.count("med") < 3:
 		wants.append("bandage")
 	if g.stash.count("ammo") < 20:
@@ -216,12 +227,22 @@ func _nurse(s: Survivor) -> Survivor:
 	return null
 
 
-## Bots save ammo for the night: in daylight they shoot only above the reserve.
-func _may_shoot(g: Game) -> bool:
-	var ammo := g.stash.count("ammo")
+## Bots save bullets for the night: in daylight they shoot only above the
+## reserve, and not with a loud gun while the noise meter is filling up.
+## Other ammo (화살, 기름) is used whenever there is some.
+func _may_shoot(s: Survivor) -> bool:
+	var g := s.game
+	var item := s.loadout.ammo_of("gun")
+	if not s.has_ammo("gun"):
+		return false
 	if g.cycle.phase == DayNightCycle.Phase.NIGHT:
-		return ammo > 0
-	return ammo > g.balance.i("bots.day_ammo_reserve", 10)
+		return true
+	# By day a loud gun is put away once the noise meter is getting full.
+	if s.loadout.stat("gun", "noise", 0.0) >= 1.0 and g.noise.ratio() >= g.balance.f("bots.day_noise_limit", 0.6):
+		return false
+	if item != "ammo":
+		return true
+	return g.stash.count("ammo") > g.balance.i("bots.day_ammo_reserve", 10)
 
 
 func _nearest_downed(s: Survivor) -> Survivor:

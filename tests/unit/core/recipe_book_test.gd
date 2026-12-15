@@ -60,3 +60,40 @@ func test_trap_recipe_consumes_cost_only() -> void:
 
 func test_unknown_recipe_cannot_be_crafted() -> void:
 	assert_bool(RecipeBook.from_defs(DEFS).can_craft(_stash(9, 9, 9), "rocket")).is_false()
+
+
+## Every recipe in the real balance file uses known items, makes something
+## and names a real weapon, armour or trap kind.
+func test_balance_file_recipes_are_complete() -> void:
+	var bal := Balance.load_file()
+	var book := RecipeBook.from_defs(bal.dict("recipes"))
+	assert_int(book.order.size()).is_greater_equal(15)
+	for id in book.order:
+		var r := book.get_recipe(id)
+		for item in book.cost(id):
+			assert_bool(TeamStash.ITEMS.has(item)).override_failure_message("%s cost %s" % [id, item]).is_true()
+		for item in r.get("makes", {}):
+			assert_bool(TeamStash.ITEMS.has(item)).override_failure_message("%s makes %s" % [id, item]).is_true()
+		var wid := str(r.get("weapon", ""))
+		if wid != "":
+			var known := bal.dict("weapons").has(wid) or bal.dict("armor").has(wid)
+			assert_bool(known).override_failure_message("%s weapon %s" % [id, wid]).is_true()
+		if r.has("trap"):
+			assert_bool(bal.dict("traps").has(str(r["trap"]))).override_failure_message(id).is_true()
+		var does_something := r.has("makes") or wid != "" or r.has("trap")
+		assert_bool(does_something).override_failure_message(id).is_true()
+
+
+func test_balance_file_has_many_weapons_with_noise() -> void:
+	var w := Balance.load_file().dict("weapons")
+	var melee := 0
+	var guns := 0
+	for id in w:
+		var d: Dictionary = w[id]
+		assert_bool(d.has("noise")).override_failure_message(id).is_true()
+		if d["slot"] == "melee":
+			melee += 1
+		else:
+			guns += 1
+	assert_int(melee).is_greater_equal(7)
+	assert_int(guns).is_greater_equal(6)

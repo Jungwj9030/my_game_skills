@@ -18,7 +18,8 @@
     "repair_seconds": 1.2,
     "food_hunger": 45.0,
     "med_heal": 50.0,
-    "interact_range": 1.5
+    "interact_range": 1.5,
+    "adrenaline_seconds": 3.0
   },
   "weapons": {
     "bat": {
@@ -29,7 +30,60 @@
       "range": 1.625,
       "arc_degrees": 110.0,
       "cooldown": 0.45,
-      "color": "c9a26b"
+      "color": "c9a26b",
+      "noise": 0.0,
+      "desc": "기본 근접 무기. 조용하다"
+    },
+    "spear": {
+      "name": "죽창",
+      "slot": "melee",
+      "tier": 2,
+      "damage": 40.0,
+      "range": 2.7,
+      "arc_degrees": 40.0,
+      "cooldown": 0.55,
+      "color": "b9a060",
+      "noise": 0.0,
+      "model": [
+        0.6,
+        1.6,
+        0.6
+      ],
+      "desc": "멀리서 찌른다. 좁게 맞는다. 조용하다"
+    },
+    "nail_bat": {
+      "name": "못 박은 방망이",
+      "slot": "melee",
+      "tier": 2,
+      "damage": 52.0,
+      "range": 1.65,
+      "arc_degrees": 110.0,
+      "cooldown": 0.5,
+      "color": "a8804e",
+      "noise": 0.0,
+      "model": [
+        1.4,
+        1.0,
+        1.4
+      ],
+      "desc": "방망이보다 아프다. 조용하다"
+    },
+    "crowbar": {
+      "name": "빠루",
+      "slot": "melee",
+      "tier": 2,
+      "damage": 44.0,
+      "range": 1.7,
+      "arc_degrees": 100.0,
+      "cooldown": 0.4,
+      "color": "8a3030",
+      "noise": 0.0,
+      "model": [
+        0.9,
+        1.0,
+        0.9
+      ],
+      "desc": "빠르게 휘두른다. 조용하다"
     },
     "pipe": {
       "name": "쇠파이프",
@@ -39,7 +93,9 @@
       "range": 1.812,
       "arc_degrees": 105.0,
       "cooldown": 0.5,
-      "color": "9aa3ad"
+      "color": "9aa3ad",
+      "noise": 0.0,
+      "desc": "튼튼한 근접 무기. 조용하다"
     },
     "axe": {
       "name": "소방도끼",
@@ -49,7 +105,53 @@
       "range": 1.938,
       "arc_degrees": 130.0,
       "cooldown": 0.72,
-      "color": "d0402a"
+      "color": "d0402a",
+      "noise": 0.0,
+      "desc": "한 방이 크다. 조용하다",
+      "model": [
+        1.8,
+        1.1,
+        1.8
+      ]
+    },
+    "sledge": {
+      "name": "오함마",
+      "slot": "melee",
+      "tier": 3,
+      "damage": 110.0,
+      "range": 1.9,
+      "arc_degrees": 150.0,
+      "cooldown": 1.05,
+      "color": "5a5e66",
+      "noise": 0.3,
+      "noise_radius": 6.0,
+      "model": [
+        2.2,
+        1.15,
+        2.2
+      ],
+      "desc": "느리지만 주변을 쓸어버린다"
+    },
+    "chainsaw": {
+      "name": "전기톱",
+      "slot": "melee",
+      "tier": 4,
+      "damage": 26.0,
+      "range": 1.75,
+      "arc_degrees": 80.0,
+      "cooldown": 0.12,
+      "color": "e07a20",
+      "ammo": "fuel",
+      "uses_per_ammo": 30,
+      "out_of_ammo_damage": 0.25,
+      "noise": 0.9,
+      "noise_radius": 16.0,
+      "model": [
+        2.4,
+        1.0,
+        1.6
+      ],
+      "desc": "엄청 빨리 썬다. 기름을 먹고 아주 시끄럽다"
     },
     "pistol": {
       "name": "권총",
@@ -59,7 +161,48 @@
       "range": 16.25,
       "cooldown": 0.32,
       "pellets": 1,
-      "spread_degrees": 0.0
+      "spread_degrees": 0.0,
+      "noise": 3.0,
+      "noise_radius": 18.0,
+      "desc": "기본 총. 탄약, 시끄럽다"
+    },
+    "pipe_gun": {
+      "name": "사제 산탄총",
+      "slot": "gun",
+      "tier": 1,
+      "damage": 15.0,
+      "range": 7.0,
+      "cooldown": 1.1,
+      "pellets": 4,
+      "spread_degrees": 34.0,
+      "noise": 4.5,
+      "noise_radius": 22.0,
+      "model": [
+        1.2,
+        1.8,
+        1.2
+      ],
+      "desc": "가까이서 여러 마리. 탄약, 시끄럽다"
+    },
+    "crossbow": {
+      "name": "석궁",
+      "slot": "gun",
+      "tier": 2,
+      "damage": 70.0,
+      "range": 18.0,
+      "cooldown": 1.2,
+      "pellets": 1,
+      "spread_degrees": 0.0,
+      "pierce": 2,
+      "ammo": "bolts",
+      "noise": 0.3,
+      "noise_radius": 3.0,
+      "model": [
+        2.0,
+        1.6,
+        1.0
+      ],
+      "desc": "화살을 쓴다. 두 마리를 꿰뚫고 거의 소리가 없다"
     },
     "shotgun": {
       "name": "산탄총",
@@ -69,7 +212,33 @@
       "range": 10.312,
       "cooldown": 0.95,
       "pellets": 6,
-      "spread_degrees": 26.0
+      "spread_degrees": 26.0,
+      "noise": 5.0,
+      "noise_radius": 24.0,
+      "model": [
+        1,
+        2.2,
+        1
+      ],
+      "desc": "가까이서 강하다. 아주 시끄럽다"
+    },
+    "smg": {
+      "name": "기관단총",
+      "slot": "gun",
+      "tier": 3,
+      "damage": 20.0,
+      "range": 13.0,
+      "cooldown": 0.09,
+      "pellets": 1,
+      "spread_degrees": 7.0,
+      "noise": 1.6,
+      "noise_radius": 20.0,
+      "model": [
+        1.2,
+        2.0,
+        1.2
+      ],
+      "desc": "탄을 쏟아붓는다. 탄약을 빨리 먹고 시끄럽다"
     },
     "rifle": {
       "name": "소총",
@@ -79,7 +248,35 @@
       "range": 19.0,
       "cooldown": 0.16,
       "pellets": 1,
-      "spread_degrees": 0.0
+      "spread_degrees": 0.0,
+      "noise": 3.0,
+      "noise_radius": 26.0,
+      "model": [
+        1.1,
+        2.8,
+        1.1
+      ],
+      "desc": "멀리, 빠르게. 아주 멀리까지 들린다"
+    },
+    "flamethrower": {
+      "name": "화염방사기",
+      "slot": "gun",
+      "tier": 3,
+      "damage": 10.0,
+      "range": 5.0,
+      "cooldown": 0.1,
+      "pellets": 1,
+      "cone_degrees": 50.0,
+      "ammo": "fuel",
+      "uses_per_ammo": 8,
+      "noise": 0.5,
+      "noise_radius": 10.0,
+      "model": [
+        1.6,
+        2.4,
+        1.6
+      ],
+      "desc": "앞쪽을 모두 태운다. 기름을 먹는다"
     }
   },
   "start_stash": {
@@ -89,7 +286,13 @@
     "ammo": 10,
     "scrap": 1,
     "cloth": 1,
-    "antidote": 0
+    "antidote": 0,
+    "bolts": 0,
+    "parts": 0,
+    "fuel": 0,
+    "molotov": 0,
+    "decoy": 0,
+    "adrenaline": 0
   },
   "barricade": {
     "hp_per_plank": 60.0,
@@ -103,7 +306,8 @@
         "planks": 1,
         "ammo": 1,
         "med": 1,
-        "cloth": 1
+        "cloth": 1,
+        "fuel": 1
       },
       "pharmacy": {
         "med": 6,
@@ -118,33 +322,41 @@
         "ammo": 2,
         "med": 1,
         "cloth": 2,
-        "scrap": 1
+        "scrap": 1,
+        "parts": 1,
+        "fuel": 1
       },
       "car": {
         "ammo": 4,
         "planks": 1,
         "food": 1,
-        "scrap": 4
+        "scrap": 4,
+        "fuel": 3,
+        "parts": 2
       },
       "mart": {
         "food": 7,
         "cloth": 2,
         "planks": 1,
         "med": 1,
-        "ammo": 2
+        "ammo": 2,
+        "fuel": 1,
+        "parts": 1
       },
       "hospital": {
         "med": 7,
         "antidote": 3,
         "cloth": 3,
-        "food": 1
+        "food": 1,
+        "parts": 1
       },
       "police": {
         "ammo": 9,
         "med": 1,
         "planks": 1,
         "scrap": 2,
-        "food": 1
+        "food": 1,
+        "parts": 2
       },
       "fire": {
         "planks": 3,
@@ -153,7 +365,9 @@
         "scrap": 2,
         "food": 1,
         "antidote": 1,
-        "ammo": 1
+        "ammo": 1,
+        "fuel": 2,
+        "parts": 1
       }
     },
     "searches_per_spot": 3,
@@ -161,18 +375,21 @@
     "weapon_chance": 0.07,
     "weapon_pools": {
       "convenience": [
-        "pipe"
+        "pipe",
+        "crowbar"
       ],
       "pharmacy": [
         "pipe"
       ],
       "apartment": [
         "pipe",
-        "axe"
+        "axe",
+        "crowbar"
       ],
       "car": [
         "shotgun",
-        "pipe"
+        "pipe",
+        "crowbar"
       ],
       "mart": [
         "pipe"
@@ -193,14 +410,16 @@
         "items": {
           "vest": 3,
           "shotgun": 3,
-          "rifle": 1
+          "rifle": 1,
+          "smg": 1
         }
       },
       "fire": {
         "chance": 0.2,
         "items": {
           "firesuit": 3,
-          "axe": 3
+          "axe": 3,
+          "sledge": 2
         }
       },
       "mart": {
@@ -315,7 +534,8 @@
     "ping_follow_seconds": 12.0,
     "day_ammo_reserve": 10,
     "craft_after_day_progress": 0.6,
-    "gas_keep_distance": 4.5
+    "gas_keep_distance": 4.5,
+    "day_noise_limit": 0.6
   },
   "opening_zombies": 3,
   "day_zombie_cluster_ratio": 0.7,
@@ -329,7 +549,9 @@
       "planks": 4,
       "med": 2,
       "food": 2,
-      "scrap": 2
+      "scrap": 2,
+      "parts": 1,
+      "fuel": 1
     },
     "weapon": "shotgun",
     "weapon_chance": 0.4
@@ -471,7 +693,8 @@
     "start": "[재난문자] 행정안전부: 서울 전역 감염자 급속 확산. 가까운 건물로 대피하고 출입문을 막으십시오.",
     "supply": "[재난문자] 국군 보급품 투하. 지도에 표시된 곳에서 회수 바랍니다. 감염자 접근 주의.",
     "dusk": "[재난문자] 일몰 임박. 야간 감염자 활동 증가. 외출을 삼가십시오.",
-    "infected": "감염됐다! 해독제(R)를 먹거나 간호사에게 치료받아라"
+    "infected": "감염됐다! 해독제(R)를 먹거나 간호사에게 치료받아라",
+    "noise": "총소리를 듣고 좀비 무리가 몰려온다!"
   },
   "professions": {
     "nurse": {
@@ -509,29 +732,47 @@
   "recipes": {
     "bandage": {
       "name": "붕대",
+      "group": "보급",
       "cost": {
         "cloth": 2
       },
       "makes": {
         "med": 1
       },
-      "seconds": 2.0,
       "bonus_by": {
         "nurse": 1
-      }
+      },
+      "seconds": 2.0,
+      "desc": "약 1개 (간호사는 2개)"
     },
     "plate": {
       "name": "철판 덧대기",
+      "group": "보급",
       "cost": {
         "scrap": 2
       },
       "makes": {
         "planks": 1
       },
-      "seconds": 2.5
+      "seconds": 2.5,
+      "desc": "판자 1개 대신 쓸 철판"
+    },
+    "adrenaline": {
+      "name": "아드레날린 주사",
+      "group": "보급",
+      "cost": {
+        "med": 2,
+        "parts": 1
+      },
+      "makes": {
+        "adrenaline": 1
+      },
+      "seconds": 3.0,
+      "desc": "쓰러지면 자동으로 놓아 혼자 일어난다"
     },
     "shells": {
       "name": "사제 탄약",
+      "group": "탄약",
       "cost": {
         "scrap": 3,
         "cloth": 1
@@ -539,34 +780,192 @@
       "makes": {
         "ammo": 3
       },
-      "seconds": 2.5
+      "seconds": 2.5,
+      "desc": "총알 3발"
+    },
+    "bolts": {
+      "name": "화살 묶음",
+      "group": "탄약",
+      "cost": {
+        "planks": 1,
+        "scrap": 1
+      },
+      "makes": {
+        "bolts": 5
+      },
+      "seconds": 2.0,
+      "desc": "석궁 화살 5개"
     },
     "trap": {
       "name": "못 함정",
+      "group": "함정·투척",
       "cost": {
         "scrap": 2,
         "planks": 1
       },
-      "trap": true,
-      "seconds": 3.0
+      "trap": "nail",
+      "seconds": 3.0,
+      "desc": "문·창문 밖에 깔아 다치게 하고 느리게"
+    },
+    "wire": {
+      "name": "철조망",
+      "group": "함정·투척",
+      "cost": {
+        "scrap": 3,
+        "cloth": 1
+      },
+      "trap": "wire",
+      "seconds": 3.0,
+      "desc": "많이 버티고 아주 느리게, 피해는 적게"
+    },
+    "molotov": {
+      "name": "화염병",
+      "group": "함정·투척",
+      "cost": {
+        "fuel": 1,
+        "cloth": 1
+      },
+      "makes": {
+        "molotov": 1
+      },
+      "seconds": 2.0,
+      "desc": "V로 던진다. 바닥이 불탄다(우리도 뜨겁다)"
+    },
+    "decoy": {
+      "name": "폭죽 미끼",
+      "group": "함정·투척",
+      "cost": {
+        "parts": 1,
+        "cloth": 1
+      },
+      "makes": {
+        "decoy": 2
+      },
+      "seconds": 2.0,
+      "desc": "T로 던진다. 좀비를 그쪽으로 끈다"
+    },
+    "spear": {
+      "name": "죽창",
+      "group": "근접 무기",
+      "cost": {
+        "planks": 2,
+        "scrap": 1
+      },
+      "weapon": "spear",
+      "seconds": 2.5,
+      "desc": ""
+    },
+    "nail_bat": {
+      "name": "못 박은 방망이",
+      "group": "근접 무기",
+      "cost": {
+        "planks": 1,
+        "scrap": 2
+      },
+      "weapon": "nail_bat",
+      "seconds": 2.5,
+      "desc": ""
     },
     "pipe": {
       "name": "쇠파이프",
+      "group": "근접 무기",
       "cost": {
         "scrap": 4
       },
       "weapon": "pipe",
-      "seconds": 3.0
+      "seconds": 3.0,
+      "desc": ""
+    },
+    "sledge": {
+      "name": "오함마",
+      "group": "근접 무기",
+      "cost": {
+        "scrap": 6,
+        "planks": 1
+      },
+      "weapon": "sledge",
+      "seconds": 4.0,
+      "desc": ""
+    },
+    "chainsaw": {
+      "name": "전기톱",
+      "group": "근접 무기",
+      "cost": {
+        "parts": 3,
+        "fuel": 2,
+        "scrap": 3
+      },
+      "weapon": "chainsaw",
+      "seconds": 5.0,
+      "desc": ""
+    },
+    "pipe_gun": {
+      "name": "사제 산탄총",
+      "group": "총",
+      "cost": {
+        "scrap": 3,
+        "parts": 2
+      },
+      "weapon": "pipe_gun",
+      "seconds": 4.0,
+      "desc": ""
+    },
+    "crossbow": {
+      "name": "석궁",
+      "group": "총",
+      "cost": {
+        "planks": 2,
+        "parts": 1,
+        "cloth": 1
+      },
+      "weapon": "crossbow",
+      "seconds": 4.0,
+      "desc": ""
+    },
+    "flamethrower": {
+      "name": "화염방사기",
+      "group": "총",
+      "cost": {
+        "parts": 3,
+        "fuel": 3,
+        "scrap": 2
+      },
+      "weapon": "flamethrower",
+      "seconds": 5.0,
+      "desc": ""
+    },
+    "padded": {
+      "name": "잡지 갑옷",
+      "group": "방어구",
+      "cost": {
+        "cloth": 3,
+        "scrap": 1
+      },
+      "weapon": "padded",
+      "seconds": 3.0,
+      "desc": ""
     }
   },
   "traps": {
-    "damage": 18.0,
-    "hit_interval": 0.6,
-    "slow": 0.45,
-    "radius": 1.1,
-    "uses": 6,
-    "max_per_opening": 1,
-    "distance": 1.6
+    "_note": "함정 종류별 수치. 문·창문 하나에 max_per_opening개까지.",
+    "max_per_opening": 2,
+    "distance": 1.6,
+    "nail": {
+      "name": "못 함정",
+      "damage": 18.0,
+      "hit_interval": 0.6,
+      "slow": 0.45,
+      "radius": 1.1,
+      "uses": 6
+    },
+    "wire": {
+      "name": "철조망",
+      "damage": 5.0,
+      "hit_interval": 0.5,
+      "slow": 0.22,
+      "radius": 1.4,
+      "uses": 16
+    }
   },
   "infection": {
     "_note": "HP가 below_hp_ratio 미만일 때 좀비에게 맞으면 chance 확률로 감염. 감염되면 초당 hp_per_second씩 HP가 빠지고, ramp_seconds에 걸쳐 이동 속도가 speed_min배까지 느려짐. 해독제(antidote) 또는 간호사가 쓴 일반 약으로 치료.",
@@ -585,7 +984,8 @@
       "damage_taken": 0.85,
       "infect_mul": 0.6,
       "gas_immune": true,
-      "color": "c8a050"
+      "color": "c8a050",
+      "desc": "받는 피해 0.85배, 악취 가스 무시"
     },
     "vest": {
       "name": "방탄복",
@@ -594,7 +994,18 @@
       "damage_taken": 0.6,
       "infect_mul": 0.5,
       "gas_immune": false,
-      "color": "2c3540"
+      "color": "2c3540",
+      "desc": "받는 피해 0.6배"
+    },
+    "padded": {
+      "name": "잡지 갑옷",
+      "slot": "body",
+      "tier": 1,
+      "damage_taken": 0.85,
+      "infect_mul": 0.75,
+      "gas_immune": false,
+      "color": "7a8090",
+      "desc": "받는 피해 0.85배, 감염 덜 됨"
     }
   },
   "day_specials": [
@@ -641,6 +1052,75 @@
       "chance": 0.3,
       "items": {
         "cloth": 1
+      }
+    },
+    "construction": {
+      "chance": 0.35,
+      "items": {
+        "parts": 1
+      }
+    }
+  },
+  "throwables": {
+    "_note": "투척물. 던지는 거리 range, 날아가는 시간 flight_seconds.",
+    "range": 11.0,
+    "flight_seconds": 0.55,
+    "molotov": {
+      "name": "화염병",
+      "radius": 2.4,
+      "seconds": 6.0,
+      "zombie_dps": 38.0,
+      "survivor_dps": 10.0,
+      "noise": 2.0,
+      "noise_radius": 12.0
+    },
+    "decoy": {
+      "name": "폭죽 미끼",
+      "seconds": 8.0,
+      "lure_radius": 22.0,
+      "noise": 0.0
+    }
+  },
+  "noise": {
+    "_note": "총·전기톱을 쓸 때마다 소음이 쌓이고 초당 decay_per_second씩 줄어든다. threshold에 닿으면 소리를 들은 좀비 무리(horde_size, 인원 수 배수 적용)가 몰려온다. 밤에는 night_horde_mul배.",
+    "threshold": 25.0,
+    "decay_per_second": 0.9,
+    "horde_size": 6,
+    "night_horde_mul": 0.5,
+    "horde_runner_ratio": 0.25
+  },
+  "team_scaling": {
+    "_note": "참가 인원(사람+봇)별 난이도. zombies=좀비 수 배수, zombie_hp=좀비 체력 배수, zombie_damage=좀비 공격 배수, kill_goals=처치 목표 배수, start_bonus=시작 보급 추가.",
+    "by_size": {
+      "1": {
+        "zombies": 0.55,
+        "zombie_hp": 0.9,
+        "zombie_damage": 1.0,
+        "kill_goals": 0.5,
+        "start_bonus": {
+          "adrenaline": 1
+        }
+      },
+      "2": {
+        "zombies": 0.7,
+        "zombie_hp": 0.95,
+        "zombie_damage": 1.0,
+        "kill_goals": 0.7,
+        "start_bonus": {
+          "adrenaline": 1
+        }
+      },
+      "3": {
+        "zombies": 0.85,
+        "zombie_hp": 1.0,
+        "zombie_damage": 1.0,
+        "kill_goals": 0.85
+      },
+      "4": {
+        "zombies": 1.0,
+        "zombie_hp": 1.0,
+        "zombie_damage": 1.0,
+        "kill_goals": 1.0
       }
     }
   }

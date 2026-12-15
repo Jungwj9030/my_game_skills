@@ -58,6 +58,28 @@ func offer(id: String) -> bool:
 	return true
 
 
+## Equips [param id] whatever its tier (a weapon the player chose to craft).
+## Returns false when [param id] is unknown or already equipped.
+func equip(id: String) -> bool:
+	var slot := slot_of(id)
+	if slot == "" or in_slot(slot) == id:
+		return false
+	match slot:
+		"melee": melee = id
+		"gun": gun = id
+		"body": body = id
+	return true
+
+
+## Item id of the ammo the weapon in [param slot] uses ("" for none). Guns use
+## "ammo" unless their stats name another item (석궁 → "bolts").
+func ammo_of(slot: String) -> String:
+	var d: Dictionary = weapons.get(in_slot(slot), {})
+	if d.has("ammo"):
+		return str(d["ammo"])
+	return "ammo" if slot == "gun" else ""
+
+
 ## Stat [param key] of the weapon in [param slot], or [param fallback].
 func stat(slot: String, key: String, fallback: float = 0.0) -> float:
 	return float((weapons.get(in_slot(slot), {}) as Dictionary).get(key, fallback))
