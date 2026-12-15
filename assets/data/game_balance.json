@@ -1284,7 +1284,12 @@
         "rain": true,
         "fog": 1.0,
         "ground": "5a5e64",
-        "intro": "[재난문자] 행정안전부: 서울 전역 감염자 급속 확산. 남쪽 항구에서 피난선이 출발합니다. 남쪽으로 이동하십시오."
+        "intro": "[재난문자] 행정안전부: 서울 전역 감염자 급속 확산. 남쪽 항구에서 피난선이 출발합니다. 남쪽으로 이동하십시오.",
+        "weather": {
+          "clear": 2,
+          "rain": 2,
+          "fog": 1
+        }
       },
       {
         "id": "pyeongtaek",
@@ -1297,7 +1302,12 @@
         "rain": false,
         "fog": 1.8,
         "ground": "6a6656",
-        "intro": "[재난문자] 경부고속도로 평택 구간 통제. 휴게소에 고립된 시민은 3일간 버티십시오."
+        "intro": "[재난문자] 경부고속도로 평택 구간 통제. 휴게소에 고립된 시민은 3일간 버티십시오.",
+        "weather": {
+          "clear": 2,
+          "rain": 1,
+          "fog": 2
+        }
       },
       {
         "id": "busan",
@@ -1310,7 +1320,12 @@
         "rain": true,
         "fog": 1.3,
         "ground": "4e5660",
-        "intro": "[재난문자] 부산항 피난선이 3일 뒤 출항합니다. 부두를 지키며 기다리십시오."
+        "intro": "[재난문자] 부산항 피난선이 3일 뒤 출항합니다. 부두를 지키며 기다리십시오.",
+        "weather": {
+          "clear": 1,
+          "rain": 3,
+          "fog": 1
+        }
       }
     ]
   },
@@ -1599,5 +1614,226 @@
     "_note": "무기 등급·레벨이 생긴 뒤 좀비를 맞추는 손잡이. zombie_hp = 모든 좀비 체력 배수. per_level = 내 캐릭터 레벨이 1 오를 때마다 좀비 체력·보스 체력에 더하는 비율(Lv10이면 +9×값). 성장한 느낌은 남기되 너무 쉬워지지 않게.",
     "zombie_hp": 1.06,
     "zombie_hp_per_level": 0.008
-  }
+  },
+  "stealth": {
+    "_note": "밤의 '내 소음' 게이지(0~1). 밤 좀비는 빠르고 세지만 알아챈 사람만 쫓는다. 가만히 있으면 초당 still_drain만큼 줄고, 걷기(Ctrl)·보통 이동·달리기는 초당 *_fill만큼 찬다. contact_radius 안에 좀비가 있으면 한 마리당 초당 contact_fill씩 매우 빨리 찬다. 근접 공격은 attack_fill, 총·전기톱은 소음 반경/loud_radius만큼 한 번에 찬다. 가득 차면 '들킴': reveal_radius 안 좀비가 쫓아오고 머리에 느낌표. hide_below까지 줄면 다시 숨은 상태. 쫓던 좀비는 숨은 사람과 lose_radius보다 멀어지면 놓친다. 건물 안(바리케이드 은신처)에 있으면 밤 무리는 그대로 몰려온다. day_walk_sight_mul = 낮에 걸으면 좀비 시야 배수.",
+    "still_drain_per_second": 0.3,
+    "walk_fill_per_second": 0.045,
+    "move_fill_per_second": 0.2,
+    "sprint_fill_per_second": 0.75,
+    "contact_fill_per_second": 1.6,
+    "contact_radius": 1.6,
+    "attack_fill": 0.12,
+    "loud_radius": 12.0,
+    "hide_below": 0.45,
+    "reveal_radius": 13.0,
+    "lose_radius": 7.0,
+    "walk_mul": 0.45,
+    "day_walk_sight_mul": 0.6,
+    "ghost_outdoor_seconds": 20.0
+  },
+  "day_night": {
+    "_note": "낮엔 좀비가 약하고 밤엔 빠르고 세다. speed·damage 배수(보스는 제외).",
+    "day": {
+      "speed": 0.85,
+      "damage": 0.85
+    },
+    "night": {
+      "speed": 1.2,
+      "damage": 1.15
+    }
+  },
+  "weather": {
+    "_note": "아침마다 지역별 weights로 오늘 날씨를 뽑는다(그날 낮과 밤에 적용). sight_mul = 낮 좀비 시야 배수, fill_mul = 밤 '내 소음'이 차는 속도 배수, fog = 안개 짙기 배수, rain = 비 내림.",
+    "kinds": {
+      "clear": {
+        "name": "맑음",
+        "note": "시야가 탁 트였다",
+        "fog": 1.0
+      },
+      "rain": {
+        "name": "폭우",
+        "note": "빗소리에 발소리가 묻힌다",
+        "rain": true,
+        "fill_mul": 0.7,
+        "sight_mul": 0.85,
+        "fog": 1.6
+      },
+      "fog": {
+        "name": "짙은 안개",
+        "note": "좀비도 멀리 못 본다",
+        "fog": 3.2,
+        "sight_mul": 0.6
+      }
+    }
+  },
+  "codex": {
+    "_note": "좀비 도감 화면의 이름·설명·공략. 한 번도 잡지 못한 종류는 ???로 보인다.",
+    "zombies": [
+      {
+        "type": "normal",
+        "name": "걷는 좀비",
+        "desc": "가장 흔한 감염자. 느리지만 떼로 몰려온다.",
+        "tip": "야구방망이 두세 번이면 쓰러진다."
+      },
+      {
+        "type": "runner",
+        "name": "달리는 좀비",
+        "desc": "조깅하던 사람들. 빠르고 약하다.",
+        "tip": "멀리서 쏘거나, 구르기로 피하고 때려라."
+      },
+      {
+        "type": "brute",
+        "name": "덩치 좀비",
+        "desc": "공사장 인부·군인 출신. 바리케이드를 부수는 힘이 세다.",
+        "tip": "함정과 화염병으로 미리 깎아 두자."
+      },
+      {
+        "type": "screamer",
+        "name": "비명 좀비",
+        "desc": "소리를 질러 주변 좀비를 부른다.",
+        "tip": "보이면 먼저 잡아라."
+      },
+      {
+        "type": "stinker",
+        "name": "악취 좀비",
+        "desc": "주변에 독가스를 뿜는다.",
+        "tip": "멀리서 쏘거나 소방복을 입자."
+      },
+      {
+        "type": "boss",
+        "name": "거인",
+        "desc": "지역 마지막 밤의 대형 변이체. 한 명만 노린다.",
+        "tip": "표적이 아닌 사람이 등 뒤 혹을 쳐라(2배)."
+      }
+    ]
+  },
+  "achievements": [
+    {
+      "id": "first_blood",
+      "name": "첫 피",
+      "desc": "좀비 1마리 처치",
+      "stat": "kills",
+      "goal": 1
+    },
+    {
+      "id": "hundred",
+      "name": "백 마리",
+      "desc": "좀비 100마리 처치",
+      "stat": "kills",
+      "goal": 100
+    },
+    {
+      "id": "thousand",
+      "name": "천 마리",
+      "desc": "좀비 1000마리 처치",
+      "stat": "kills",
+      "goal": 1000
+    },
+    {
+      "id": "runner_hunter",
+      "name": "발 빠른 놈 잡이",
+      "desc": "달리는 좀비 25마리 처치",
+      "stat": "kills_runner",
+      "goal": 25
+    },
+    {
+      "id": "brute_hunter",
+      "name": "덩치 사냥꾼",
+      "desc": "덩치 좀비 10마리 처치",
+      "stat": "kills_brute",
+      "goal": 10
+    },
+    {
+      "id": "silence",
+      "name": "입 다물어",
+      "desc": "비명 좀비 10마리 처치",
+      "stat": "kills_screamer",
+      "goal": 10
+    },
+    {
+      "id": "gas_mask",
+      "name": "숨 참기",
+      "desc": "악취 좀비 10마리 처치",
+      "stat": "kills_stinker",
+      "goal": 10
+    },
+    {
+      "id": "giant_slayer",
+      "name": "거인 사냥꾼",
+      "desc": "거인 쓰러뜨리기",
+      "stat": "bosses",
+      "goal": 1
+    },
+    {
+      "id": "first_night",
+      "name": "첫 밤",
+      "desc": "밤 1번 버티기",
+      "stat": "nights",
+      "goal": 1
+    },
+    {
+      "id": "leave_seoul",
+      "name": "서울 탈출",
+      "desc": "평택 휴게소 도착",
+      "stat": "best_region",
+      "goal": 2
+    },
+    {
+      "id": "busan",
+      "name": "부산항",
+      "desc": "부산항 도착",
+      "stat": "best_region",
+      "goal": 3
+    },
+    {
+      "id": "ghost",
+      "name": "그림자",
+      "desc": "밤에 밖을 20초 넘게, 안 들키고",
+      "stat": "ghost_nights",
+      "goal": 1
+    },
+    {
+      "id": "rescuer",
+      "name": "구조대",
+      "desc": "생존자 3명 구출",
+      "stat": "rescues",
+      "goal": 3
+    },
+    {
+      "id": "teamwork",
+      "name": "손발이 척척",
+      "desc": "핑 30번 보내기",
+      "stat": "pings",
+      "goal": 30
+    },
+    {
+      "id": "best_weapon",
+      "name": "최상급",
+      "desc": "최상 등급 무기 얻기",
+      "stat": "best_weapons",
+      "goal": 1
+    },
+    {
+      "id": "collector",
+      "name": "설계도 수집가",
+      "desc": "설계도 6장 모두 모으기",
+      "stat": "blueprints",
+      "goal": 6
+    },
+    {
+      "id": "veteran",
+      "name": "베테랑",
+      "desc": "레벨 5 달성",
+      "stat": "level",
+      "goal": 5
+    },
+    {
+      "id": "legend",
+      "name": "전설",
+      "desc": "레벨 10 달성",
+      "stat": "level",
+      "goal": 10
+    }
+  ]
 }

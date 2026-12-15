@@ -6,6 +6,9 @@ extends RefCounted
 var characters: Array[CharacterProfile] = []
 var last_id := ""
 var max_slots := 4
+## Zombie codex (도감): kills of each zombie type by every character ever,
+## kept even when a character is deleted.
+var codex: Dictionary = {}
 var _next := 1
 
 
@@ -17,6 +20,10 @@ static func from_dict(d: Dictionary) -> CharacterRoster:
 			r.characters.append(CharacterProfile.from_dict(c))
 	r.last_id = str(d.get("last_id", ""))
 	r._next = int(d.get("next", r.characters.size() + 1))
+	var cx: Variant = d.get("codex", {})
+	if cx is Dictionary:
+		for k in cx:
+			r.codex[str(k)] = int(cx[k])
 	return r
 
 
@@ -25,7 +32,13 @@ func to_dict() -> Dictionary:
 	var list: Array = []
 	for c in characters:
 		list.append(c.to_dict())
-	return {"version": 1, "characters": list, "last_id": last_id, "next": _next}
+	return {"version": 1, "characters": list, "last_id": last_id, "next": _next, "codex": codex.duplicate()}
+
+
+## Adds kills per zombie type ([param kills] = {type: count}) to the codex.
+func add_codex(kills: Dictionary) -> void:
+	for t in kills:
+		codex[str(t)] = int(codex.get(str(t), 0)) + int(kills[t])
 
 
 ## True when another character fits.

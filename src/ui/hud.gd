@@ -22,6 +22,8 @@ var _marker_t := 0.0
 var _marker_kill := false
 var _time := 0.0
 var _lag: Dictionary = {}
+## Character whose records the codex screen shows (index in the roster).
+var codex_char := 0
 
 
 func _ready() -> void:
@@ -60,8 +62,25 @@ func _unhandled_input(event: InputEvent) -> void:
 	if game == null or not game.in_menu():
 		return
 	var pick := -1
+	if game.codex_open:
+		if event is InputEventKey and event.pressed and not event.echo:
+			var ck := (event as InputEventKey).physical_keycode
+			if ck >= KEY_1 and ck <= KEY_4:
+				codex_char = ck - KEY_1
+			elif ck in [KEY_ESCAPE, KEY_C, KEY_TAB, KEY_K]:
+				game.codex_open = false
+			get_viewport().set_input_as_handled()
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		var k := (event as InputEventKey).physical_keycode
+		if (k == KEY_C or k == KEY_TAB or k == KEY_K) and game.choosing_character:
+			game.codex_open = true
+			codex_char = 0
+			var last := game.roster.find(game.roster.last_id)
+			if last:
+				codex_char = game.roster.characters.find(last)
+			get_viewport().set_input_as_handled()
+			return
 		if k >= KEY_1 and k <= KEY_5:
 			pick = k - KEY_1
 		elif k == KEY_M and game.choosing_team:
@@ -281,12 +300,19 @@ func _draw_hud() -> void:
 		_draw_alert(vs)
 	_draw_prompt(vs)
 	_draw_messages(vs)
+	if game.ping_time_left > 0.0:
+		var pk: Dictionary = Game.PINGS.get(game.ping_kind, {})
+		_draw_marker(vs, game.ping_pos, str(pk.get("text", "핑")), Color(str(pk.get("color", "5fd0ff"))))
+	_draw_stealth(vs)
+	_draw_ping_wheel()
 	_draw_crosshair()
 	if _paused:
 		_draw_pause(vs)
 	if _results:
 		_draw_results(vs)
-	if game.choosing_character:
+	if game.codex_open:
+		_draw_codex(vs)
+	elif game.choosing_character:
 		_draw_character_select(vs)
 	elif game.choosing_team:
 		_draw_team_select(vs)
@@ -304,6 +330,8 @@ func _draw_clock(vs: Vector2) -> void:
 	var place := str(game.region.get("name", ""))
 	if place != "":
 		place += " · "
+	if game.weather and game.weather.id != "clear":
+		place = game.weather.label() + " · " + place
 	if night:
 		clock = place + "%d번째 밤 · 새벽까지 %d:%02d" % [c.night_index, mm, ss]
 		col = Color("9db8ff")
@@ -403,7 +431,7 @@ func _draw_bottom_bar(vs: Vector2) -> void:
 	if lo.body != "":
 		_text(Vector2(sx + 2, r.position.y + 70), lo.display_name("body"), 13, Color("c8d0a0"))
 		sx += 70
-	_text(Vector2(sx + 4, r.position.y + 70), "Shift 달리기 · Space 구르기 · F 먹기 · H 약 · R 해독제 · T 폭죽 · V 화염병 · G 밤 계획 · Esc", 12, Color(1, 1, 1, 0.6))
+	_text(Vector2(sx + 4, r.position.y + 70), "Shift 달리기 · Ctrl 걷기 · Space 구르기 · F 먹기 · H 약 · R 해독제 · T 폭죽 · V 화염병 · G 밤 계획 · Esc", 12, Color(1, 1, 1, 0.6))
 	# Noise meter: fills with gunfire; full brings a horde.
 	var ratio := game.noise.ratio()
 	var nr := Rect2(r.position.x + 58, r.position.y - 20, 220, 10)
@@ -498,11 +526,12 @@ func _draw_crosshair() -> void:
 
 func _draw_pause(vs: Vector2) -> void:
 	_canvas.draw_rect(Rect2(Vector2.ZERO, vs), Color(0, 0, 0, 0.6))
-	var r := Rect2(vs.x * 0.5 - 300, vs.y * 0.2, 600, 380)
+	var r := Rect2(vs.x * 0.5 - 300, vs.y * 0.2, 600, 430)
 	_panel(r, Color(0, 0, 0, 0), 0.9)
 	_text(Vector2(r.position.x, r.position.y + 56), "일시정지", 36, Color.WHITE, r.size.x, HORIZONTAL_ALIGNMENT_CENTER)
 	var rows := [["WASD", "이동"], ["클릭", "공격 (마우스로 조준)"], ["E", "길게: 뒤지기 · 판자 막기 · 살리기 · 제작"],
-		["1 / 2", "근접 무기 / 총"], ["F / H / R", "먹기 / 약 / 해독제"], ["Q", "동료 부르기(핑)"], ["Shift / Space", "달리기(기력) / 구르기(잠깐 무적)"],
+		["1 / 2", "근접 무기 / 총"], ["F / H / R", "먹기 / 약 / 해독제"], ["Q / 휠 클릭", "핑 (휠 길게: 탄약·위험·도와줘·모여)"], ["Shift / Space", "달리기(기력) / 구르기(잠깐 무적)"],
+		["Ctrl", "걷기: 밤에 '내 소음'이 거의 안 참, 낮엔 덜 보임"],
 		["G", "밤 계획: 동료들이 내 건물로 모일지, 행복상가에 있을지"], ["Tab", "작업대 제작법 바꾸기"], ["Esc", "계속하기"]]
 	for k in rows.size():
 		var y := r.position.y + 100 + k * 25
@@ -695,6 +724,47 @@ func _draw_crate_arrow(vs: Vector2) -> void:
 	_draw_marker(vs, c.plane_pos(), "보급 상자", Color("ff8a70"))
 
 
+## Night "내 소음" meter over the player's head (outdoors only): fills while
+## moving (slowly when walking), drains when still, red "들킴!" once spotted.
+func _draw_stealth(_vs: Vector2) -> void:
+	var p := game.player
+	if not game.is_night() or p.stats.is_downed or game.ended or game.in_menu():
+		return
+	if game.world.shelter_at(p.plane_pos()) != null:
+		return
+	var sp := game.camera.unproject_position(p.global_position)
+	var st := p.stealth
+	var r := Rect2(sp + Vector2(-48, 44), Vector2(96, 10))
+	var col := Color("7dff8a") if st.level < 0.5 else (Color("ffd24a") if st.level < 0.85 else Color("ff4a3a"))
+	if st.spotted:
+		col = Color("ff4a3a") if int(Time.get_ticks_msec() / 180) % 2 == 0 else Color("ffb0a0")
+	_bar(r, st.level, col)
+	var tag := "들킴!" if st.spotted else ("걷는 중" if p.walking else ("내 소음" if st.level > 0.02 else "숨음"))
+	_text(r.position + Vector2(0, 28), tag, 14, col, r.size.x, HORIZONTAL_ALIGNMENT_CENTER)
+
+
+## The ping wheel while the middle mouse button is held: four options around
+## where it opened, the one under the mouse lit.
+func _draw_ping_wheel() -> void:
+	if not game.ping_wheel_open:
+		return
+	var c := game.ping_wheel_center
+	_canvas.draw_circle(c, 92, Color(0.04, 0.05, 0.08, 0.72))
+	_canvas.draw_arc(c, 92, 0, TAU, 48, Color(1, 1, 1, 0.25), 2.0)
+	_canvas.draw_circle(c, 20, Color(1, 1, 1, 0.12))
+	var dirs := [Vector2.UP, Vector2.RIGHT, Vector2.DOWN, Vector2.LEFT]
+	for k in 4:
+		var id: String = Game.WHEEL_ORDER[k]
+		var pk: Dictionary = Game.PINGS[id]
+		var col := Color(str(pk["color"]))
+		var lit: bool = game.ping_wheel_choice == id
+		var at: Vector2 = c + dirs[k] * 60.0
+		if lit:
+			_canvas.draw_circle(at, 30, Color(col, 0.35))
+		_canvas.draw_circle(at, 6, col)
+		_text(at + Vector2(-60, 26 if k != 0 else -12), str(pk["text"]), 17 if lit else 15, col if lit else Color(col, 0.75), 120, HORIZONTAL_ALIGNMENT_CENTER)
+
+
 ## Distance label over plane point [param at], or an arrow at the screen edge
 ## pointing to it when it is off screen.
 func _draw_marker(vs: Vector2, at: Vector2, label: String, col: Color) -> void:
@@ -800,6 +870,8 @@ func _draw_results(vs: Vector2) -> void:
 			for id in game.new_blueprints:
 				names.append(game.recipes.display_name(id))
 			news.append("새 설계도: " + ", ".join(names))
+		if not game.new_achievements.is_empty():
+			news.append("업적: " + ", ".join(game.new_achievements))
 		if not news.is_empty():
 			_text(Vector2(r.position.x + 40, xy + 34), " · ".join(news), 15, Color("ffd24a"), r.size.x - 80)
 	var ky := r.end.y - 22
@@ -905,9 +977,115 @@ func _draw_character_select(vs: Vector2) -> void:
 				12, Color("9fe08a"), w - 24)
 		if hover:
 			_text(r.position + Vector2(16, h - 12), "Delete: 지우기", 12, Color(1, 0.5, 0.45, 0.8))
-	var tip := "숫자 또는 클릭으로 고르기"
+	var tip := "숫자 또는 클릭으로 고르기 · C: 도감·기록·업적"
 	if roster.characters.is_empty():
 		tip = "처음이라면 '새 캐릭터'로 직업을 골라 시작하자"
 	_text(Vector2(0, y0 + h + 44), tip, 18, Color(1, 1, 1, 0.8), vs.x, HORIZONTAL_ALIGNMENT_CENTER)
 	_text(Vector2(0, y0 + h + 74), "온라인이 생기면 이 캐릭터를 데리고 다른 사람들과 만난다 (지금은 이 컴퓨터에 저장)", 14,
 		Color(1, 1, 1, 0.5), vs.x, HORIZONTAL_ALIGNMENT_CENTER)
+
+
+## Codex screen (C on the character menu): zombie codex for everyone, then
+## the chosen character's records and achievements.
+func _draw_codex(vs: Vector2) -> void:
+	_canvas.draw_rect(Rect2(Vector2.ZERO, vs), Color(0.02, 0.03, 0.05, 0.94))
+	_text(Vector2(0, 58), "도감 · 기록 · 업적", 32, Color.WHITE, vs.x, HORIZONTAL_ALIGNMENT_CENTER)
+	var bal := game.balance
+	var roster := game.roster
+	var top := 86.0
+	var bottom := vs.y - 60.0
+	var gap := 18.0
+	var col_w := (vs.x - 80.0 - gap * 2.0) / 3.0
+	# 1. Zombie codex.
+	var r1 := Rect2(40, top, col_w, bottom - top)
+	_panel(r1, Color("8fbf6a"), 0.85)
+	_text(r1.position + Vector2(20, 34), "좀비 도감", 21, Color("b8e08a"))
+	var kinds: Array = bal.get_value("codex.zombies", [])
+	var known := 0
+	for e in kinds:
+		known += 1 if int(roster.codex.get(str(e.get("type", "")), 0)) > 0 else 0
+	_text(r1.position + Vector2(20, 34), "%d / %d 종" % [known, kinds.size()], 15, Color(1, 1, 1, 0.6), r1.size.x - 40, HORIZONTAL_ALIGNMENT_RIGHT)
+	var row_h := minf((r1.size.y - 56.0) / maxf(kinds.size(), 1), 118.0)
+	for i in kinds.size():
+		var e: Dictionary = kinds[i]
+		var t := str(e.get("type", ""))
+		var n := int(roster.codex.get(t, 0))
+		var y := r1.position.y + 52 + i * row_h
+		var col := Color(str(bal.get_value("boss.color" if t == "boss" else "zombies.%s.color" % t, "6f8f66")))
+		var c := Vector2(r1.position.x + 42, y + 30)
+		_canvas.draw_circle(c, 22, col if n > 0 else Color(0.2, 0.22, 0.25))
+		_text(c + Vector2(-20, 8), "?" if n == 0 else "", 22, Color(1, 1, 1, 0.5), 40, HORIZONTAL_ALIGNMENT_CENTER)
+		var tx := r1.position.x + 78
+		var w := r1.size.x - 98
+		if n == 0:
+			_text(Vector2(tx, y + 26), "???", 19, Color(1, 1, 1, 0.45))
+			_text(Vector2(tx, y + 50), "아직 잡아 본 적 없는 좀비", 13, Color(1, 1, 1, 0.35), w)
+			continue
+		_text(Vector2(tx, y + 24), str(e.get("name", t)), 19, Color.WHITE)
+		_text(Vector2(tx, y + 24), "잡은 수 %d" % n, 14, Color("ffd24a"), w, HORIZONTAL_ALIGNMENT_RIGHT)
+		_text(Vector2(tx, y + 46), str(e.get("desc", "")), 13, Color(1, 1, 1, 0.75), w)
+		_text(Vector2(tx, y + 66), "공략: " + str(e.get("tip", "")), 13, Color("9fe08a"), w)
+	# 2. Records of the chosen character.
+	var r2 := Rect2(40 + col_w + gap, top, col_w, bottom - top)
+	_panel(r2, Color("5fd0ff"), 0.85)
+	_text(r2.position + Vector2(20, 34), "기록", 21, Color("8fe0ff"))
+	var prog := bal.dict("progression")
+	if roster.characters.is_empty():
+		_text(r2.position + Vector2(20, 80), "아직 캐릭터가 없다", 16, Color(1, 1, 1, 0.6))
+	else:
+		codex_char = clampi(codex_char, 0, roster.characters.size() - 1)
+		var ch := roster.characters[codex_char]
+		var tot := ch.totals(prog)
+		var p := Profession.from_defs(bal.dict("professions"), ch.profession)
+		_icon(ch.profession, r2.position + Vector2(40, 78), 26)
+		_text(r2.position + Vector2(66, 72), ch.name, 22, Color("f2d14b"))
+		_text(r2.position + Vector2(66, 94), "%s · Lv%d" % [p.display_name(), ch.level(prog)], 15, Color(1, 1, 1, 0.8))
+		if roster.characters.size() > 1:
+			_text(r2.position + Vector2(20, 72), "1~%d 바꾸기" % roster.characters.size(), 13, Color(1, 1, 1, 0.5), r2.size.x - 40, HORIZONTAL_ALIGNMENT_RIGHT)
+		var far := "-"
+		if ch.best_region > 0:
+			far = str(game.journey.regions[clampi(ch.best_region - 1, 0, game.journey.regions.size() - 1)].get("name", ""))
+		var rows := [
+			["좀비 처치", tot.get("kills", 0)], ["버틴 밤", tot.get("nights", 0)],
+			["한 여정 최다 밤", tot.get("best_run_nights", 0)], ["최고 도달", far],
+			["거인 처치", ch.bosses], ["구출한 생존자", tot.get("rescues", 0)],
+			["살린 동료", tot.get("revives", 0)], ["만든 물건", tot.get("crafted", 0)],
+			["보낸 핑", tot.get("pings", 0)], ["안 들킨 밤 (그림자)", tot.get("ghost_nights", 0)],
+			["최상 무기 획득", tot.get("best_weapons", 0)], ["판 · 쓰러짐", "%d · %d" % [ch.runs, ch.deaths]],
+		]
+		for k in rows.size():
+			var y := r2.position.y + 134 + k * 30
+			if k % 2 == 0:
+				_canvas.draw_rect(Rect2(r2.position.x + 12, y - 21, r2.size.x - 24, 30), Color(1, 1, 1, 0.03))
+			_text(Vector2(r2.position.x + 24, y), str(rows[k][0]), 15, Color(1, 1, 1, 0.75))
+			_text(Vector2(r2.position.x + 24, y), str(rows[k][1]), 17, Color.WHITE, r2.size.x - 48, HORIZONTAL_ALIGNMENT_RIGHT)
+		var ky := r2.position.y + 134 + rows.size() * 30 + 10
+		_text(Vector2(r2.position.x + 24, ky), "종류별 처치", 14, Color("8fe0ff"))
+		var parts: Array[String] = []
+		for e in kinds:
+			var t := str(e.get("type", ""))
+			parts.append("%s %d" % [str(e.get("name", t)).replace(" 좀비", ""), int(tot.get("kills_" + t, 0))])
+		_text(Vector2(r2.position.x + 24, ky + 24), " · ".join(parts), 13, Color(1, 1, 1, 0.7), r2.size.x - 48)
+		# 3. Achievements.
+		var r3 := Rect2(40 + (col_w + gap) * 2.0, top, col_w, bottom - top)
+		_panel(r3, Color("ffd24a"), 0.85)
+		var defs: Array = bal.get_value("achievements", [])
+		_text(r3.position + Vector2(20, 34), "업적", 21, Color("ffd24a"))
+		_text(r3.position + Vector2(20, 34), "%d / %d" % [ch.achievements.size(), defs.size()], 15, Color(1, 1, 1, 0.6), r3.size.x - 40, HORIZONTAL_ALIGNMENT_RIGHT)
+		var cw := (r3.size.x - 40) * 0.5 - 6
+		var chh := minf((r3.size.y - 56.0) / ceilf(defs.size() / 2.0), 74.0)
+		for i in defs.size():
+			var d: Dictionary = defs[i]
+			var got := ch.achievements.has(str(d.get("id", "")))
+			var cell := Rect2(r3.position.x + 20 + (i % 2) * (cw + 12), r3.position.y + 50 + (i / 2) * chh, cw, chh - 8)
+			var sb := StyleBoxFlat.new()
+			sb.bg_color = Color(0.32, 0.26, 0.08, 0.9) if got else Color(1, 1, 1, 0.04)
+			sb.set_corner_radius_all(6)
+			sb.border_color = Color("ffd24a") if got else Color(1, 1, 1, 0.08)
+			sb.set_border_width_all(1)
+			_canvas.draw_style_box(sb, cell)
+			_text(cell.position + Vector2(10, 21), ("★ " if got else "") + str(d.get("name", "")), 15, Color("ffd24a") if got else Color(1, 1, 1, 0.8), cw - 16)
+			_text(cell.position + Vector2(10, 39), str(d.get("desc", "")), 11, Color(1, 1, 1, 0.65), cw - 16)
+			if not got:
+				_bar(Rect2(cell.position + Vector2(10, cell.size.y - 9), Vector2(cw - 20, 4)), Achievements.progress(d, tot), Color("ffd24a"))
+	_text(Vector2(0, vs.y - 24), "C 또는 Esc: 닫기", 15, Color(1, 1, 1, 0.6), vs.x, HORIZONTAL_ALIGNMENT_CENTER)
