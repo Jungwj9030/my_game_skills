@@ -98,6 +98,18 @@ var _roll_dir := Vector2.DOWN
 var _dodge_toast := 0.0
 var _bubble: Label3D
 var _bubble_t := 0.0
+## Online: the friend's network peer id playing this survivor (0 = the host's
+## own player or a bot). See [RemoteController].
+var peer_id := 0
+## Kills this run by zombie type (records and codex for a friend's character).
+var kill_types: Dictionary = {}
+## Online: blueprints the friend's own character knows (crafting checks).
+var blueprints: Array = []
+## Character level shown in the team panel (0 = use the host's profile).
+var level := 0
+var _net_to := Vector3.ZERO
+var _net_vel := Vector3.ZERO
+var _net_ratio := 0.0
 
 
 ## Configures the survivor. Call before adding to the tree.
@@ -289,6 +301,8 @@ func interact_label() -> String:
 
 ## 0..1 progress of the current hold-interact.
 func interact_ratio() -> float:
+	if game.net_puppet:
+		return _net_ratio
 	match _interact_kind:
 		"revive": return (_interact_target as Survivor).stats.revive_progress / stats.revive_seconds
 		"rescue": return (_interact_target as Stranded).progress / (_interact_target as Stranded).hold_seconds
@@ -320,6 +334,9 @@ func set_flashlight(on: bool) -> void:
 
 func _physics_process(delta: float) -> void:
 	if game == null or game.ended:
+		return
+	if game.net_puppet:
+		_net_tick(delta)
 		return
 	stats.tick(delta)
 	_cooldown = maxf(_cooldown - delta, 0.0)
@@ -375,7 +392,7 @@ func _physics_process(delta: float) -> void:
 			_animate()
 			return
 		elif not is_bot and stamina.winded:
-			game.toast("숨이 차서 구를 수 없다!")
+			game.personal(self, "toast", ["숨이 차서 구를 수 없다!"])
 	var interacting := want_interact and _handle_interact(delta)
 	if not want_interact:
 		_clear_interact()
@@ -472,7 +489,7 @@ func _animate() -> void:
 	# Face the aim direction: plane (x, z) → yaw, with the rig's front on +Z.
 	var yaw := atan2(aim_dir.x, aim_dir.y)
 	_rig.rotation = Vector3(0, lerp_angle(_rig.rotation.y, yaw, clampf(dt * 18.0, 0.0, 1.0)), 0)
-	var v := get_real_velocity()
+	var v := _net_vel if game.net_puppet else get_real_velocity()
 	var want := clampf(Vector2(v.x, v.z).length() / maxf(_speed, 0.1), 0.0, 1.0)
 	_move_amount = lerpf(_move_amount, want, clampf(dt * 10.0, 0.0, 1.0))
 	_body.pose_walk(_walk, _move_amount, _anim_t)
@@ -694,7 +711,7 @@ func take_zombie_hit(amount: float, dir: Vector2) -> void:
 	if is_dodging():
 		if not is_bot and _dodge_toast <= 0.0:
 			_dodge_toast = 1.0
-			game.fx.damage_number(global_position + Vector3(0, 2.0, 0), 0.0, false, "회피!")
+			game.personal(self, "dmg", [global_position + Vector3(0, 2.0, 0), 0.0, false, "회피!"])
 		return
 	var dmg := amount * loadout.stat("body", "damage_taken", 1.0)
 	var infected := stats.zombie_hit(dmg, game.rng.randf(), loadout.stat("body", "infect_mul", 1.0))
@@ -707,6 +724,8 @@ func take_zombie_hit(amount: float, dir: Vector2) -> void:
 func say(text: String, col: Color = Color.WHITE, seconds: float = 2.6) -> void:
 	if _bubble == null:
 		return
+	if game.sync and game.net and game.net.is_host():
+		game.sync.on_say(self, text, col, seconds)
 	_bubble.text = "“%s”" % text
 	_bubble.modulate = col
 	_bubble.visible = true
@@ -830,8 +849,7 @@ func _attack() -> void:
 		if not _use_ammo("gun"):
 			weapon = "melee"
 			game.sfx.play("empty", global_position)
-			if not is_bot:
-				game.toast("%s이(가) 없다! 근접 무기로 바꿈" % Game.ITEM_NAMES.get(loadout.ammo_of("gun"), "탄약"))
+			game.personal(self, "toast", ["%s이(가) 없다! 근접 무기로 바꿈" % Game.ITEM_NAMES.get(loadout.ammo_of("gun"), "탄약")])
 			return
 		var cone := weapon_stat("cone_degrees", "", 0.0)
 		if cone > 0.0:
@@ -843,9 +861,8 @@ func _attack() -> void:
 			if wid != "crossbow":
 				game.fx.muzzle(World.to3(me + dir * 0.7, 1.1), World.to3(dir))
 			_recoil = 0.2 if loud else 0.12
-			if not is_bot:
-				game.fx.shake(0.32 if loud else (0.08 if wid == "smg" else 0.18))
-				game.fx.kick(dir, 0.3 if loud else 0.16)
+			game.personal(self, "shake", [0.32 if loud else (0.08 if wid == "smg" else 0.18)])
+			game.personal(self, "kick", [dir, 0.3 if loud else 0.16])
 			var pellets := maxi(int(weapon_stat("pellets", "", 1)), 1)
 			var spread := deg_to_rad(weapon_stat("spread_degrees", "", 0.0))
 			for k in pellets:
@@ -857,7 +874,7 @@ func _attack() -> void:
 		if not _use_ammo("melee"):
 			dmg *= weapon_stat("out_of_ammo_damage", "", 1.0)
 			if not is_bot and _cooldown > 0.0 and game.rng.randf() < 0.05:
-				game.toast("기름이 없어 %s 시동이 꺼졌다" % loadout.display_name("melee"))
+				game.personal(self, "toast", ["기름이 없어 %s 시동이 꺼졌다" % loadout.display_name("melee")])
 		_swing = minf(0.18, _cooldown + 0.04)
 		game.add_stealth(self, game.balance.f("stealth.attack_fill", 0.12))
 		if wid == "chainsaw":
@@ -871,9 +888,9 @@ func _attack() -> void:
 			var to := z.plane_pos() - me
 			if to.length() <= reach + z.radius and absf(dir.angle_to(to)) <= half_arc:
 				_hit_zombie(z, dmg, dir)
-				if not is_bot and wid != "chainsaw":
-					game.fx.hitstop(0.07 if heavy else 0.04)
-					game.fx.shake(0.22 if heavy else 0.12)
+				if wid != "chainsaw":
+					game.personal(self, "hitstop", [0.07 if heavy else 0.04])
+					game.personal(self, "shake", [0.22 if heavy else 0.12])
 	var used := weapon
 	var noise := weapon_stat("noise", "", 0.0)
 	var noise_r := weapon_stat("noise_radius", "", 0.0)
@@ -894,8 +911,7 @@ func _spray_fire(me: Vector2, dir: Vector2, dmg: float, cone: float) -> void:
 		var to := z.plane_pos() - me
 		if to.length() <= reach + z.radius and absf(dir.angle_to(to)) <= cone * 0.5:
 			var killed := z.burn(dmg)
-			if not is_bot:
-				game.on_player_hit(killed)
+			game.personal(self, "hit", [killed])
 			if killed:
 				_on_hit(true)
 
@@ -923,9 +939,8 @@ func _fire_ray(me: Vector2, dir: Vector2, dmg: float) -> void:
 func _hit_zombie(z: Zombie, dmg: float, dir: Vector2) -> void:
 	var top := z.global_position + Vector3(0, 2.0 * (2.0 if z.type == "boss" else 1.0), 0)
 	var killed := z.take_hit(dmg, dir, self)
-	if not is_bot:
-		game.fx.damage_number(top, dmg * z.last_hit_mul, killed or z.last_hit_mul > 1.0)
-		game.on_player_hit(killed)
+	game.personal(self, "dmg", [top, dmg * z.last_hit_mul, killed or z.last_hit_mul > 1.0, ""])
+	game.personal(self, "hit", [killed])
 	_on_hit(killed)
 
 
@@ -933,5 +948,150 @@ func _on_hit(killed: bool) -> void:
 	if killed:
 		stats.kills += 1
 		game.on_kill(self)
-		if not is_bot:
-			game.fx.hitstop(0.06)
+		game.personal(self, "hitstop", [0.06])
+
+
+# --- Online (see NetSync) ----------------------------------------------------
+
+const NET_KINDS := ["", "revive", "rescue", "repair", "search", "craft"]
+## Numbers in [method net_state].
+const NET_STRIDE := 19
+
+
+## Host: fast-changing state for a snapshot (position, aim, health, moves),
+## all numbers so the snapshot packs into a float array.
+func net_state() -> Array:
+	var flags := (1 if stats.is_downed else 0) | (2 if stats.infected else 0) | (4 if sprinting else 0) \
+		| (8 if walking else 0) | (16 if stamina.winded else 0) | (32 if stealth.spotted else 0)
+	return [snappedf(global_position.x, 0.01), snappedf(global_position.z, 0.01), snappedf(aim_dir.x, 0.01),
+		snappedf(aim_dir.y, 0.01), 1 if weapon == "gun" else 0, flags, snappedf(stats.hp, 0.1), snappedf(stats.hunger, 0.1),
+		snappedf(stats.revive_progress, 0.01), snappedf(stamina.value, 0.1), snappedf(stealth.level, 0.01),
+		snappedf(_roll_t, 0.01), snappedf(_roll_dir.x, 0.01), snappedf(_roll_dir.y, 0.01), snappedf(_swing, 0.01),
+		snappedf(_recoil, 0.01), NET_KINDS.find(_interact_kind), snappedf(interact_ratio(), 0.01), snappedf(self_revive_in, 0.1)]
+
+
+## Host: slow-changing state (gear, records) sent a few times a second.
+func net_slow() -> Array:
+	return [loadout.melee, loadout.gun, loadout.body, loadout.grades.duplicate(), loadout.wear.duplicate(),
+		stats.max_hp, stats.kills, stats.revives_given, stats.rescues, stats.items_crafted, stats.items_found, craft_choice]
+
+
+## Friend: takes [method net_state]. My own survivor keeps its predicted
+## position and aim (see [method _net_tick]).
+func net_apply(d: Array) -> void:
+	var mine := self == game.player
+	_net_to = Vector3(float(d[0]), 0.0, float(d[1]))
+	if not mine:
+		aim_dir = Vector2(float(d[2]), float(d[3]))
+		weapon = "gun" if int(d[4]) == 1 else "melee"
+		var rt := float(d[11])
+		if rt > _roll_t + 0.05:
+			_roll_dir = Vector2(float(d[12]), float(d[13]))
+		_roll_t = rt
+		if _net_to.distance_to(global_position) > 4.0:
+			global_position = _net_to
+	var flags := int(d[5])
+	stats.is_downed = flags & 1 != 0
+	stats.infected = flags & 2 != 0
+	sprinting = flags & 4 != 0
+	walking = flags & 8 != 0
+	stamina.winded = flags & 16 != 0
+	stealth.spotted = flags & 32 != 0
+	var hp := float(d[6])
+	if hp < stats.hp - 0.5 and not stats.is_downed:
+		flinch()
+	stats.hp = hp
+	stats.hunger = float(d[7])
+	stats.revive_progress = float(d[8])
+	stamina.value = float(d[9])
+	stealth.level = float(d[10])
+	var sw := float(d[14])
+	if sw > _swing + 0.03:
+		_swing = sw
+	var rc := float(d[15])
+	if rc > _recoil + 0.03:
+		_recoil = rc
+		_fire_flash = 0.05
+	_interact_kind = NET_KINDS[clampi(int(d[16]), 0, NET_KINDS.size() - 1)]
+	_net_ratio = float(d[17])
+	self_revive_in = float(d[18])
+
+
+## Friend: takes [method net_slow].
+func net_apply_slow(d: Array) -> void:
+	loadout.melee = str(d[0])
+	loadout.gun = str(d[1])
+	loadout.body = str(d[2])
+	loadout.grades = d[3]
+	loadout.wear = d[4]
+	stats.max_hp = float(d[5])
+	stats.kills = int(d[6])
+	stats.revives_given = int(d[7])
+	stats.rescues = int(d[8])
+	stats.items_crafted = int(d[9])
+	stats.items_found = int(d[10])
+	if self != game.player:
+		craft_choice = str(d[11])
+
+
+## Friend: shows a one-off action at once, before the host confirms it
+## (rolling, switching weapon, choosing a recipe).
+func net_predict(action: String, args: Array) -> void:
+	match action:
+		"roll":
+			if _roll_cd <= 0.0 and not stats.is_downed and stamina.roll():
+				_roll_dir = move_dir.normalized() if move_dir.length() > 0.1 else aim_dir.normalized()
+				_roll_t = float(_mv.get("roll_seconds", 0.42))
+				_roll_cd = _roll_t + float(_mv.get("roll_cooldown", 0.25))
+		"weapon":
+			set_weapon(str(args[0]))
+		"craft":
+			craft_choice = str(args[0])
+
+
+## Friend: the frame for a survivor in the host's world. My own survivor
+## reads the keyboard, sends it to the host and moves at once (prediction),
+## easing toward where the host says it is; the others glide to the host's
+## positions.
+func _net_tick(delta: float) -> void:
+	_cooldown = maxf(_cooldown - delta, 0.0)
+	_swing = maxf(_swing - delta, 0.0)
+	_recoil = maxf(_recoil - delta, 0.0)
+	_fire_flash = maxf(_fire_flash - delta, 0.0)
+	_roll_cd = maxf(_roll_cd - delta, 0.0)
+	if _bubble_t > 0.0:
+		_bubble_t -= delta
+		_bubble.visible = _bubble_t > 0.0
+		_bubble.modulate.a = clampf(_bubble_t / 0.4, 0.0, 1.0)
+	var before := global_position
+	if self == game.player and controller:
+		controller.call("update", self, delta)
+		game.net_send_input(self)
+		var mv := Vector2.ZERO
+		if _roll_t > 0.0:
+			_roll_t = maxf(_roll_t - delta, 0.0)
+			mv = _roll_dir * float(_mv.get("roll_distance", 3.6)) / maxf(float(_mv.get("roll_seconds", 0.4)), 0.05)
+		elif not stats.is_downed and not (want_interact and _interact_kind != ""):
+			mv = move_dir.limit_length(1.0) * _speed * stats.speed_multiplier()
+			if want_sprint and move_dir.length() > 0.1 and stamina.value > 1.0 and not stamina.winded:
+				mv *= float(_mv.get("sprint_mul", 1.5))
+			elif want_walk and move_dir.length() > 0.1:
+				mv *= game.balance.f("stealth.walk_mul", 0.45)
+		velocity = Vector3(mv.x, 0.0, mv.y)
+		move_and_slide()
+		global_position.y = 0.0
+		# Ease toward the host: firmly when standing still, gently on the move.
+		var err := _net_to - global_position
+		err.y = 0.0
+		if err.length() > 2.5:
+			global_position = _net_to
+		else:
+			var k := 6.0 if (mv.length() < 0.1 and _roll_t <= 0.0) else 0.6
+			global_position += err * clampf(delta * k, 0.0, 1.0)
+	else:
+		if _roll_t > 0.0:
+			_roll_t = maxf(_roll_t - delta, 0.0)
+		global_position = global_position.lerp(_net_to, clampf(delta * 12.0, 0.0, 1.0))
+	_net_vel = (global_position - before) / maxf(delta, 0.001)
+	_walk += Vector2(_net_vel.x, _net_vel.z).length() * delta * 2.2
+	_animate()

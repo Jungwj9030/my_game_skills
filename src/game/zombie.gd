@@ -94,6 +94,17 @@ var _mark: Label3D
 var _mark_pop := 0.0
 var _lost_t := 0.0
 var _was_on_player := false
+## Online: id shared by host and friends ([NetSync]); -1 offline.
+var net_id := -1
+## Online: seeds the look so host and friends dress it the same; -1 = game rng.
+var look_seed := -1
+## The outfit asked for at spawn ("" = random), sent to friends.
+var spawn_outfit := ""
+## Plane direction of the killing blow (corpse fall), set when it dies.
+var death_dir := Vector2.DOWN
+var _net_to := Vector3.ZERO
+var _net_vel := Vector3.ZERO
+var _net_facing := 0.0
 
 
 ## Configures the zombie from its [param p_type] block in the balance file.
@@ -102,6 +113,7 @@ func setup(p_game: Game, p_type: String, p_outfit: String = "") -> void:
 	game = p_game
 	type = p_type
 	outfit = p_outfit
+	spawn_outfit = p_outfit
 	_data = game.balance.dict("zombies." + type) if type != "boss" else game.balance.dict("boss")
 	max_hp = float(_data.get("hp", 60.0))
 	hp = max_hp
@@ -140,6 +152,9 @@ func _scale() -> float:
 
 func _build_model() -> void:
 	var rng := game.rng
+	if look_seed >= 0:
+		rng = RandomNumberGenerator.new()
+		rng.seed = look_seed * 7919 + 17
 	var o := _pick_look(rng)
 	var body := Humanoid.new()
 	body.build(game.world, o)
@@ -378,6 +393,7 @@ func lure(p: Vector2, seconds: float) -> void:
 
 
 func _die(dir: Vector2, chest: Vector3) -> void:
+	death_dir = dir
 	game.fx.corpse(self, World.to3(dir))
 	game.fx.blood(chest, World.to3(dir), 16)
 	game.sfx.play("kill", global_position, 0.0)
@@ -401,6 +417,9 @@ func alert(s: Survivor) -> void:
 
 func _physics_process(delta: float) -> void:
 	if game == null or game.ended:
+		return
+	if game.net_puppet:
+		net_tick(delta)
 		return
 	_attack_cd = maxf(_attack_cd - delta, 0.0)
 	_hit_flash = maxf(_hit_flash - delta, 0.0)
@@ -507,7 +526,7 @@ func _animate() -> void:
 	_rig.rotation.y = _facing
 	var dt := get_physics_process_delta_time()
 	_stagger = maxf(_stagger - dt * 3.0, 0.0)
-	var v := get_real_velocity()
+	var v := _net_vel if game.net_puppet else get_real_velocity()
 	var amount := clampf(Vector2(v.x, v.z).length() / maxf(speed, 0.1), 0.25, 1.0)
 	_body.pose_walk(_wobble + _phase_off, amount, _wobble)
 	# Shambling: a limp on one leg, the body swaying side to side.
@@ -719,3 +738,44 @@ func _build_gas_cloud() -> void:
 	ring.material_override = rm
 	ring.position.y = 0.05
 	add_child(ring)
+
+
+# --- Online (see NetSync) ----------------------------------------------------
+
+## Host: this zombie's state for a snapshot.
+func net_state() -> Array:
+	var seat := target.index if target and is_instance_valid(target) else -1
+	return [net_id, snappedf(global_position.x, 0.01), snappedf(global_position.z, 0.01), snappedf(_facing, 0.01),
+		int(state), snappedf(hp / maxf(max_hp, 0.01), 0.001), snappedf(_lunge, 0.01), seat, 1 if _swipe_right else 0]
+
+
+## Friend: takes the host's state from [method net_state].
+func net_apply(d: Array) -> void:
+	_net_to = Vector3(float(d[1]), 0.0, float(d[2]))
+	if _net_to.distance_to(global_position) > 4.0:
+		global_position = _net_to
+	_net_facing = float(d[3])
+	state = int(d[4]) as State
+	var new_hp := float(d[5]) * max_hp
+	if new_hp < hp - 0.01:
+		_hit_flash = 0.1
+		_stagger = 1.0
+	hp = new_hp
+	var lunge := float(d[6])
+	if lunge > _lunge + 0.05:
+		_lunge = lunge
+	var seat := int(d[7])
+	target = game.survivors[seat] if seat >= 0 and seat < game.survivors.size() else null
+	_swipe_right = int(d[8]) == 1
+
+
+## Friend: moves toward the host's position and animates (no thinking).
+func net_tick(delta: float) -> void:
+	_hit_flash = maxf(_hit_flash - delta, 0.0)
+	_lunge = maxf(_lunge - delta, 0.0)
+	var before := global_position
+	global_position = global_position.lerp(_net_to, clampf(delta * 12.0, 0.0, 1.0))
+	_net_vel = (global_position - before) / maxf(delta, 0.001)
+	_wobble += delta * speed * 2.5 * (game.zombie_phase_mul("speed") if type != "boss" else 1.0)
+	_facing = lerp_angle(_facing, _net_facing, clampf(delta * 15.0, 0.0, 1.0))
+	_animate()

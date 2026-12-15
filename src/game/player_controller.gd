@@ -1,6 +1,8 @@
 class_name PlayerController
 extends RefCounted
-## Turns keyboard and mouse input into survivor intent.
+## Turns keyboard and mouse input into survivor intent. Held input is
+## written on the survivor; one-off actions go through [method Game.do_action]
+## (sent to the host when playing online as a friend).
 ##
 ## WASD move · Shift run · Ctrl walk quietly · Space dodge roll · mouse aim · left click attack · hold E interact ·
 ## 1/2 weapon · F eat · H med · R antidote · Q ping · Tab/C next and X previous
@@ -23,39 +25,34 @@ func update(s: Survivor, _delta: float) -> void:
 	s.want_interact = Input.is_action_pressed("interact")
 	s.want_sprint = Input.is_action_pressed("sprint")
 	s.want_walk = Input.is_action_pressed("walk")
+	var g := s.game
 	if Input.is_action_just_pressed("roll"):
-		s.want_roll = true
+		g.do_action(s, "roll")
 	if Input.is_action_just_pressed("weapon_melee"):
-		s.set_weapon("melee")
+		g.do_action(s, "weapon", ["melee"])
 	if Input.is_action_just_pressed("weapon_gun"):
-		s.set_weapon("gun")
+		g.do_action(s, "weapon", ["gun"])
 	if Input.is_action_just_pressed("eat"):
-		if not s.eat():
-			s.game.toast("먹을 게 없거나 배부르다")
+		g.do_action(s, "eat")
 	if Input.is_action_just_pressed("use_med"):
-		if not s.use_med():
-			s.game.toast("약이 없거나 다치지 않았다")
-	if Input.is_action_just_pressed("use_antidote") and not s.game.ended:
-		if not s.stats.infected:
-			s.game.toast("감염되지 않았다")
-		elif not s.use_antidote():
-			s.game.toast("해독제가 없다! 병원·약국을 뒤지거나 간호사에게 가라")
+		g.do_action(s, "med")
+	if Input.is_action_just_pressed("use_antidote") and not g.ended:
+		g.do_action(s, "antidote")
 	var step := 0
 	if Input.is_action_just_pressed("craft_next"):
 		step = -1 if Input.is_key_pressed(KEY_SHIFT) else 1
 	if Input.is_action_just_pressed("craft_prev"):
 		step = -1
 	if step != 0:
-		var order := s.game.recipes.order
+		var order := g.recipes.order
 		if not order.is_empty():
-			s.craft_choice = order[posmod(order.find(s.craft_choice) + step, order.size())]
-			s.game.sfx.play_ui("click")
+			g.do_action(s, "craft", [order[posmod(order.find(s.craft_choice) + step, order.size())]])
+			g.sfx.play_ui("click")
 	for kind in ["decoy", "molotov"]:
-		if Input.is_action_just_pressed("throw_" + kind) and not s.game.ended:
-			if not s.game.throw_item(s, kind, mouse):
-				s.game.toast("%s이(가) 없다! 작업대에서 만들자" % Game.ITEM_NAMES[kind])
+		if Input.is_action_just_pressed("throw_" + kind) and not g.ended:
+			g.do_action(s, "throw", [kind, mouse])
 	if Input.is_action_just_pressed("ping"):
-		s.game.set_ping(mouse, "auto", s)
+		g.do_action(s, "ping", [mouse, "auto"])
 	_update_wheel(s, mouse, _delta)
 
 
@@ -80,9 +77,9 @@ func _update_wheel(s: Survivor, mouse: Vector2, delta: float) -> void:
 		return
 	# Released.
 	if _wheel_held < WHEEL_HOLD:
-		g.set_ping(g.ping_wheel_world, "auto", s)
+		g.do_action(s, "ping", [g.ping_wheel_world, "auto"])
 	elif g.ping_wheel_choice != "":
-		g.set_ping(g.ping_wheel_world, g.ping_wheel_choice, s)
+		g.do_action(s, "ping", [g.ping_wheel_world, g.ping_wheel_choice])
 	_wheel_held = -1.0
 	g.ping_wheel_open = false
 	g.ping_wheel_choice = ""

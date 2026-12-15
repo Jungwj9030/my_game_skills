@@ -29,6 +29,16 @@ extends Node3D
 ## [br]`--auto-travel`  after winning a region, move on by itself (testing)
 ## [br]`--gfx=low`  skip SSAO, night mist and smoke columns (slow PCs)
 ## [br]`--event=ID`  today's random event is ID (rescue, heli, horde_pass), early
+## [br]`--host[=N]`  open an online room at once; start when N people are in
+##   (default 2). Testing; players normally use H on the team screen
+## [br]`--join=IP`  join the room at IP at once (testing; normally J)
+## [br]`--net-wander`  a joined friend walks and swings by itself (testing)
+## [br]`--name=X`  the demo character's name (testing)
+##
+## Online co-op (온라인 협동): a listen server. The host's game runs the run;
+## friends join by IP ([NetSession]), send their input and see the host's
+## world through snapshots ([NetSync]). Their own characters level up on
+## their own computers.
 ##
 ## Journey (여정): surviving a region's last night moves the team to the next
 ## region ([Journey]); the player's raised character ([CharacterProfile]) earns
@@ -183,6 +193,22 @@ var _night_windows_on := false
 var _shelter_lights: Array[OmniLight3D] = []
 var _gas_toast := 0.0
 var _threw := false
+## Online session (hosting or joined), or null when playing alone.
+var net: NetSession = null
+## True on a friend's computer: this game mirrors the host's (no simulation).
+var net_puppet := false
+## Online snapshot sender/receiver, or null.
+var sync: NetSync = null
+## True while the online lobby (or the join box) is up.
+var in_lobby := false
+## Team size the host picked for the online run (empty seats are bots).
+var lobby_team := 4
+## The random seed this run's map was built with (sent to friends).
+var run_seed := 0
+var _next_zid := 0
+var _net_quit_t := 0.0
+var _wander_t := 0.0
+var _wander_dir := Vector2.ZERO
 
 
 func _ready() -> void:
@@ -191,6 +217,19 @@ func _ready() -> void:
 	balance = Balance.load_file()
 	_args = _parse_args()
 	rng.seed = int(_args.get("seed", Time.get_ticks_usec()))
+	net = NetSession.active(get_tree())
+	if net:
+		net.game = self
+		if net.is_client() and not net.start_cfg.is_empty():
+			net_puppet = true
+			rng.seed = int(net.start_cfg.get("seed", 1))
+		elif net.is_host() and not net.relaunch_cfg.is_empty():
+			rng.seed = int(net.relaunch_cfg.get("seed", rng.seed))
+		elif net.is_client():
+			# Joined but not started (should not happen): play alone.
+			net.close()
+			net = null
+	run_seed = rng.seed
 	_autoplay = _args.has("autoplay")
 	sfx = Sfx.new()
 	add_child(sfx)
@@ -202,11 +241,13 @@ func _ready() -> void:
 	_phase_muls = balance.dict("day_night.day")
 	scaling = TeamScaling.from_defs(balance.dict("team_scaling"), 4)
 	_event_deck = EventDeck.new(balance.dict("events.deck"), rng)
-	journey = Journey.current
+	journey = Journey.current if not net_puppet else null
 	if journey == null:
 		journey = Journey.from_defs(balance.dict("journey"))
 		if _args.has("region"):
 			journey.index = clampi(int(_args["region"]) - 1, 0, maxi(journey.regions.size() - 1, 0))
+		if net_puppet:
+			journey.index = clampi(int(net.start_cfg.get("region", 0)), 0, maxi(journey.regions.size() - 1, 0))
 	region = journey.region()
 	roster = SaveStore.load_roster()
 	world = World.new()
@@ -228,6 +269,30 @@ func _ready() -> void:
 		alert(str(balance.get_value("alerts.dusk", "해가 진다!"))))
 	cycle.run_won.connect(func() -> void: _end(true))
 	cycle.dusk_started.connect(func(_n: int) -> void: _turn_stranded())
+	if net:
+		sync = NetSync.new()
+		add_child(sync)
+		sync.setup(self, net)
+		net.friend_left.connect(_on_friend_left)
+		net.failed.connect(_on_net_failed)
+	if net_puppet:
+		_begin_puppet()
+		return
+	if net and net.is_host() and bool(net.relaunch_cfg.get("restart", false)):
+		# Online "다시 하기": same people, same seats, a fresh journey.
+		var cfg := net.relaunch_cfg
+		net.relaunch_cfg = {}
+		team_mix = str(cfg.get("mix", "balanced"))
+		profile = roster.find(str(cfg.get("profile", "")))
+		_save_enabled = profile != null
+		if profile == null:
+			profile = _demo_profile("nurse")
+		_set_team(int(cfg.get("team", 4)))
+		_apply_professions(profile.profession)
+		_net_seat_friends()
+		_add_start_items()
+		_begin_run()
+		return
 	var demo := _autoplay or _args.has("idle") or _args.has("night") or _args.has("shots") or _args.has("class")
 	team_mix = str(_args.get("mix", "balanced"))
 	if Journey.current != null:
@@ -239,9 +304,12 @@ func _ready() -> void:
 			profile = _demo_profile(str(journey.professions[0]) if not journey.professions.is_empty() else "nurse")
 		_set_team(journey.team_size)
 		_apply_professions(profile.profession, journey.professions)
+		if net and net.is_host():
+			net.relaunch_cfg = {}
+			_net_seat_friends()
 		_apply_carry()
 		_begin_run()
-	elif demo:
+	elif demo and not (_args.has("host") or _args.has("join")):
 		profile = _demo_profile(str(_args.get("class", "nurse")))
 		_set_team(int(_args.get("team", 4)))
 		_apply_professions(profile.profession)
@@ -253,6 +321,17 @@ func _ready() -> void:
 		if _args.has("team"):
 			team_mix = str(_args.get("mix", team_mix))
 		get_tree().paused = true
+		if _args.has("host") or _args.has("join"):
+			# Test shortcut: a throwaway character (--class, --level, --name),
+			# straight to the room.
+			profile = _demo_profile(str(_args.get("class", "nurse")))
+			_save_enabled = false
+			choosing_character = false
+			choosing_team = true
+			if _args.has("host"):
+				open_room.call_deferred()
+			else:
+				join_room.call_deferred(str(_args["join"]))
 
 
 ## Starts the clock: night (with --night) or the first day.
@@ -284,12 +363,12 @@ func _begin_run() -> void:
 
 ## True while a start screen (character, job, team size) is up.
 func in_menu() -> bool:
-	return choosing_team or choosing_profession or choosing_character
+	return choosing_team or choosing_profession or choosing_character or in_lobby
 
 
 ## A throwaway character for demo runs (`--class`, `--level`); never saved.
 func _demo_profile(job: String) -> CharacterProfile:
-	var c := CharacterProfile.create("", "나", job if Profession.IDS.has(job) else "nurse")
+	var c := CharacterProfile.create("", str(_args.get("name", "나")), job if Profession.IDS.has(job) else "nurse")
 	var levels: Array = balance.dict("progression").get("levels", [0])
 	var lv := clampi(int(_args.get("level", 1)), 1, levels.size())
 	c.xp = int(levels[lv - 1])
@@ -555,6 +634,10 @@ func _setup_view() -> void:
 	_hud.layer = 2
 	_hud.game = self
 	add_child(_hud)
+	var lobby := LobbyUi.new()
+	lobby.layer = 3
+	lobby.game = self
+	add_child(lobby)
 	_update_camera(1.0)
 
 
@@ -601,6 +684,13 @@ func mouse_plane_point() -> Vector2:
 
 
 func _process(delta: float) -> void:
+	if _net_quit_t > 0.0:
+		_net_quit_t -= delta / maxf(Engine.time_scale, 0.01)
+		if _net_quit_t <= 0.0:
+			Journey.current = null
+			get_tree().paused = false
+			get_tree().reload_current_scene()
+			return
 	_run_time += delta
 	_hurt_flash = maxf(_hurt_flash - delta * 1.5, 0.0)
 	var low := not player.stats.is_downed and player.stats.hp < player.stats.max_hp * 0.35 and not ended
@@ -663,6 +753,9 @@ func run_summary() -> String:
 
 
 func _physics_process(delta: float) -> void:
+	if net_puppet:
+		_update_lighting()
+		return
 	if ended:
 		return
 	cycle.advance(delta)
@@ -697,17 +790,30 @@ func _physics_process(delta: float) -> void:
 			and cycle.phase_progress() >= balance.f("supply_drop.at_day_progress", 0.3):
 		_drop_crate()
 	_update_lighting()
+	if sync and net and net.is_host():
+		sync.host_tick()
 
 
 func _unhandled_input(event: InputEvent) -> void:
 	if in_menu():
 		return
-	if event.is_action_pressed("pause") and not ended:
+	if net and event.is_action_pressed("pause") and not ended:
+		toast("온라인에서는 멈출 수 없다")
+	elif net_puppet and (event.is_action_pressed("travel") or event.is_action_pressed("restart")) and ended:
+		toast("다음 판은 방장이 정한다")
+	elif net_puppet and event.is_action_pressed("team_plan") and not ended:
+		do_action(player, "plan")
+	elif net_puppet:
+		return
+	elif event.is_action_pressed("pause") and not ended:
 		get_tree().paused = not get_tree().paused
 		_hud.set_paused(get_tree().paused)
 	elif event.is_action_pressed("travel") and ended and won and not journey.is_last():
 		travel_on()
 	elif event.is_action_pressed("restart") and ended:
+		if net and net.is_host():
+			_net_restart()
+			return
 		Journey.current = null
 		get_tree().paused = false
 		Engine.time_scale = fx.base_time_scale
@@ -899,7 +1005,7 @@ func on_searched(s: Survivor, spot: LootSpot) -> void:
 			var p := spot.plane_pos() + away.rotated(rng.randf_range(-1.0, 1.0)) * rng.randf_range(0.8, 1.6)
 			_spawn_zombie("normal", p, false).alert(s)
 		sfx.play("groan2", World.to3(spot.plane_pos()), 6.0, 0.1)
-		fx.shake(0.15 if s == player else 0.0)
+		personal(s, "shake", [0.15])
 		toast("%s 안에 좀비가 숨어 있었다!" % spot.label)
 
 
@@ -941,8 +1047,8 @@ func on_weapon_broke(s: Survivor, slot: String, id: String) -> void:
 	sfx.play("break", s.global_position, -4.0 if s.is_bot else 0.0, 0.1)
 	fx.splinters(s.global_position + Vector3(0, 1.0, 0), 6)
 	var back := s.loadout.display_name(slot)
-	if s == player:
-		toast("%s이(가) 부서졌다! %s로 돌아감. 작업대나 건물에서 새 무기를 구하자" % [item_name(id), back])
+	if not s.is_bot:
+		personal(s, "toast", ["%s이(가) 부서졌다! %s로 돌아감. 작업대나 건물에서 새 무기를 구하자" % [item_name(id), back]])
 	else:
 		toast("%s의 %s이(가) 부서졌다" % [s.display_name, item_name(id)])
 
@@ -950,6 +1056,8 @@ func on_weapon_broke(s: Survivor, slot: String, id: String) -> void:
 ## Learns [param count] new weapon blueprints (설계도) for the player's
 ## character; [param where] says where it came from. Saved at once.
 func _grant_blueprint(where: String, count: int = 1) -> void:
+	if net and net.is_host():
+		net.send_msg("bp", [where, count])
 	for _k in count:
 		var id := profile.pick_new_blueprint(recipes.blueprint_ids(), rng)
 		if id == "" or not profile.learn(id):
@@ -987,27 +1095,27 @@ func night_shelter_for(s: Survivor) -> Shelter:
 ## A zombie infected [param s].
 func on_infected(s: Survivor) -> void:
 	sfx.play("hurt", s.global_position, 2.0, 0.3)
-	if s == player:
-		alert(str(balance.get_value("alerts.infected", "감염됐다!")))
+	if not s.is_bot:
+		personal(s, "alert", [str(balance.get_value("alerts.infected", "감염됐다!"))])
 	else:
 		toast("%s 감염됨! 해독제나 간호사 치료가 필요하다" % s.display_name)
 
 
 ## [param s] is standing in a stinker's gas this frame.
 func on_gassed(s: Survivor) -> void:
-	if s != player:
+	if s.is_bot:
 		return
-	_hurt_flash = maxf(_hurt_flash, 0.3)
+	personal(s, "hurt", [0.3])
 	if _gas_toast <= 0.0:
 		_gas_toast = 6.0
-		toast("독한 악취! 가까이 가지 말고 총으로 쏴라")
+		personal(s, "toast", ["독한 악취! 가까이 가지 말고 총으로 쏴라"])
 
 
 ## Why [param s] cannot make recipe [param id] right now ("" when it can).
 func craft_blocker(s: Survivor, id: String) -> String:
 	if not recipes.recipes.has(id):
 		return "제작법 없음"
-	if recipes.locked(id, profile.blueprints if profile else []):
+	if recipes.locked(id, s.blueprints if s.peer_id != 0 else (profile.blueprints if profile else [])):
 		return "설계도 필요"
 	var missing := recipes.missing(stash, id)
 	if not missing.is_empty():
@@ -1063,7 +1171,7 @@ func on_crafted(s: Survivor, id: String) -> void:
 	var wid := str(r.get("weapon", ""))
 	if wid != "":
 		var src := "crafted_carpenter" if s.profession.id == "carpenter" else "crafted"
-		if s == player and not (_autoplay and s.is_bot):
+		if not s.is_bot:
 			var g := roll_grade(src) if s.loadout.slot_of(wid) != "body" else s.loadout.default_grade()
 			s.loadout.equip(wid, g)
 			sfx.play_ui("pickup", 2.0)
@@ -1188,6 +1296,7 @@ func _spawn_day_zombies() -> void:
 
 func _spawn_zombie(type: String, pos: Vector2, aggressive: bool, outfit: String = "") -> Zombie:
 	var z := Zombie.new()
+	_net_tag(z)
 	z.setup(self, type, outfit)
 	z.max_hp *= scaling.hp_mul
 	z.hp = z.max_hp
@@ -1197,13 +1306,20 @@ func _spawn_zombie(type: String, pos: Vector2, aggressive: bool, outfit: String 
 	z.died.connect(_on_zombie_died)
 	_zombie_layer.add_child(z)
 	zombies.append(z)
+	if sync:
+		sync.on_spawned(z)
 	return z
 
 
 func _on_zombie_died(z: Zombie) -> void:
 	zombies.erase(z)
+	if sync:
+		sync.on_died(z)
 	if z.last_hit_by == player:
 		run_kills[z.type] = int(run_kills.get(z.type, 0)) + 1
+	if z.last_hit_by and is_instance_valid(z.last_hit_by):
+		var kt := z.last_hit_by.kill_types
+		kt[z.type] = int(kt.get(z.type, 0)) + 1
 	if z == boss:
 		_on_boss_died()
 		return
@@ -1222,8 +1338,7 @@ func _on_zombie_died(z: Zombie) -> void:
 
 func _on_survivor_down(s: Survivor) -> void:
 	sfx.play("down", s.global_position, 2.0)
-	if s == player:
-		fx.shake(0.5)
+	personal(s, "shake", [0.5])
 	if stash.take("adrenaline"):
 		s.self_revive_in = balance.f("survivor.adrenaline_seconds", 3.0)
 		toast("%s 쓰러짐! 아드레날린 주사를 놓는다..." % s.display_name)
@@ -1248,9 +1363,8 @@ func on_survivor_hit(s: Survivor, dir: Vector2) -> void:
 	fx.blood(s.global_position + Vector3(0, 1.1, 0), World.to3(dir), 6, Color("8a1a1a"))
 	s.flinch()
 	sfx.play("hurt", s.global_position, 0.0 if s == player else -6.0, 0.15)
-	if s == player:
-		fx.shake(0.3)
-		_hurt_flash = 0.7
+	personal(s, "shake", [0.3])
+	personal(s, "hurt", [0.7])
 
 
 ## Called by a screamer: nearby zombies hunt its target, and more arrive.
@@ -1313,17 +1427,19 @@ func throw_item(s: Survivor, kind: String, at: Vector2) -> bool:
 	add_child(t)
 	t.setup(self, kind, me + s.aim_dir * 0.4, to)
 	sfx.play("swing", s.global_position, -2.0, 0.1)
+	if net and net.is_host():
+		net.send_msg("throw", [kind, me + s.aim_dir * 0.4, to])
 	return true
 
 
 ## [param s] is standing in fire this frame.
 func on_burned(s: Survivor) -> void:
-	if s != player:
+	if s.is_bot:
 		return
-	_hurt_flash = maxf(_hurt_flash, 0.35)
+	personal(s, "hurt", [0.35])
 	if _gas_toast <= 0.0:
 		_gas_toast = 4.0
-		toast("앗 뜨거! 불에서 나와라")
+		personal(s, "toast", ["앗 뜨거! 불에서 나와라"])
 
 
 ## Rolls today's weather from the region's weights (or --weather=ID) and
@@ -1389,10 +1505,10 @@ func _on_spotted(s: Survivor) -> void:
 		_night_spotted_me = true
 	_reveal_cd[s] = 0.5
 	_reveal(s)
-	if s == player:
-		sfx.play_ui("warning", -6.0)
+	if not s.is_bot:
+		personal(s, "ui", ["warning", -6.0])
 		if world.shelter_at(s.plane_pos()) == null:
-			toast("들켰다! 멈춰 서거나 Ctrl로 걸어서 따돌려라")
+			personal(s, "toast", ["들켰다! 멈춰 서거나 Ctrl로 걸어서 따돌려라"])
 	elif s.is_bot:
 		s.say("들켰어!", Color("ff7a5a"))
 
@@ -1457,14 +1573,18 @@ func set_ping(pos: Vector2, kind: String = "auto", by: Survivor = null) -> void:
 			break
 
 
-## Shows a short message in the HUD log.
+## Shows a short message in the HUD log (online: on everyone's screen).
 func toast(msg: String) -> void:
+	if net and net.is_host() and _running():
+		net.send_msg("toast", [msg])
 	if _hud:
 		_hud.push_message(msg)
 
 
-## Shows a 재난문자-style alert banner.
+## Shows a 재난문자-style alert banner (online: on everyone's screen).
 func alert(msg: String) -> void:
+	if net and net.is_host() and _running() and msg != "":
+		net.send_msg("alert", [msg])
 	if _hud and msg != "":
 		_hud.show_alert(msg)
 
@@ -1493,6 +1613,14 @@ func _end(p_won: bool) -> void:
 	_award_xp()
 	_hud.show_results(p_won)
 	ended_run.emit(p_won)
+	if net and net.is_host():
+		if sync:
+			sync.flush()
+		var per: Array = []
+		for s in survivors:
+			per.append({"kills": s.stats.kills, "revives": s.stats.revives_given, "rescues": s.stats.rescues,
+				"crafted": s.stats.items_crafted, "found": s.stats.items_found, "kill_types": s.kill_types})
+		net.send_msg("end", [p_won, per, boss_kills, pings_sent])
 
 
 ## Spawns the boss 거인 at plane point [param at].
@@ -1500,6 +1628,7 @@ func spawn_boss(at: Vector2) -> Boss:
 	if boss and is_instance_valid(boss):
 		return boss
 	var b := Boss.new()
+	_net_tag(b)
 	b.setup_boss(self)
 	b.max_hp *= scaling.boss_hp_mul * journey.mul("boss_hp")
 	b.hp = b.max_hp
@@ -1509,6 +1638,8 @@ func spawn_boss(at: Vector2) -> Boss:
 	_zombie_layer.add_child(b)
 	zombies.append(b)
 	boss = b
+	if sync:
+		sync.on_spawned(b)
 	sfx.play_ui("warning", 0.0)
 	sfx.play("scream", World.to3(at), 8.0, 0.05)
 	alert("[재난문자] 대형 변이체 '%s' 출현! 한 사람만 집요하게 노립니다." % balance.get_value("boss.name", "거인"))
@@ -1540,9 +1671,9 @@ func on_boss_warn(_b: Boss, next: Survivor) -> void:
 	if next == null:
 		return
 	sfx.play_ui("warning", -8.0)
-	if next == player:
-		toast("곧 거인이 나를 노린다! 준비해라")
-	else:
+	if not next.is_bot:
+		personal(next, "toast", ["곧 거인이 나를 노린다! 준비해라"])
+	if next.is_bot or net:
 		toast("곧 거인이 %s을(를) 노린다 (노란 화살표)" % next.display_name)
 		next.say("거인이 날 노려! 뒤를 쳐!", Color("ffb347"))
 
@@ -1550,7 +1681,7 @@ func on_boss_warn(_b: Boss, next: Survivor) -> void:
 ## The boss now hunts [param t].
 func on_boss_target(_b: Boss, t: Survivor) -> void:
 	if t:
-		toast("거인의 표적: %s" % ("나!" if t == player else t.display_name))
+		toast("거인의 표적: %s" % (t.display_name if net or t != player else "나!"))
 
 
 func _on_boss_died() -> void:
@@ -1595,6 +1726,8 @@ func _start_event(id: String) -> void:
 			for _i in scaling.count(int(data.get("guard_zombies", 3))):
 				_spawn_zombie("normal", p + Vector2.from_angle(rng.randf() * TAU) * rng.randf_range(2.0, 4.0), false)
 			_fly_heli(p)
+			if net and net.is_host():
+				net.send_msg("heli", [p])
 		"horde_pass":
 			var side := rng.randi_range(0, 3)
 			var other: int = [1, 0, 3, 2][side]
@@ -1699,6 +1832,9 @@ func travel_on() -> void:
 	if not journey.travel(stash.counts, snap):
 		return
 	Journey.current = journey
+	if net and net.is_host():
+		net.relaunch_cfg = {"seed": randi()}
+		net.send_start(_net_cfg(int(net.relaunch_cfg["seed"])))
 	get_tree().paused = false
 	Engine.time_scale = fx.base_time_scale
 	get_tree().reload_current_scene()
@@ -1742,3 +1878,425 @@ func _award_xp() -> void:
 	if _save_enabled:
 		SaveStore.save_roster(roster)
 
+
+
+# --- Online co-op (see NetSession, NetSync) ----------------------------------
+
+func _running() -> bool:
+	return not in_menu()
+
+
+## True once an online run is under way (friends can no longer join).
+func net_running() -> bool:
+	return net != null and not in_menu()
+
+
+## Gives zombie [param z] an id friends share (online only).
+func _net_tag(z: Zombie) -> void:
+	if net:
+		_next_zid += 1
+		z.net_id = _next_zid
+		z.look_seed = _next_zid
+
+
+## Feedback meant for the person playing [param s] only (screen shake, hit
+## marker, a private toast): shown here for my own survivor, sent to the
+## friend playing it online, dropped for bots.
+## [param kind]: toast, alert, shake, kick, hitstop, hit, dmg, hurt, ui.
+func personal(s: Survivor, kind: String, args: Array) -> void:
+	if s == player and not net_puppet:
+		_apply_personal(kind, args)
+	elif s.peer_id != 0 and net and net.is_host():
+		net.send_msg("personal", [kind, args], s.peer_id)
+
+
+func _apply_personal(kind: String, args: Array) -> void:
+	match kind:
+		"toast":
+			if _hud:
+				_hud.push_message(str(args[0]))
+		"alert":
+			if _hud:
+				_hud.show_alert(str(args[0]))
+		"shake":
+			fx.shake(float(args[0]))
+		"kick":
+			fx.kick(args[0], float(args[1]))
+		"hitstop":
+			# Online the host's clock is everyone's clock: no freeze frames.
+			if net == null:
+				fx.hitstop(float(args[0]))
+		"hit":
+			on_player_hit(bool(args[0]))
+		"dmg":
+			fx.damage_number(args[0], float(args[1]), bool(args[2]), str(args[3]))
+		"hurt":
+			_hurt_flash = maxf(_hurt_flash, float(args[0]))
+		"ui":
+			var r := sfx.relay
+			sfx.relay = Callable()
+			sfx.play_ui(str(args[0]), float(args[1]))
+			sfx.relay = r
+
+
+## A one-off action by [param s] from the keyboard: done here, or sent to the
+## host when this game is a friend's mirror (shown at once where it can be).
+## Actions: roll, weapon [slot], eat, med, antidote, craft [id],
+## throw [kind, plane point], ping [plane point, kind], plan.
+func do_action(s: Survivor, action: String, args: Array = []) -> void:
+	if net_puppet:
+		if action == "ping":
+			pings_sent += 1
+		s.net_predict(action, args)
+		net.send_action(action, args)
+		return
+	apply_action(s, action, args)
+
+
+## Carries out [param action] for [param s] (my own, or a friend's sent over
+## the network). Bad arguments are ignored.
+func apply_action(s: Survivor, action: String, args: Array) -> void:
+	match action:
+		"roll":
+			s.want_roll = true
+		"weapon":
+			if args.size() > 0 and str(args[0]) in ["melee", "gun"]:
+				s.set_weapon(str(args[0]))
+		"eat":
+			if not s.eat():
+				personal(s, "toast", ["먹을 게 없거나 배부르다"])
+		"med":
+			if not s.use_med():
+				personal(s, "toast", ["약이 없거나 다치지 않았다"])
+		"antidote":
+			if ended:
+				return
+			if not s.stats.infected:
+				personal(s, "toast", ["감염되지 않았다"])
+			elif not s.use_antidote():
+				personal(s, "toast", ["해독제가 없다! 병원·약국을 뒤지거나 간호사에게 가라"])
+		"craft":
+			if args.size() > 0 and recipes.recipes.has(str(args[0])):
+				s.craft_choice = str(args[0])
+		"throw":
+			if ended or args.size() < 2 or not (args[1] is Vector2) or not str(args[0]) in ["decoy", "molotov"]:
+				return
+			if not throw_item(s, str(args[0]), args[1]):
+				personal(s, "toast", ["%s이(가) 없다! 작업대에서 만들자" % ITEM_NAMES[str(args[0])]])
+		"ping":
+			if args.size() > 1 and args[0] is Vector2:
+				set_ping(args[0], str(args[1]), s)
+		"plan":
+			team_together = not team_together
+			toast("밤 계획: %s" % ("동료들이 방장이 있는 건물로 모인다" if team_together else "동료들은 %s에서 버틴다" % world.safehouse.name))
+		"blueprints":
+			if args.size() > 0 and args[0] is Array:
+				s.blueprints = args[0]
+
+
+func _me_info() -> Dictionary:
+	var prog := balance.dict("progression")
+	if profile == null:
+		return {"name": "생존자", "job": "nurse", "xp": 0, "level": 1, "blueprints": []}
+	return {"id": profile.id, "name": profile.name, "job": profile.profession, "xp": profile.xp,
+		"level": profile.level(prog), "blueprints": profile.blueprints}
+
+
+func _wire_net() -> void:
+	net.game = self
+	if not net.friend_left.is_connected(_on_friend_left):
+		net.friend_left.connect(_on_friend_left)
+	if not net.failed.is_connected(_on_net_failed):
+		net.failed.connect(_on_net_failed)
+
+
+## Team screen, H: opens an online room; friends join with this computer's
+## address. The lobby shows who is in; Enter starts.
+func open_room() -> void:
+	net = NetSession.ensure(get_tree())
+	net.me = _me_info()
+	var err := net.host()
+	if err != "":
+		net = null
+		toast(err)
+		return
+	_wire_net()
+	choosing_team = false
+	in_lobby = true
+	sfx.play_ui("click")
+	if _args.has("host"):
+		net.lobby_changed.connect(func() -> void:
+			var want := int(_args["host"]) if str(_args["host"]).is_valid_int() else 2
+			if in_lobby and net and net.humans() >= want:
+				start_online.call_deferred())
+
+
+## Team screen, J (and the address box): joins the room at [param address].
+func join_room(address: String) -> void:
+	net = NetSession.ensure(get_tree())
+	net.me = _me_info()
+	var err := net.join(address)
+	if err != "":
+		net = null
+		toast(err)
+		return
+	_wire_net()
+	choosing_team = false
+	in_lobby = true
+	sfx.play_ui("click")
+
+
+## Lobby, Esc: leaves (or closes) the room and goes back to the team screen.
+func leave_room() -> void:
+	if net:
+		net.close()
+	net = null
+	in_lobby = false
+	choosing_team = true
+
+
+## Host, lobby Enter: everyone starts. Empty seats up to [member lobby_team]
+## are bots.
+func start_online() -> void:
+	if not in_lobby or net == null or not net.is_host():
+		return
+	in_lobby = false
+	net.compact_seats()
+	_set_team(NetCodec.team_size(lobby_team, net.humans()))
+	_apply_professions(profile.profession)
+	_net_seat_friends()
+	_add_start_items()
+	if sync == null:
+		sync = NetSync.new()
+		add_child(sync)
+		sync.setup(self, net)
+	get_tree().paused = false
+	sfx.play_ui("revive", -4.0)
+	net.send_start(_net_cfg(run_seed))
+	_begin_run()
+	if net.humans() > 1:
+		toast("온라인 협동 시작! 사람 %d명 + 봇 %d명" % [net.humans(), survivors.size() - net.humans()])
+
+
+## What friends need to build the same run: seed, region, team, seats.
+func _net_cfg(seed: int) -> Dictionary:
+	var prog := balance.dict("progression")
+	var names: Array = []
+	var jobs: Array = []
+	var levels: Array = []
+	var bots: Array = []
+	for s in survivors:
+		names.append(s.display_name)
+		jobs.append(s.profession.id)
+		levels.append(s.level if s.level > 0 else (profile.level(prog) if profile else 1))
+		bots.append(s.is_bot)
+	return {"seed": seed, "region": journey.index, "team": survivors.size(),
+		"names": names, "jobs": jobs, "levels": levels, "bots": bots, "mix": team_mix}
+
+
+## Host: puts each friend in their seat (their job, level and name, driven by
+## their input) and makes the run a little harder for each extra person.
+func _net_seat_friends() -> void:
+	var defs := balance.dict("professions")
+	var prog := balance.dict("progression")
+	var people := 1
+	for id in net.friends:
+		var f: Dictionary = net.friends[id]
+		var seat := int(f["seat"])
+		if seat >= survivors.size():
+			continue
+		var s := survivors[seat]
+		var c := CharacterProfile.create("", str(f.get("name", "친구")), str(f.get("job", "nurse")))
+		c.xp = int(f.get("xp", 0))
+		s.peer_id = int(id)
+		s.is_bot = false
+		s.display_name = c.name
+		s.level = c.level(prog)
+		s.blueprints = f.get("blueprints", [])
+		s.controller = RemoteController.new()
+		s.set_profession_data(c.profession, c.profession_data(defs, prog))
+		people += 1
+	player.level = profile.level(prog) if profile else 1
+	var extra := balance.dict("team_scaling.per_extra_person")
+	scaling.zombie_mul *= 1.0 + float(extra.get("zombies", 0.0)) * (people - 1)
+	scaling.hp_mul *= 1.0 + float(extra.get("zombie_hp", 0.0)) * (people - 1)
+
+
+## Friend: builds the mirror of the host's run from [member NetSession.start_cfg].
+func _begin_puppet() -> void:
+	var cfg := net.start_cfg
+	roster = SaveStore.load_roster()
+	profile = roster.find(str(net.me.get("id", "")))
+	_save_enabled = profile != null
+	if profile == null:
+		profile = _demo_profile(str(net.me.get("job", "nurse")))
+	team_mix = str(cfg.get("mix", "balanced"))
+	_set_team(int(cfg.get("team", 4)))
+	var defs := balance.dict("professions")
+	var prog := balance.dict("progression")
+	var names: Array = cfg.get("names", [])
+	var jobs: Array = cfg.get("jobs", [])
+	var levels: Array = cfg.get("levels", [])
+	var bots: Array = cfg.get("bots", [])
+	var levels_xp: Array = prog.get("levels", [0])
+	for k in survivors.size():
+		var s := survivors[k]
+		s.controller = null
+		s.is_bot = bool(bots[k]) if k < bots.size() else true
+		s.display_name = str(names[k]) if k < names.size() else s.display_name
+		var job := str(jobs[k]) if k < jobs.size() else "nurse"
+		var lv := clampi(int(levels[k]) if k < levels.size() else 1, 1, levels_xp.size())
+		var c := CharacterProfile.create("", s.display_name, job)
+		c.xp = int(levels_xp[lv - 1])
+		s.level = lv
+		s.set_profession_data(job, c.profession_data(defs, prog))
+	player = survivors[clampi(net.my_seat, 0, survivors.size() - 1)]
+	player.controller = WanderController.new() if _args.has("net-wander") else PlayerController.new()
+	player.blueprints = profile.blueprints
+	goals = DayGoals.from_defs([])
+	_cam_target = player.plane_pos()
+	net.send_ready()
+	toast("방장의 게임에 들어왔다. %s 자리" % player.display_name)
+	alert(str(region.get("intro", balance.get_value("alerts.start", ""))))
+
+
+## Host: a friend finished loading; send them the zombies already out there.
+func net_send_world(peer: int) -> void:
+	if sync:
+		sync.send_world(peer)
+
+
+## Friend: a snapshot from the host.
+func net_apply_snapshot(snap: Dictionary) -> void:
+	if net_puppet and sync and not ended:
+		sync.apply(snap)
+
+
+## Host: held input from the friend in [param seat].
+func net_on_input(seat: int, data: PackedFloat32Array) -> void:
+	if seat < survivors.size() and survivors[seat].controller is RemoteController:
+		(survivors[seat].controller as RemoteController).receive(data)
+
+
+## Host: a one-off action from the friend in [param seat].
+func net_on_action(seat: int, action: String, args: Array) -> void:
+	if seat < survivors.size() and survivors[seat].peer_id != 0 and not in_menu():
+		apply_action(survivors[seat], action, args)
+
+
+## Friend: sends this frame's held input for my survivor [param s].
+func net_send_input(s: Survivor) -> void:
+	net.send_input(NetCodec.pack_input(s.move_dir, s.aim_dir, s.want_attack, s.want_interact, s.want_sprint, s.want_walk))
+
+
+## Friend: the host's day/night phase changed to [param phase].
+func net_phase_changed(phase: DayNightCycle.Phase) -> void:
+	_phase_muls = balance.dict("day_night.night" if phase == DayNightCycle.Phase.NIGHT else "day_night.day")
+	for s in survivors:
+		s.stealth.reset()
+
+
+## Friend: today's weather on the host is [param id].
+func net_set_weather(id: String) -> void:
+	if id == weather.id:
+		return
+	weather = Weather.of(id, balance.dict("weather.kinds"))
+	if _rain:
+		_rain.emitting = weather.is_raining()
+
+
+## Friend: adds a mirrored zombie to the field.
+func net_add_zombie(z: Zombie) -> void:
+	_zombie_layer.add_child(z)
+	zombies.append(z)
+
+
+## Friend: a reliable message from the host.
+func net_on_msg(kind: String, args: Array) -> void:
+	if not net_puppet:
+		return
+	match kind:
+		"toast":
+			if _hud:
+				_hud.push_message(str(args[0]))
+		"alert":
+			if _hud:
+				_hud.show_alert(str(args[0]))
+		"personal":
+			_apply_personal(str(args[0]), args[1])
+		"ents":
+			if sync:
+				sync.apply_ents(args[0], args[1])
+		"slow":
+			if sync:
+				sync.apply_slow(args[0])
+		"bp":
+			_grant_blueprint(str(args[0]), int(args[1]))
+			net.send_action("blueprints", [profile.blueprints])
+		"throw":
+			var t := Throwable.new()
+			add_child(t)
+			t.setup(self, str(args[0]), args[1], args[2])
+		"heli":
+			_fly_heli(args[0])
+		"end":
+			_net_end(args)
+
+
+## Friend: the run ended on the host; my character earns its XP here.
+func _net_end(args: Array) -> void:
+	if ended:
+		return
+	ended = true
+	won = bool(args[0])
+	var per: Array = args[1]
+	var me := player.index
+	if me < per.size():
+		var d: Dictionary = per[me]
+		player.stats.kills = int(d.get("kills", 0))
+		player.stats.revives_given = int(d.get("revives", 0))
+		player.stats.rescues = int(d.get("rescues", 0))
+		player.stats.items_crafted = int(d.get("crafted", 0))
+		run_kills = d.get("kill_types", {})
+	boss_kills = int(args[2])
+	_award_xp()
+	_hud.show_results(won)
+
+
+## Host: a friend's connection dropped; a bot takes over their survivor.
+func _on_friend_left(_peer: int, seat: int, who: String) -> void:
+	if in_menu() or seat >= survivors.size():
+		return
+	var s := survivors[seat]
+	s.peer_id = 0
+	s.is_bot = true
+	s.controller = BotBrain.new(rng)
+	toast("%s의 연결이 끊겼다. 봇이 대신 싸운다" % who)
+
+
+## The connection failed or the host left.
+func _on_net_failed(why: String) -> void:
+	net = null
+	if net_puppet:
+		alert(why + " — 혼자 하기 화면으로 돌아간다")
+		ended = true
+		_net_quit_t = 4.0
+	elif in_lobby:
+		in_lobby = false
+		choosing_team = true
+		toast(why)
+
+
+## Host, R after a run: everyone plays again from the start, same seats.
+func _net_restart() -> void:
+	var seed := randi()
+	var first := clampi(int(_args.get("region", 1)) - 1, 0, maxi(journey.regions.size() - 1, 0))
+	var cfg := _net_cfg(seed)
+	cfg["region"] = first
+	net.relaunch_cfg = {"seed": seed, "restart": true, "team": survivors.size(),
+		"profile": profile.id if _save_enabled and profile else "", "mix": team_mix}
+	net.send_start(cfg)
+	Journey.current = null
+	get_tree().paused = false
+	Engine.time_scale = fx.base_time_scale
+	get_tree().reload_current_scene()

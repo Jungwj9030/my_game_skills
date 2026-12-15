@@ -19,6 +19,9 @@ const NUMBERS := 24
 var trauma := 0.0
 ## Engine.time_scale outside hit-stop (smoke runs speed the game up).
 var base_time_scale := 1.0
+## Online host: called as relay(method, args) for every effect friends should
+## also see (see [NetSync]). Empty offline.
+var relay: Callable
 var _hitstop := 0.0
 var _rng := RandomNumberGenerator.new()
 
@@ -177,6 +180,8 @@ func _emit(pos: Vector3, vel: Vector3, life: float, col: Color) -> void:
 
 ## Sprays [param count] blood droplets from [param pos] along [param dir].
 func blood(pos: Vector3, dir: Vector3, count: int, col: Color = Color("7a1010")) -> void:
+	if relay.is_valid():
+		relay.call("blood", [pos, dir, count, col])
 	var flat := Vector2(dir.x, dir.z).normalized()
 	for k in count:
 		var d := flat.rotated(_rng.randf_range(-0.8, 0.8)) * _rng.randf_range(1.5, 5.0)
@@ -186,6 +191,8 @@ func blood(pos: Vector3, dir: Vector3, count: int, col: Color = Color("7a1010"))
 
 ## Wood splinters (barricade hits).
 func splinters(pos: Vector3, count: int) -> void:
+	if relay.is_valid():
+		relay.call("splinters", [pos, count])
 	for k in count:
 		var a := _rng.randf() * TAU
 		_emit(pos, Vector3(cos(a) * 2.5, _rng.randf_range(1.0, 3.5), sin(a) * 2.5), _rng.randf_range(0.5, 0.9), Color("a0703c"))
@@ -193,6 +200,8 @@ func splinters(pos: Vector3, count: int) -> void:
 
 ## A lick of flame rising from [param pos] with velocity [param vel].
 func flame(pos: Vector3, vel: Vector3) -> void:
+	if relay.is_valid():
+		relay.call("flame", [pos, vel])
 	for k in 3:
 		var j := Vector3(_rng.randf_range(-0.6, 0.6), _rng.randf_range(0.0, 0.8), _rng.randf_range(-0.6, 0.6))
 		var col := Color("ffb040") if k == 0 else (Color("ff6a20") if k == 1 else Color("3a3430"))
@@ -201,6 +210,8 @@ func flame(pos: Vector3, vel: Vector3) -> void:
 
 ## A spray of fire along plane [param dir] from [param pos] (화염방사기).
 func flame_jet(pos: Vector3, dir: Vector3, reach: float) -> void:
+	if relay.is_valid():
+		relay.call("flame_jet", [pos, dir, reach])
 	for k in 5:
 		var d := dir.rotated(Vector3.UP, _rng.randf_range(-0.35, 0.35)) * reach * _rng.randf_range(1.2, 2.2)
 		_emit(pos, d + Vector3(0, _rng.randf_range(0.2, 1.2), 0), _rng.randf_range(0.3, 0.5),
@@ -209,6 +220,8 @@ func flame_jet(pos: Vector3, dir: Vector3, reach: float) -> void:
 
 ## Firework sparks (폭죽 미끼).
 func sparks(pos: Vector3) -> void:
+	if relay.is_valid():
+		relay.call("sparks", [pos])
 	for k in 10:
 		var a := _rng.randf() * TAU
 		var col := [Color("ff5050"), Color("ffe060"), Color("60c0ff")][k % 3] as Color
@@ -217,6 +230,8 @@ func sparks(pos: Vector3) -> void:
 
 ## Green sparkles rising around a healed survivor at [param pos].
 func heal_glow(pos: Vector3) -> void:
+	if relay.is_valid():
+		relay.call("heal_glow", [pos])
 	for k in 12:
 		var a := _rng.randf() * TAU
 		_emit(pos + Vector3(cos(a) * 0.4, 0.4, sin(a) * 0.4), Vector3(cos(a) * 0.3, _rng.randf_range(1.5, 3.0), sin(a) * 0.3),
@@ -268,6 +283,8 @@ func corpse(z: Zombie, dir: Vector3) -> void:
 
 ## Bright flash at a gun muzzle.
 func muzzle(pos: Vector3, _dir: Vector3) -> void:
+	if relay.is_valid():
+		relay.call("muzzle", [pos, _dir])
 	_flash.global_position = pos
 	_flash.light_energy = 6.0
 	_flash_life = 0.06
@@ -277,6 +294,8 @@ func muzzle(pos: Vector3, _dir: Vector3) -> void:
 
 ## A bullet tracer from [param from] to [param to].
 func tracer(from: Vector3, to: Vector3) -> void:
+	if relay.is_valid():
+		relay.call("tracer", [from, to])
 	var t := _tracers[_t_next]
 	_tracer_life[_t_next] = 0.06
 	_t_next = (_t_next + 1) % TRACERS
@@ -291,6 +310,8 @@ func tracer(from: Vector3, to: Vector3) -> void:
 
 ## Expanding shock ring for a screamer.
 func scream_ring(pos: Vector3) -> void:
+	if relay.is_valid():
+		relay.call("scream_ring", [pos])
 	var mi := MeshInstance3D.new()
 	var tm := TorusMesh.new()
 	tm.inner_radius = 0.9
