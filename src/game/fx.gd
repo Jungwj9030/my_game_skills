@@ -14,6 +14,7 @@ const MAX_CORPSES := 50
 const CORPSE_SECONDS := 25.0
 const FALL_SECONDS := 0.4
 const TRACERS := 16
+const NUMBERS := 24
 
 var trauma := 0.0
 ## Engine.time_scale outside hit-stop (smoke runs speed the game up).
@@ -35,6 +36,12 @@ var _t_next := 0
 var _flash: OmniLight3D
 var _flash_life := 0.0
 var _rings: Array[Dictionary] = []
+## Directional camera kick (screen metres), e.g. against a gunshot.
+var _kick := Vector2.ZERO
+var _numbers: Array[Label3D] = []
+var _number_life: PackedFloat32Array
+var _number_vel: PackedVector3Array
+var _n_next := 0
 
 
 func _ready() -> void:
@@ -114,10 +121,48 @@ func hitstop(seconds: float) -> void:
 	_hitstop = maxf(_hitstop, seconds)
 
 
-## Current camera offset (metres) from shake.
+## Kicks the camera against plane direction [param dir] by [param amount]
+## metres (recoil); it springs back within a few frames.
+func kick(dir: Vector2, amount: float) -> void:
+	# Screen x follows world x; world +z (plane y) is screen-down, so moving the
+	# camera back along -dir raises it by dir.y on screen.
+	_kick += Vector2(-dir.x, dir.y).normalized() * amount
+
+
+## Current camera offset (metres) from shake and kick.
 func shake_offset() -> Vector2:
 	var s := trauma * trauma * 0.6
-	return Vector2(_rng.randf_range(-s, s), _rng.randf_range(-s, s))
+	return Vector2(_rng.randf_range(-s, s), _rng.randf_range(-s, s)) + _kick
+
+
+## Pops a floating damage number above [param pos]. [param big] marks a kill.
+func damage_number(pos: Vector3, amount: float, big: bool = false) -> void:
+	if _numbers.is_empty():
+		var font: Font = get_parent().get("font") if get_parent() else null
+		_number_life.resize(NUMBERS)
+		_number_vel.resize(NUMBERS)
+		for k in NUMBERS:
+			var l := Label3D.new()
+			l.font = font
+			l.font_size = 44
+			l.pixel_size = 0.008
+			l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+			l.no_depth_test = true
+			l.outline_size = 10
+			l.outline_modulate = Color(0, 0, 0, 0.85)
+			l.visible = false
+			add_child(l)
+			_numbers.append(l)
+	var k := _n_next
+	_n_next = (_n_next + 1) % NUMBERS
+	var l := _numbers[k]
+	l.text = str(int(round(amount)))
+	l.modulate = Color("ffd24a") if big else Color(1, 1, 1)
+	l.font_size = 56 if big else 40
+	l.global_position = pos + Vector3(_rng.randf_range(-0.25, 0.25), 0, 0)
+	l.visible = true
+	_number_life[k] = 0.7
+	_number_vel[k] = Vector3(_rng.randf_range(-0.6, 0.6), 2.6, 0)
 
 
 func _emit(pos: Vector3, vel: Vector3, life: float, col: Color) -> void:
@@ -265,6 +310,15 @@ func _process(delta: float) -> void:
 		_flash_life -= delta
 		if _flash_life <= 0.0:
 			_flash.light_energy = 0.0
+	_kick = _kick.lerp(Vector2.ZERO, clampf(delta * 14.0, 0.0, 1.0))
+	for k in _numbers.size():
+		if _number_life[k] > 0.0:
+			_number_life[k] -= delta
+			_number_vel[k].y -= 5.0 * delta
+			_numbers[k].global_position += _number_vel[k] * delta
+			_numbers[k].modulate.a = clampf(_number_life[k] / 0.3, 0.0, 1.0)
+			if _number_life[k] <= 0.0:
+				_numbers[k].visible = false
 	for c in _corpses:
 		c["t"] = float(c["t"]) - delta
 		var fall := float(c["fall"])

@@ -274,7 +274,10 @@ func _physics_process(delta: float) -> void:
 	velocity = Vector3(mv.x, 0.0, mv.y)
 	move_and_slide()
 	global_position.y = 0.0
+	var stride_before := int(_walk / PI)
 	_walk += get_real_velocity().length() * delta * 2.2
+	if int(_walk / PI) != stride_before:
+		game.sfx.play("step", global_position, -22.0 if is_bot else -13.0, 0.15)
 	if want_attack and _cooldown <= 0.0 and not interacting:
 		_attack()
 	_animate()
@@ -507,11 +510,12 @@ func _attack() -> void:
 				game.toast("탄약이 없다! 근접 무기로 바꿈")
 			return
 		var shotgun := loadout.gun == "shotgun"
-		game.sfx.play("gun", global_position, (3.0 if shotgun else 0.0) - (3.0 if is_bot else 0.0), 0.08)
+		game.sfx.play("shotgun" if shotgun else "gun", global_position, -3.0 if is_bot else 0.0, 0.08)
 		game.fx.muzzle(World.to3(me + dir * 0.7, 1.1), World.to3(dir))
 		_recoil = 0.2 if shotgun else 0.12
 		if not is_bot:
 			game.fx.shake(0.32 if shotgun else 0.18)
+			game.fx.kick(dir, 0.3 if shotgun else 0.16)
 		var pellets := maxi(int(weapon_stat("pellets", "", 1)), 1)
 		var spread := deg_to_rad(weapon_stat("spread_degrees", "", 0.0))
 		for k in pellets:
@@ -527,7 +531,7 @@ func _attack() -> void:
 		for z: Zombie in game.zombies.duplicate():
 			var to := z.plane_pos() - me
 			if to.length() <= reach + z.radius and absf(dir.angle_to(to)) <= half_arc:
-				_on_hit(z.take_hit(dmg, dir))
+				_hit_zombie(z, dmg, dir)
 				if not is_bot:
 					game.fx.hitstop(0.07 if axe else 0.04)
 					game.fx.shake(0.22 if axe else 0.12)
@@ -550,8 +554,17 @@ func _fire_ray(me: Vector2, dir: Vector2, dmg: float) -> void:
 				best = z
 	if best:
 		end = me + dir * best_t
-		_on_hit(best.take_hit(dmg, dir))
+		_hit_zombie(best, dmg, dir)
 	game.fx.tracer(World.to3(me + dir * 0.7, 1.1), World.to3(end, 1.1))
+
+
+func _hit_zombie(z: Zombie, dmg: float, dir: Vector2) -> void:
+	var top := z.global_position + Vector3(0, 2.0, 0)
+	var killed := z.take_hit(dmg, dir)
+	if not is_bot:
+		game.fx.damage_number(top, dmg, killed)
+		game.on_player_hit(killed)
+	_on_hit(killed)
 
 
 func _on_hit(killed: bool) -> void:

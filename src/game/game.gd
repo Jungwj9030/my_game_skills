@@ -135,6 +135,7 @@ func choose_profession(id: String) -> void:
 	choosing_profession = false
 	_apply_professions(id)
 	get_tree().paused = false
+	sfx.play_ui("click")
 	sfx.play_ui("revive", -4.0)
 	alert(str(balance.get_value("alerts.start", "")))
 
@@ -323,6 +324,9 @@ func _process(delta: float) -> void:
 	sfx.set_loop_volume("rain", -10.0 if night else -16.0, delta)
 	sfx.set_loop_volume("drone", -8.0 if night else (-16.0 if cycle.is_dusk() else -80.0), delta)
 	sfx.set_loop_volume("heartbeat", -2.0 if low else -80.0, delta)
+	var calm := cycle.phase == DayNightCycle.Phase.DAY and not cycle.is_dusk() and not choosing_profession
+	sfx.set_loop_volume("music_day", -20.0 if calm and not ended else -80.0, delta * 0.5)
+	sfx.set_loop_volume("music_night", -13.0 if night and not ended else -80.0, delta * 0.5)
 	if ping_time_left > 0.0:
 		_ping_marker.visible = true
 		_ping_marker.position = World.to3(ping_pos, 1.5)
@@ -594,7 +598,7 @@ func on_crafted(s: Survivor, id: String) -> void:
 	if goals:
 		goals.on_crafted()
 	var r := recipes.get_recipe(id)
-	sfx.play("hammer", s.global_position, 0.0, 0.1)
+	sfx.play("craft", s.global_position, 0.0, 0.1)
 	fx.splinters(World.to3(world.workbench_pos, 1.0), 4)
 	if r.get("trap", false):
 		var b := trap_slot()
@@ -632,6 +636,12 @@ func trap_slot() -> Barricade:
 			best_key = key
 			best = b
 	return best
+
+
+## The player's attack connected (crosshair hit marker).
+func on_player_hit(killed: bool) -> void:
+	if _hud:
+		_hud.hit_marker(killed)
 
 
 ## A survivor killed a zombie.
