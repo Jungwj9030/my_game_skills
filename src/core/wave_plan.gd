@@ -56,3 +56,18 @@ func pop_due(elapsed: float) -> Array[Dictionary]:
 	while not entries.is_empty() and float(entries[0]["time"]) <= elapsed:
 		due.append(entries.pop_front())
 	return due
+
+
+## A gentler night for learning (첫 밤): every count × [code]defs.zombies[/code],
+## and a type listed in [code]defs.types[/code] × its own factor on top. A
+## count that was above 0 stays at least 1. Other keys are left alone.
+static func soften(counts: Dictionary, defs: Dictionary) -> Dictionary:
+	var out := counts.duplicate()
+	var all := float(defs.get("zombies", 1.0))
+	var per: Dictionary = defs.get("types", {})
+	for t in out:
+		var c := int(out[t])
+		if c <= 0:
+			continue
+		out[t] = maxi(int(round(c * all * float(per.get(t, 1.0)))), 1)
+	return out

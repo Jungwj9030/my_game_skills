@@ -229,6 +229,17 @@ var _guide_weapon := ""
 var _event_acc := 0.0
 ## Look-only props of today's event (checkpoint barriers); freed each morning.
 var _event_props: Node3D = null
+## "처음 보는 적" card: {title, desc, tip}, shown for [member meet_time] s.
+var meet_card: Dictionary = {}
+var meet_time := 0.0
+var _meet_queue: Array[Dictionary] = []
+var _meet_acc := 0.0
+## Why the player went down last ({cause, tip}; online: sent by the host).
+var down_report: Dictionary = {}
+## True once the player opened the workbench list (Tab / X) this run.
+var bench_opened := false
+## True when tonight was made gentler for a beginner (첫 밤).
+var gentle_night := false
 
 
 func _ready() -> void:
@@ -339,6 +350,11 @@ func _ready() -> void:
 	else:
 		_save_enabled = true
 		choosing_character = true
+		if roster.characters.is_empty():
+			# First time: no empty character list, straight to picking a job.
+			choosing_character = false
+			making_character = true
+			choosing_profession = true
 		if _args.has("team"):
 			team_mix = str(_args.get("mix", team_mix))
 		get_tree().paused = true
@@ -941,6 +957,9 @@ func _on_phase_changed(phase: DayNightCycle.Phase, night_index: int) -> void:
 		var nights: Array = balance.get_value("nights", [])
 		var counts: Dictionary = nights[mini(night_index - 1, nights.size() - 1)] if not nights.is_empty() else {}
 		counts = scaling.counts(counts)
+		gentle_night = _is_beginner_night(night_index)
+		if gentle_night:
+			counts = WavePlan.soften(counts, balance.dict("first_night"))
 		_wave = WavePlan.build(counts, cycle.night_seconds, balance.f("night_spawn_fraction", 0.75))
 		_night_elapsed = 0.0
 		_group_side.clear()
@@ -957,6 +976,8 @@ func _on_phase_changed(phase: DayNightCycle.Phase, night_index: int) -> void:
 		_set_up_furniture()
 		toast("%d번째 밤이 왔다. 새벽까지 버텨라!" % night_index)
 		show_tip("first_night")
+		if gentle_night:
+			toast("첫 밤은 무리가 조금 작다. 규칙을 익혀 두자")
 		if night_index >= cycle.nights_to_win:
 			toast("%s의 마지막 밤. 큰 놈이 온다는 소문이 있다…" % region.get("name", ""))
 	elif phase == DayNightCycle.Phase.DAY:
@@ -978,6 +999,15 @@ func _on_phase_changed(phase: DayNightCycle.Phase, night_index: int) -> void:
 		sfx.play_ui("dawn", -2.0)
 		toast("%d일차 아침. 살아남았다! 건물에 물자가 다시 생겼다" % night_index)
 		_start_day()
+
+
+## True on Seoul's first night for a character with few runs: a gentler
+## night to learn the rules on ("first_night" in the balance file).
+func _is_beginner_night(night_index: int) -> bool:
+	if night_index != 1 or journey.index != 0:
+		return false
+	var runs := profile.runs if profile else 0
+	return runs < balance.i("first_night.beginner_runs", 0)
 
 
 func _start_day() -> void:
@@ -1044,6 +1074,9 @@ func on_searched(s: Survivor, spot: LootSpot) -> void:
 			goals.on_found(extra)
 	s.stats.items_found += found.size()
 	sfx.play("pickup", s.global_position, -2.0 if not s.is_bot else -10.0)
+	if not s.is_bot:
+		var got := "빈손" if found.is_empty() else "+" + Game.items_text(found).replace(", ", "  +")
+		personal(s, "dmg", [s.global_position + Vector3(0, 2.3, 0), 0.0, false, got])
 	if spot is SupplyCrate:
 		goals.on_supply_opened()
 		sfx.play_ui("revive")
@@ -1172,11 +1205,20 @@ func on_infected(s: Survivor) -> void:
 		toast("%s 감염됨! 해독제나 간호사 치료가 필요하다" % s.display_name)
 
 
+## Tip [param id] on [param s]'s own screen (mine here, a friend's there).
+func _tip_for(s: Survivor, id: String) -> void:
+	if s == player and not net_puppet:
+		show_tip(id)
+	elif s.peer_id != 0:
+		personal(s, "tip", [id])
+
+
 ## [param s] is standing in a stinker's gas this frame.
 func on_gassed(s: Survivor) -> void:
 	if s.is_bot:
 		return
 	personal(s, "hurt", [0.3])
+	_tip_for(s, "gas")
 	if _gas_toast <= 0.0:
 		_gas_toast = 6.0
 		personal(s, "toast", ["독한 악취! 가까이 가지 말고 총으로 쏴라"])
@@ -1228,6 +1270,8 @@ func on_crafted(s: Survivor, id: String) -> void:
 		goals.on_crafted()
 	var r := recipes.get_recipe(id)
 	sfx.play("craft", s.global_position, 0.0, 0.1)
+	if not s.is_bot:
+		personal(s, "dmg", [s.global_position + Vector3(0, 2.3, 0), 0.0, true, "+" + recipes.display_name(id)])
 	fx.splinters(World.to3(world.workbench_pos, 1.0), 4)
 	if r.get("trap", false):
 		var b := trap_slot()
@@ -1419,6 +1463,12 @@ func _on_zombie_died(z: Zombie) -> void:
 
 func _on_survivor_down(s: Survivor) -> void:
 	sfx.play("down", s.global_position, 2.0)
+	s.down_report = explain_down(s)
+	if s == player:
+		down_report = s.down_report
+		toast("쓰러진 이유: " + str(down_report.get("cause", "")))
+	elif s.peer_id != 0:
+		personal(s, "down", [s.down_report])
 	if s != player:
 		show_tip("downed")
 	personal(s, "shake", [0.5])
@@ -1433,6 +1483,34 @@ func _on_survivor_down(s: Survivor) -> void:
 		if not o.stats.is_downed or o.self_revive_in > 0.0:
 			return
 	_end(false)
+
+
+## Why [param s] went down, as {cause, tip} ([DeathReport] with the
+## "death_report" rules and the zombie codex for names and tips).
+func explain_down(s: Survivor) -> Dictionary:
+	var defs := balance.dict("death_report")
+	var names: Dictionary = (defs.get("names", {}) as Dictionary).duplicate()
+	var tips := {}
+	for z in balance.dict("codex").get("zombies", []):
+		names[str(z.get("type", ""))] = str(z.get("name", ""))
+		tips[str(z.get("type", ""))] = str(z.get("tip", ""))
+	var me := s.plane_pos()
+	var alone := true
+	for o in survivors:
+		if o != s and not o.stats.is_downed and o.plane_pos().distance_to(me) <= float(defs.get("alone_radius", 8.0)):
+			alone = false
+	var breached := false
+	var sh := world.shelter_at(me)
+	if sh == null:
+		sh = night_shelter_for(s)
+	for b in sh.barricades:
+		if not b.state.is_intact():
+			breached = true
+	var night := cycle.phase == DayNightCycle.Phase.NIGHT
+	var facts := {"by": s.down_cause(), "night": night, "outside": world.shelter_at(me) == null,
+		"spotted": s.stealth.spotted, "alone": alone and survivors.size() > 1, "breached": breached and night,
+		"had_antidote": stash.count("antidote") > 0, "had_med": stash.count("med") > 0}
+	return DeathReport.explain(facts, defs.get("rules", []), names, tips)
 
 
 ## Adds screen shake for an event at [param pos], fading with distance.
@@ -1520,6 +1598,7 @@ func on_burned(s: Survivor) -> void:
 	if s.is_bot:
 		return
 	personal(s, "hurt", [0.35])
+	_tip_for(s, "fire")
 	if _gas_toast <= 0.0:
 		_gas_toast = 4.0
 		personal(s, "toast", ["앗 뜨거! 불에서 나와라"])
@@ -1692,9 +1771,8 @@ func _end(p_won: bool) -> void:
 		return
 	ended = true
 	won = p_won
-	if not p_won and _tips_on and not roster.tips_seen.has("death"):
-		roster.tips_seen.append("death")
-		toast(str((balance.dict("tutorial").get("tips", {}) as Dictionary).get("death", "")))
+	if not p_won and down_report.is_empty() and player.stats.is_downed:
+		down_report = explain_down(player)
 	if won and profile:
 		_grant_blueprint("%s을(를) 지나며" % region.get("name", ""), balance.i("blueprints.region", 1))
 	_award_xp()
@@ -1706,7 +1784,8 @@ func _end(p_won: bool) -> void:
 		var per: Array = []
 		for s in survivors:
 			per.append({"kills": s.stats.kills, "revives": s.stats.revives_given, "rescues": s.stats.rescues,
-				"crafted": s.stats.items_crafted, "found": s.stats.items_found, "kill_types": s.kill_types})
+				"crafted": s.stats.items_crafted, "found": s.stats.items_found, "kill_types": s.kill_types,
+				"report": s.down_report})
 		net.send_msg("end", [p_won, per, boss_kills, pings_sent])
 
 
@@ -1818,7 +1897,7 @@ func guide_did(s: Survivor, action: String) -> void:
 
 ## Shows tip [param id] (bottom centre) the first time it comes up.
 func show_tip(id: String) -> void:
-	if net and net.is_host() and not id in ["infected", "hungry"]:
+	if net and net.is_host() and not id in ["infected", "hungry", "gas", "fire"]:
 		net.send_msg("tip", [id])
 	if not _tips_on:
 		return
@@ -1849,6 +1928,13 @@ func _tick_guide(delta: float) -> void:
 	tip_time = maxf(tip_time - delta / maxf(Engine.time_scale, 0.01), 0.0)
 	if tip_time <= 0.0 and not _tip_queue.is_empty():
 		_show_tip_text(_tip_queue.pop_front())
+	meet_time = maxf(meet_time - delta / maxf(Engine.time_scale, 0.01), 0.0)
+	if meet_time <= 0.0 and not _meet_queue.is_empty():
+		_show_meet(_meet_queue.pop_front())
+	_meet_acc += delta
+	if _tips_on and _meet_acc >= 0.25:
+		_meet_acc = 0.0
+		_check_meet()
 	if guide == null or guide.is_done():
 		return
 	if _guide_from != Vector2.INF and player.plane_pos().distance_to(_guide_from) > 3.0:
@@ -1858,6 +1944,37 @@ func _tick_guide(delta: float) -> void:
 		guide.did("switch")
 	if player.stats.hunger < player.stats.max_hunger * 0.3:
 		show_tip("hungry")
+
+
+## The first time the player sees a kind of zombie up close, a card names it
+## and says how to deal with it (from the codex). Once per save.
+func _check_meet() -> void:
+	if _run_time < balance.f("tutorial.meet_after_seconds", 6.0):
+		return  # Let the opening alert and the first step land first.
+	var seen: Array[String] = guide.seen if guide else roster.tips_seen
+	var r2 := pow(balance.f("tutorial.meet_radius", 13.0), 2)
+	var me := player.plane_pos()
+	for z in zombies:
+		if not is_instance_valid(z) or z.type == "boss" or seen.has("meet_" + z.type):
+			continue
+		if z.plane_pos().distance_squared_to(me) > r2:
+			continue
+		seen.append("meet_" + z.type)
+		for c in balance.dict("codex").get("zombies", []):
+			if str(c.get("type", "")) == z.type:
+				var card := {"title": str(c.get("name", "")), "desc": str(c.get("desc", "")), "tip": str(c.get("tip", "")), "type": z.type}
+				if meet_time > 1.0:
+					_meet_queue.append(card)
+				else:
+					_show_meet(card)
+		if _save_enabled:
+			SaveStore.save_roster(roster)
+
+
+func _show_meet(card: Dictionary) -> void:
+	meet_card = card
+	meet_time = balance.f("tutorial.meet_seconds", 8.0)
+	sfx.play_ui("warning", -8.0)
 
 
 ## Nightfall: carried furniture goes into the building the team sleeps in.
@@ -2004,6 +2121,8 @@ func _generator_volume() -> float:
 
 ## A zombie [param z] hit barricade [param b]: a powered building shocks it.
 func on_barricade_struck(z: Zombie, b: Barricade) -> void:
+	if not b.state.is_intact() and cycle.phase == DayNightCycle.Phase.NIGHT:
+		show_tip("breach")
 	for sh in world.shelters:
 		if sh.owns(b) and kit.is_powered(sh.name):
 			var at := World.to3(b.center(), 0.9)
@@ -2417,6 +2536,9 @@ func _apply_personal(kind: String, args: Array) -> void:
 			guide_did(player, str(args[0]))
 		"tip":
 			show_tip(str(args[0]))
+		"down":
+			down_report = args[0]
+			toast("쓰러진 이유: " + str(down_report.get("cause", "")))
 		"ui":
 			var r := sfx.relay
 			sfx.relay = Callable()
@@ -2756,6 +2878,8 @@ func _net_end(args: Array) -> void:
 		player.stats.rescues = int(d.get("rescues", 0))
 		player.stats.items_crafted = int(d.get("crafted", 0))
 		run_kills = d.get("kill_types", {})
+		if not won and (d.get("report", {}) as Dictionary).size() > 0:
+			down_report = d["report"]
 	boss_kills = int(args[2])
 	_award_xp()
 	_hud.show_results(won)

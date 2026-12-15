@@ -83,6 +83,13 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 		if k >= KEY_1 and k <= KEY_5:
 			pick = k - KEY_1
+		elif k == KEY_ENTER or k == KEY_KP_ENTER:
+			# Enter: the quickest way in (last character, then four people).
+			if game.choosing_character:
+				var last := game.roster.find(game.roster.last_id)
+				pick = game.roster.characters.find(last) if last else 0
+			elif game.choosing_team:
+				pick = 3
 		elif k == KEY_M and game.choosing_team:
 			game.cycle_mix()
 			get_viewport().set_input_as_handled()
@@ -263,6 +270,11 @@ func _icon(kind: String, c: Vector2, s: float) -> void:
 			for k in 8:
 				var d := Vector2.from_angle(k * TAU / 8.0)
 				_canvas.draw_line(c + d * h * 0.8, c + d * h * 1.1, Color("ffc94a"), 2.0)
+		"zombie":
+			_canvas.draw_circle(c, h * 0.85, Color("6f8f5a"))
+			_canvas.draw_circle(c + Vector2(-h * 0.32, -h * 0.1), h * 0.17, Color("ff4a3a"))
+			_canvas.draw_circle(c + Vector2(h * 0.32, -h * 0.1), h * 0.17, Color("ff4a3a"))
+			_canvas.draw_line(c + Vector2(-h * 0.35, h * 0.4), c + Vector2(h * 0.35, h * 0.35), Color("2a2a22"), 2.0)
 		"moon":
 			_canvas.draw_circle(c, h * 0.8, Color("c8d4ff"))
 			_canvas.draw_circle(c + Vector2(h * 0.4, -h * 0.25), h * 0.65, Color(0.06, 0.07, 0.09))
@@ -287,7 +299,8 @@ func _draw_hud() -> void:
 	var vs := _canvas.get_viewport_rect().size
 	_draw_clock(vs)
 	var y := _draw_team()
-	_draw_goals(Vector2(10, y + 8))
+	y = _draw_now(Vector2(10, y + 8), vs)
+	_draw_goals(Vector2(10, y + 6))
 	_draw_bottom_bar(vs)
 	_draw_workbench(vs)
 	_draw_crate_arrow(vs)
@@ -299,6 +312,7 @@ func _draw_hud() -> void:
 	if _alert_t > 0.0:
 		_draw_alert(vs)
 	_draw_prompt(vs)
+	_draw_meet(vs)
 	_draw_guide(vs)
 	_draw_messages(vs)
 	if game.ping_time_left > 0.0:
@@ -494,6 +508,9 @@ func _draw_prompt(vs: Vector2) -> void:
 		return
 	if p.stats.is_downed:
 		_text(Vector2(0, vs.y * 0.5 + 90), "쓰러졌다! 동료가 살려주기를 기다려라", 20, Color("ff6b6b"), vs.x, HORIZONTAL_ALIGNMENT_CENTER)
+		var why := str(game.down_report.get("cause", ""))
+		if why != "":
+			_text(Vector2(0, vs.y * 0.5 + 116), why, 16, Color(1, 1, 1, 0.8), vs.x, HORIZONTAL_ALIGNMENT_CENTER)
 		return
 	var prompt := p.interact_label()
 	if prompt == "":
@@ -522,7 +539,9 @@ func _draw_guide(vs: Vector2) -> void:
 		return
 	var y := vs.y - 118.0
 	var g := game.guide
-	if g and not g.is_done():
+	# Steps are for the calm of day; at dusk and night "지금 할 일" leads.
+	var calm := game.cycle.phase == DayNightCycle.Phase.DAY and not game.cycle.is_dusk()
+	if g and not g.is_done() and calm:
 		var st := g.current()
 		var key := str(st.get("key", ""))
 		var text := str(st.get("text", ""))
@@ -612,7 +631,8 @@ func _draw_pause(vs: Vector2) -> void:
 
 func _draw_profession_select(vs: Vector2) -> void:
 	_canvas.draw_rect(Rect2(Vector2.ZERO, vs), Color(0, 0, 0, 0.78))
-	_text(Vector2(0, vs.y * 0.18), "새 캐릭터: 어떤 직업으로 키울까?", 34, Color.WHITE, vs.x, HORIZONTAL_ALIGNMENT_CENTER)
+	var first := game.roster.characters.is_empty()
+	_text(Vector2(0, vs.y * 0.18), "처음 오셨군요! 어떤 직업으로 살아남을까?" if first else "새 캐릭터: 어떤 직업으로 키울까?", 34, Color.WHITE, vs.x, HORIZONTAL_ALIGNMENT_CENTER)
 	var sub := "한 번 정하면 이 캐릭터의 직업은 바뀌지 않는다. 판을 거듭할수록 레벨이 올라 그 직업다워진다."
 	_text(Vector2(0, vs.y * 0.18 + 36), sub, 16,
 		Color(1, 1, 1, 0.75), vs.x, HORIZONTAL_ALIGNMENT_CENTER)
@@ -648,7 +668,8 @@ func _draw_profession_select(vs: Vector2) -> void:
 		for k in perks.size():
 			_text(Vector2(r.position.x + 16, py + 20 + k * 18), "Lv%d %s" % [int(perks[k].get("level", 0)), perks[k].get("text", "")],
 				12, Color(1, 1, 1, 0.65), w - 24)
-	_text(Vector2(0, y0 + h + 44), "숫자 1~4 또는 클릭으로 고르기", 18, Color(1, 1, 1, 0.8), vs.x, HORIZONTAL_ALIGNMENT_CENTER)
+	_text(Vector2(0, y0 + h + 44), "숫자 1~4 또는 클릭으로 고르기" + (" · 잘 모르겠으면 1 간호사 (동료를 치료한다)" if first else ""),
+		18, Color(1, 1, 1, 0.8), vs.x, HORIZONTAL_ALIGNMENT_CENTER)
 
 
 ## Start screen: how many survivors (1 = 솔로). More people, more zombies.
@@ -678,7 +699,11 @@ func _draw_team_select(vs: Vector2) -> void:
 		sb.set_corner_radius_all(12)
 		sb.border_color = Color("f2d14b") if hover else Color(1, 1, 1, 0.1)
 		sb.set_border_width_all(2)
+		if i == 3:
+			sb.border_color = Color("f2d14b") if hover else Color(0.62, 0.88, 0.54, 0.7)
 		_canvas.draw_style_box(sb, r)
+		if i == 3:
+			_text(Vector2(r.position.x, r.end.y - 12), "추천 · Enter", 14, Color("9fe08a"), r.size.x - 14, HORIZONTAL_ALIGNMENT_RIGHT)
 		for k in i + 1:
 			var c := r.position + Vector2(w - 26 - k * 22, 34)
 			_canvas.draw_circle(c + Vector2(0, -7), 6, Color(1, 1, 1, 0.8))
@@ -702,7 +727,7 @@ func _draw_team_select(vs: Vector2) -> void:
 	_text(Vector2(0, my), "내 캐릭터: " + who, 17, Color("f2d14b"), vs.x, HORIZONTAL_ALIGNMENT_CENTER)
 	var mw := _key(Vector2(vs.x * 0.5 - 170, my + 34), "M", 15)
 	_text(Vector2(vs.x * 0.5 - 160 + mw, my + 34), "동료 직업: " + str(mixes.get(game.team_mix, game.team_mix)), 17, Color.WHITE)
-	_text(Vector2(0, my + 70), "숫자 1~4 또는 클릭으로 고르기", 18, Color(1, 1, 1, 0.8), vs.x, HORIZONTAL_ALIGNMENT_CENTER)
+	_text(Vector2(0, my + 70), "Enter: 넷이서 바로 시작 · 숫자 1~4 또는 클릭으로 고르기", 18, Color(1, 1, 1, 0.8), vs.x, HORIZONTAL_ALIGNMENT_CENTER)
 
 
 func _draw_workbench(vs: Vector2) -> void:
@@ -711,6 +736,14 @@ func _draw_workbench(vs: Vector2) -> void:
 		return
 	var book := game.recipes
 	var w := 380.0
+	var g := game.guide
+	if g and not g.is_done() and not game.bench_opened and str(g.current().get("id", "")) != "craft":
+		# First run: a one-line sign instead of 21 recipes over the screen.
+		var cr := Rect2(vs.x - 300 - 14, 150, 300, 36)
+		_panel(cr, Color("f2d14b"))
+		var kw := _key(Vector2(cr.position.x + 12, cr.position.y + 24), "Tab", 13)
+		_text(Vector2(cr.position.x + 22 + kw, cr.position.y + 24), "작업대: 제작 목록 펼치기", 15, Color("f2d14b"))
+		return
 	var rows := 12
 	var x := vs.x - w - 14
 	var y := 150.0
@@ -770,6 +803,93 @@ func _weapon_lines(id: String) -> Array:
 	var loud := "조용함" if noise < 0.5 else ("시끄러움" if noise < 3.0 else "아주 시끄러움")
 	var dmg := int(float(d.get("damage", 0)) * maxi(int(d.get("pellets", 1)), 1))
 	return ["%s · 한 번에 피해 %d · %s" % [d.get("name", id), dmg, loud], str(d.get("desc", ""))]
+
+
+## "지금 할 일": the one thing to do now, under the team list. At dusk and
+## night, when the player is outside, an arrow points at the shelter.
+func _draw_now(at: Vector2, vs: Vector2) -> float:
+	if game.in_menu() or game.ended:
+		return at.y
+	var f := now_facts()
+	var task := NowTask.pick(f, game.balance.dict("now_task"))
+	var text := str(task.get("text", ""))
+	if text == "" or str(task.get("key", "")) == "downed":
+		return at.y
+	if str(task.get("kind", "")) == "shelter":
+		var sh: Shelter = f["_shelter"]
+		_draw_marker(vs, sh.rect.get_center(), "은신처 · " + sh.name, Color("9fe08a"))
+	var urgent := str(task.get("key", "")) in ["mate_downed", "infected", "infected_antidote", "dusk_go", "night_out"]
+	var accent := Color("ff8a5c") if urgent else Color("9fe08a")
+	var w := 300.0
+	var lines := ceili(game.font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x / (w - 24))
+	var h := 30.0 + 20.0 * lines
+	_panel(Rect2(at, Vector2(w, h)), accent, 0.78)
+	var blink := 0.75 + 0.25 * sin(_time * 6.0) if urgent else 1.0
+	_text(at + Vector2(12, 18), "▶ 지금 할 일", 12, Color(accent.r, accent.g, accent.b, blink))
+	_canvas.draw_multiline_string_outline(game.font, at + Vector2(12, 39), text, HORIZONTAL_ALIGNMENT_LEFT, w - 24, 16, -1, 4, Color(0, 0, 0, 0.6))
+	_canvas.draw_multiline_string(game.font, at + Vector2(12, 39), text, HORIZONTAL_ALIGNMENT_LEFT, w - 24, 16, -1, Color.WHITE)
+	return at.y + h
+
+
+## What [NowTask] looks at, from the player's side of the game.
+func now_facts() -> Dictionary:
+	var p := game.player
+	var c := game.cycle
+	var phase := "night" if c.phase == DayNightCycle.Phase.NIGHT else ("dusk" if c.is_dusk() else "day")
+	var here := game.world.shelter_at(p.plane_pos())
+	# With "다 같이 내 건물로" (G) the team comes to whatever building I am in.
+	var sh: Shelter = here if here and (phase == "night" or game.team_together) else game.night_shelter_for(p)
+	var bare := ""
+	var weakest := ""
+	var low := INF
+	for b in sh.barricades:
+		if b.state.planks() == 0 and bare == "":
+			bare = b.label
+		if b.state.can_repair() and b.state.hp < low:
+			low = b.state.hp
+			weakest = b.label
+	var mate := ""
+	for s in game.survivors:
+		if s != p and s.stats.is_downed and s.self_revive_in <= 0.0:
+			mate = s.display_name
+			break
+	var goal := ""
+	if game.goals:
+		for g in game.goals.goals:
+			if not g["done"]:
+				goal = str(g.get("text", ""))
+				var count := int(g.get("count", 1))
+				if count > 1 and g["kind"] != "board":
+					goal += " (%d/%d)" % [int(g["progress"]), count]
+				break
+	return {"me_downed": p.stats.is_downed, "mate_downed": mate, "infected": p.stats.infected,
+		"antidote": game.stash.count("antidote"), "starving": p.stats.hunger < p.stats.max_hunger * 0.2,
+		"food": game.stash.count("food"), "phase": phase, "in_shelter": here != null and here == sh,
+		"shelter": sh.name, "bare": bare, "planks": game.stash.count("planks"), "weakest": weakest,
+		"goal": goal, "_shelter": sh}
+
+
+## "처음 보는 적" card: name, what it does, how to deal with it.
+func _draw_meet(vs: Vector2) -> void:
+	if game.meet_time <= 0.0 or game.meet_card.is_empty() or game.in_menu() or game.ended:
+		return
+	var c := game.meet_card
+	var a := clampf(game.meet_time, 0.0, 1.0)
+	var slide := clampf((game.balance.f("tutorial.meet_seconds", 8.0) - game.meet_time) / 0.25, 0.0, 1.0)
+	var w := 440.0
+	var r := Rect2(vs.x * 0.5 - w * 0.5, lerpf(120.0, 150.0, ease(slide, 0.4)), w, 92)
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.16, 0.05, 0.05, 0.9 * a)
+	sb.set_corner_radius_all(10)
+	sb.border_color = Color(1, 0.42, 0.35, 0.8 * a)
+	sb.set_border_width_all(2)
+	_canvas.draw_style_box(sb, r)
+	_canvas.draw_circle(r.position + Vector2(36, 46), 22, Color(1, 1, 1, 0.08 * a))
+	_icon("zombie", r.position + Vector2(36, 46), 24)
+	_text(r.position + Vector2(70, 22), "처음 보는 적", 12, Color(1, 0.55, 0.5, a))
+	_text(r.position + Vector2(160, 22), str(c.get("title", "")), 18, Color(1, 0.9, 0.85, a))
+	_text(r.position + Vector2(70, 47), str(c.get("desc", "")), 14, Color(1, 1, 1, 0.85 * a), w - 84)
+	_text(r.position + Vector2(70, 73), "대처: " + str(c.get("tip", "")), 14, Color(0.7, 1, 0.65, a), w - 84)
 
 
 func _draw_goals(at: Vector2) -> void:
@@ -881,7 +1001,9 @@ func _draw_results(vs: Vector2) -> void:
 	_canvas.draw_rect(Rect2(Vector2.ZERO, vs), Color(0, 0, 0, 0.72))
 	var j := game.journey
 	var more := game.won and not j.is_last()
-	var r := Rect2(vs.x * 0.5 - 380, vs.y * 0.08, 760, 250 + 52 * game.survivors.size() + 60)
+	var why: Dictionary = game.down_report if not game.won else {}
+	var why_h := 70.0 if not why.is_empty() else 0.0
+	var r := Rect2(vs.x * 0.5 - 380, vs.y * 0.08, 760, 250 + 52 * game.survivors.size() + 60 + why_h)
 	_panel(r, Color(0, 0, 0, 0), 0.92)
 	var place := str(game.region.get("name", ""))
 	var title := ""
@@ -945,6 +1067,13 @@ func _draw_results(vs: Vector2) -> void:
 			news.append("업적: " + ", ".join(game.new_achievements))
 		if not news.is_empty():
 			_text(Vector2(r.position.x + 40, xy + 34), " · ".join(news), 15, Color("ffd24a"), r.size.x - 80)
+	if not why.is_empty():
+		var wr := Rect2(r.position.x + 30, r.end.y - 52 - why_h, r.size.x - 60, why_h - 8)
+		_panel(wr, Color("ff6b6b"), 0.55)
+		_text(wr.position + Vector2(16, 24), "왜 쓰러졌나", 13, Color("ff9a8a"))
+		_text(wr.position + Vector2(104, 24), str(why.get("cause", "")), 17, Color.WHITE, wr.size.x - 120)
+		_text(wr.position + Vector2(16, 50), "다음엔", 13, Color("9fe08a"))
+		_text(wr.position + Vector2(104, 50), str(why.get("tip", "")), 15, Color(0.85, 1, 0.8), wr.size.x - 120)
 	var ky := r.end.y - 22
 	if more:
 		var nx := str(j.next_region().get("name", ""))
@@ -1048,7 +1177,7 @@ func _draw_character_select(vs: Vector2) -> void:
 				12, Color("9fe08a"), w - 24)
 		if hover:
 			_text(r.position + Vector2(16, h - 12), "Delete: 지우기", 12, Color(1, 0.5, 0.45, 0.8))
-	var tip := "숫자 또는 클릭으로 고르기 · C: 도감·기록·업적"
+	var tip := "Enter: 지난 캐릭터로 바로 · 숫자 또는 클릭으로 고르기 · C: 도감·기록·업적"
 	if roster.characters.is_empty():
 		tip = "처음이라면 '새 캐릭터'로 직업을 골라 시작하자"
 	_text(Vector2(0, y0 + h + 44), tip, 18, Color(1, 1, 1, 0.8), vs.x, HORIZONTAL_ALIGNMENT_CENTER)

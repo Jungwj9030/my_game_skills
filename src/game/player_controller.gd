@@ -44,6 +44,7 @@ func update(s: Survivor, _delta: float) -> void:
 	if Input.is_action_just_pressed("craft_prev"):
 		step = -1
 	if step != 0:
+		g.bench_opened = true
 		var order := g.recipes.order
 		if not order.is_empty():
 			g.do_action(s, "craft", [order[posmod(order.find(s.craft_choice) + step, order.size())]])
