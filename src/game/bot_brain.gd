@@ -17,6 +17,9 @@ extends RefCounted
 ## The team's crafter (the bot that crafts fastest, usually the 목수) also
 ## makes things at the workbench late in the day and at night
 ## (see [method pick_recipe]); the 간호사 uses a med when a nearby teammate is hurt.
+## The boss 거인 changes everything near it ([method _boss_tactics]): roll out
+## of a slam circle or charge lane, kite it when it hunts you, otherwise get
+## behind it and hit its weak back. Bots run (Shift) on long trips.
 ## Thresholds come from game_balance.json "bots".
 
 const THINK_INTERVAL := 0.25
@@ -44,7 +47,10 @@ func update(s: Survivor, delta: float) -> void:
 	var g := s.game
 	s.want_interact = _interact
 	s.want_attack = false
+	s.want_sprint = false
 	s.move_dir = Vector2.ZERO
+	if _boss_tactics(s):
+		return
 	if _fight and is_instance_valid(_fight):
 		var to := _fight.plane_pos() - s.plane_pos()
 		var err := deg_to_rad(g.balance.f("bots.aim_error_degrees", 10.0) * s.profession.mul("aim_error"))
@@ -75,6 +81,8 @@ func update(s: Survivor, delta: float) -> void:
 		var wp := g.world.detour(s.plane_pos(), g.world.next_waypoint(s.plane_pos(), _goal))
 		s.move_dir = s.plane_pos().direction_to(wp)
 		s.aim_dir = s.move_dir
+		var far := s.plane_pos().distance_to(_goal) > g.balance.f("bots.sprint_beyond", 10.0)
+		s.want_sprint = far and s.stamina.ratio() > g.balance.f("bots.sprint_min_stamina", 0.5)
 
 
 func _decide(s: Survivor) -> void:
@@ -159,6 +167,52 @@ func _decide(s: Survivor) -> void:
 
 ## True when planks are in the stash and some opening of [param home]
 ## could take one.
+func _boss_tactics(s: Survivor) -> bool:
+	var g := s.game
+	var b := g.boss
+	if b == null or not is_instance_valid(b) or b.hp <= 0.0 or _interact:
+		return false
+	var me := s.plane_pos()
+	var bp := b.plane_pos()
+	var d := me.distance_to(bp)
+	if d > g.balance.f("bots.boss_engage_distance", 16.0):
+		return false
+	if b.threatens(me):
+		# Roll sideways out of the slam circle or the charge lane.
+		var away := (me - (b.slam_at if b.mode == "slam" else bp)).normalized()
+		if b.mode != "slam":
+			away = b.charge_dir.orthogonal() * (1.0 if b.charge_dir.orthogonal().dot(me - bp) >= 0.0 else -1.0)
+		s.move_dir = away
+		s.want_sprint = true
+		if s.stamina.can_roll():
+			s.want_roll = true
+		return true
+	s.aim_dir = me.direction_to(bp)
+	if b.target_survivor() == s:
+		# Hunted: keep it at arm's length and shoot; others get its back.
+		var want := g.balance.f("bots.boss_kite_distance", 6.0)
+		s.move_dir = (me - bp).normalized() if d < want else Vector2.ZERO
+		if _may_shoot(s) and s.has_ammo("gun"):
+			s.set_weapon("gun")
+			s.want_attack = true
+		elif d <= s.weapon_stat("range", "melee", 1.6) + b.radius:
+			s.set_weapon("melee")
+			s.want_attack = true
+		return true
+	# Not hunted: circle round to its back and hit the weak spot.
+	var behind := bp - b.facing() * (b.radius + 1.0)
+	if me.distance_to(behind) > 0.8:
+		s.move_dir = me.direction_to(behind)
+		s.want_sprint = me.distance_to(behind) > 3.0 and s.stamina.ratio() > 0.3
+	if d <= s.weapon_stat("range", "melee", 1.6) + b.radius:
+		s.set_weapon("melee")
+		s.want_attack = true
+	elif _may_shoot(s) and b.is_from_behind(me.direction_to(bp)) and d < 10.0:
+		s.set_weapon("gun")
+		s.want_attack = true
+	return true
+
+
 func _board_needed(g: Game, home: Shelter) -> bool:
 	if g.stash.count("planks") <= 0:
 		return false

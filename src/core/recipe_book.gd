@@ -11,6 +11,8 @@ extends RefCounted
 ## [br]- [code]trap[/code]: true when the result is a trap placed outside an opening
 ## [br]- [code]seconds[/code]: hold-E time at the workbench
 ## [br]- [code]bonus_by[/code]: optional {profession id: extra count of each made item}
+## [br]- [code]blueprint[/code]: true when it needs a 설계도 (weapon blueprint)
+##   the character has earned ([method locked])
 ## Design: design/game-brief.md (Crafting).
 
 var recipes: Dictionary = {}
@@ -30,6 +32,21 @@ static func from_defs(defs: Dictionary) -> RecipeBook:
 ## Recipe [param id] ({} if unknown).
 func get_recipe(id: String) -> Dictionary:
 	return recipes.get(id, {})
+
+
+## True when [param id] needs a blueprint that [param unlocked] (recipe ids
+## the character owns) does not have.
+func locked(id: String, unlocked: Array) -> bool:
+	return bool(get_recipe(id).get("blueprint", false)) and not unlocked.has(id)
+
+
+## Recipe ids that need a blueprint, in display order.
+func blueprint_ids() -> Array[String]:
+	var out: Array[String] = []
+	for id in order:
+		if get_recipe(id).get("blueprint", false):
+			out.append(id)
+	return out
 
 
 ## Korean name of [param id].

@@ -30,6 +30,14 @@ var move_dir := Vector2.ZERO
 var aim_dir := Vector2.DOWN
 var want_attack := false
 var want_interact := false
+## Hold to run (Shift); costs stamina, no attacking while running.
+var want_sprint := false
+## Set to roll once (Space); the survivor clears it.
+var want_roll := false
+## Running and rolling fuel (기력).
+var stamina: Stamina
+## True on frames the survivor is running.
+var sprinting := false
 ## Workbench recipe this survivor makes when holding interact at the bench.
 var craft_choice := ""
 
@@ -75,6 +83,11 @@ var self_revive_in := 0.0
 ## Fractional ammo used by weapons that fire many times per item (전기톱, 화염방사기).
 var _ammo_credit := {}
 var _fire_flash := 0.0
+var _mv: Dictionary = {}
+var _roll_t := 0.0
+var _roll_cd := 0.0
+var _roll_dir := Vector2.DOWN
+var _dodge_toast := 0.0
 
 
 ## Configures the survivor. Call before adding to the tree.
@@ -89,10 +102,13 @@ func setup(p_game: Game, p_index: int, p_name: String, p_color: Color, p_is_bot:
 	gear.merge(game.balance.dict("armor"))
 	gear.erase("_note")
 	loadout = Loadout.new(gear)
+	loadout.configure_grades(game.balance.dict("weapon_grades"))
 	profession = Profession.from_defs({}, "")
 	_base_speed = game.balance.f("survivor.move_speed", 5.0)
 	_speed = _base_speed
 	_interact_range = game.balance.f("survivor.interact_range", 1.5)
+	_mv = game.balance.dict("movement")
+	stamina = Stamina.from_defs(_mv)
 	collision_layer = World.LAYER_SURVIVOR
 	collision_mask = World.LAYER_WALL
 	var shape := CollisionShape3D.new()
@@ -182,8 +198,19 @@ func _build_model() -> void:
 
 ## Gives this survivor profession [param id] (see [Profession]).
 func set_profession(id: String) -> void:
-	profession = Profession.from_defs(game.balance.dict("professions"), id)
+	set_profession_data(id, game.balance.dict("professions." + id))
+
+
+## Gives this survivor job [param id] with [param data] (the job's numbers
+## with a raised character's perks applied, see [CharacterProfile]).
+## Level gains raise max HP ("bonus_max_hp") and stamina ("bonus_stamina").
+func set_profession_data(id: String, data: Dictionary) -> void:
+	profession = Profession.from_defs({id: data}, id)
 	_speed = _base_speed * profession.mul("move_speed")
+	stats.max_hp = game.balance.f("survivor.max_hp", 100.0) + profession.bonus("bonus_max_hp")
+	stats.hp = stats.max_hp
+	stamina = Stamina.from_defs(_mv, profession.bonus("bonus_stamina"), profession.mul("stamina_regen"),
+		profession.mul("roll_cost"))
 	_dress(id)
 	if _name_label:
 		_name_label.text = "%s · %s%s" % [display_name, profession.display_name(), " [BOT]" if is_bot else ""]
@@ -228,11 +255,12 @@ func interact_label() -> String:
 	var t := _find_interact_target()
 	match t.get("kind", ""):
 		"revive": return "E 길게: %s 살리기" % (t["node"] as Survivor).display_name
+		"rescue": return "E 길게: 생존자 구하기"
 		"repair": return "E 길게: %s 판자 막기 (판자 %d개)" % [(t["node"] as Barricade).label, game.stash.count("planks")]
 		"search":
 			var spot := t["node"] as LootSpot
 			if spot is SupplyCrate:
-				return "E 길게: 보급 상자 열기"
+				return "E 길게: %s 열기" % spot.label
 			return "E 길게: %s 뒤지기 (남은 %d번)" % [spot.label, spot.searches_left]
 		"craft":
 			var why := game.craft_blocker(self, craft_choice)
@@ -247,6 +275,7 @@ func interact_label() -> String:
 func interact_ratio() -> float:
 	match _interact_kind:
 		"revive": return (_interact_target as Survivor).stats.revive_progress / stats.revive_seconds
+		"rescue": return (_interact_target as Stranded).progress / (_interact_target as Stranded).hold_seconds
 		"repair": return _interact_progress / _repair_seconds()
 		"search": return _interact_progress / _search_seconds(_interact_target as LootSpot)
 		"craft": return _interact_progress / _craft_seconds()
@@ -281,7 +310,13 @@ func _physics_process(delta: float) -> void:
 	_swing = maxf(_swing - delta, 0.0)
 	_recoil = maxf(_recoil - delta, 0.0)
 	_fire_flash = maxf(_fire_flash - delta, 0.0)
+	_roll_cd = maxf(_roll_cd - delta, 0.0)
+	_dodge_toast = maxf(_dodge_toast - delta, 0.0)
+	stamina.tick(delta)
+	sprinting = false
 	if stats.is_downed:
+		_roll_t = 0.0
+		want_roll = false
 		velocity = Vector3.ZERO
 		_clear_interact()
 		if self_revive_in > 0.0:
@@ -296,18 +331,45 @@ func _physics_process(delta: float) -> void:
 		return
 	if controller:
 		controller.call("update", self, delta)
+	if _roll_t > 0.0:
+		_roll_t = maxf(_roll_t - delta, 0.0)
+		want_roll = false
+		var rs := float(_mv.get("roll_distance", 3.6)) / maxf(float(_mv.get("roll_seconds", 0.4)), 0.05)
+		velocity = Vector3(_roll_dir.x, 0.0, _roll_dir.y) * rs
+		move_and_slide()
+		global_position.y = 0.0
+		_animate()
+		return
+	if want_roll:
+		want_roll = false
+		if _roll_cd <= 0.0 and stamina.roll():
+			_clear_interact()
+			_roll_dir = move_dir.normalized() if move_dir.length() > 0.1 else aim_dir.normalized()
+			_roll_t = float(_mv.get("roll_seconds", 0.42))
+			_roll_cd = _roll_t + float(_mv.get("roll_cooldown", 0.25))
+			game.sfx.play("swing", global_position, -8.0 if is_bot else -3.0, 0.2)
+			_animate()
+			return
+		elif not is_bot and stamina.winded:
+			game.toast("숨이 차서 구를 수 없다!")
 	var interacting := want_interact and _handle_interact(delta)
 	if not want_interact:
 		_clear_interact()
 	var mv := Vector2.ZERO if interacting else move_dir.limit_length(1.0) * _speed * stats.speed_multiplier()
+	if want_sprint and not interacting and move_dir.length() > 0.1 and stamina.sprint(delta):
+		sprinting = true
+		mv *= float(_mv.get("sprint_mul", 1.5))
 	velocity = Vector3(mv.x, 0.0, mv.y)
 	move_and_slide()
 	global_position.y = 0.0
 	var stride_before := int(_walk / PI)
 	_walk += get_real_velocity().length() * delta * 2.2
 	if int(_walk / PI) != stride_before:
-		game.sfx.play("step", global_position, -22.0 if is_bot else -13.0, 0.15)
-	if want_attack and _cooldown <= 0.0 and not interacting:
+		game.sfx.play("step", global_position, (-22.0 if is_bot else -13.0) + (5.0 if sprinting else 0.0), 0.15)
+		if sprinting and int(_walk / PI) % 2 == 0:
+			# Running feet are heard by wandering zombies close by.
+			game.make_noise(plane_pos(), float(_mv.get("sprint_noise_radius", 5.0)), 0.0, self)
+	if want_attack and _cooldown <= 0.0 and not interacting and not sprinting:
 		_attack()
 	_animate()
 
@@ -355,6 +417,25 @@ func _animate() -> void:
 	_down_anim = 0.0
 	_ring.scale = Vector3(1, 0.1, 1)
 	_ring_mat.albedo_color = Color(vest_color.lightened(0.3), 0.9 if not is_bot else 0.45)
+	if _roll_t > 0.0:
+		# Forward roll along the dodge direction, tucked, turning round the
+		# body's middle instead of the feet.
+		var k := 1.0 - _roll_t / maxf(float(_mv.get("roll_seconds", 0.42)), 0.05)
+		var b := Basis(Vector3.UP, atan2(_roll_dir.x, _roll_dir.y)) * Basis(Vector3.RIGHT, TAU * ease(k, 0.8))
+		var c := Vector3(0, 0.5, 0)
+		_rig.transform = Transform3D(b, c - b * c + Vector3(0, -0.25 * sin(k * PI), 0))
+		_body.pose_walk(0.0, 0.0, _anim_t)
+		_body.spine.rotation.x = 0.9
+		_body.head.rotation.x = 0.5
+		_body.leg_l.rotation.x = -1.5
+		_body.leg_r.rotation.x = -1.3
+		_body.shin_l.rotation.x = 1.9
+		_body.shin_r.rotation.x = 1.7
+		_body.arm_l.rotation = Vector3(-1.2, 0, -0.2)
+		_body.arm_r.rotation = Vector3(-1.2, 0, 0.2)
+		_melee_mesh.visible = weapon == "melee"
+		_gun_mesh.visible = weapon == "gun"
+		return
 	_rig.position = Vector3.ZERO
 	# Face the aim direction: plane (x, z) → yaw, with the rig's front on +Z.
 	var yaw := atan2(aim_dir.x, aim_dir.y)
@@ -363,6 +444,8 @@ func _animate() -> void:
 	var want := clampf(Vector2(v.x, v.z).length() / maxf(_speed, 0.1), 0.0, 1.0)
 	_move_amount = lerpf(_move_amount, want, clampf(dt * 10.0, 0.0, 1.0))
 	_body.pose_walk(_walk, _move_amount, _anim_t)
+	if sprinting:
+		_body.spine.rotation.x += 0.25
 	_melee_mesh.visible = weapon == "melee"
 	_gun_mesh.visible = weapon == "gun"
 	if _interact_kind != "":
@@ -408,6 +491,9 @@ func _find_interact_target() -> Dictionary:
 	for s in game.survivors:
 		if s != self and s.stats.is_downed and me.distance_squared_to(s.plane_pos()) <= r2 * 1.3:
 			return {"kind": "revive", "node": s}
+	var st := game.stranded
+	if st and is_instance_valid(st) and st.waiting() and me.distance_to(st.plane_pos()) <= _interact_range + 0.4:
+		return {"kind": "rescue", "node": st}
 	# Boarding and searching can both be in reach inside a building: the
 	# closer one wins.
 	var repair: Barricade = null
@@ -451,6 +537,11 @@ func _handle_interact(delta: float) -> bool:
 				game.sfx.play("revive", other.global_position)
 				game.toast("%s → %s 부활!" % [display_name, other.display_name])
 				_clear_interact()
+		"rescue":
+			if (_interact_target as Stranded).hold(delta):
+				stats.rescues += 1
+				game.on_rescued(self)
+				_clear_interact()
 		"repair":
 			if fmod(_interact_progress, 0.4) + delta >= 0.4:
 				game.sfx.play("hammer", global_position, -8.0 if is_bot else -2.0, 0.2)
@@ -487,6 +578,8 @@ func _handle_interact(delta: float) -> bool:
 func _clear_interact() -> void:
 	if _interact_kind == "revive" and _interact_target:
 		(_interact_target as Survivor).stats.reset_revive()
+	elif _interact_kind == "rescue" and is_instance_valid(_interact_target):
+		(_interact_target as Stranded).reset()
 	_interact_target = null
 	_interact_kind = ""
 	_interact_progress = 0.0
@@ -566,11 +659,26 @@ func use_antidote() -> bool:
 ## A zombie's claw for [param amount] from plane direction [param dir]:
 ## body armour cuts the damage and the infection chance.
 func take_zombie_hit(amount: float, dir: Vector2) -> void:
+	if is_dodging():
+		if not is_bot and _dodge_toast <= 0.0:
+			_dodge_toast = 1.0
+			game.fx.damage_number(global_position + Vector3(0, 2.0, 0), 0.0, false, "회피!")
+		return
 	var dmg := amount * loadout.stat("body", "damage_taken", 1.0)
 	var infected := stats.zombie_hit(dmg, game.rng.randf(), loadout.stat("body", "infect_mul", 1.0))
 	game.on_survivor_hit(self, dir)
 	if infected:
 		game.on_infected(self)
+
+
+## True in the untouchable part of a dodge roll.
+func is_dodging() -> bool:
+	return _roll_t > 0.0 and _roll_t > float(_mv.get("roll_seconds", 0.42)) - float(_mv.get("roll_invuln_seconds", 0.3))
+
+
+## True while rolling (moving fast, not attacking).
+func is_rolling() -> bool:
+	return _roll_t > 0.0
 
 
 ## Fire (our own 화염병) for [param amount] (this frame's share).
@@ -717,9 +825,14 @@ func _attack() -> void:
 				if not is_bot and wid != "chainsaw":
 					game.fx.hitstop(0.07 if heavy else 0.04)
 					game.fx.shake(0.22 if heavy else 0.12)
+	var used := weapon
 	var noise := weapon_stat("noise", "", 0.0)
-	if noise > 0.0 or weapon == "gun":
-		game.make_noise(me, weapon_stat("noise_radius", "", 0.0), noise, self)
+	var noise_r := weapon_stat("noise_radius", "", 0.0)
+	var broke := loadout.use(used)
+	if broke != "":
+		game.on_weapon_broke(self, used, broke)
+	if noise > 0.0 or used == "gun":
+		game.make_noise(me, noise_r, noise, self)
 
 
 ## 화염방사기: burns every zombie in a cone of [param cone] radians.
@@ -759,10 +872,10 @@ func _fire_ray(me: Vector2, dir: Vector2, dmg: float) -> void:
 
 
 func _hit_zombie(z: Zombie, dmg: float, dir: Vector2) -> void:
-	var top := z.global_position + Vector3(0, 2.0, 0)
-	var killed := z.take_hit(dmg, dir)
+	var top := z.global_position + Vector3(0, 2.0 * (2.0 if z.type == "boss" else 1.0), 0)
+	var killed := z.take_hit(dmg, dir, self)
 	if not is_bot:
-		game.fx.damage_number(top, dmg, killed)
+		game.fx.damage_number(top, dmg * z.last_hit_mul, killed or z.last_hit_mul > 1.0)
 		game.on_player_hit(killed)
 	_on_hit(killed)
 

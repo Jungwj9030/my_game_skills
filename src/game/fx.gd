@@ -136,7 +136,7 @@ func shake_offset() -> Vector2:
 
 
 ## Pops a floating damage number above [param pos]. [param big] marks a kill.
-func damage_number(pos: Vector3, amount: float, big: bool = false) -> void:
+func damage_number(pos: Vector3, amount: float, big: bool = false, text: String = "") -> void:
 	if _numbers.is_empty():
 		var font: Font = get_parent().get("font") if get_parent() else null
 		_number_life.resize(NUMBERS)
@@ -156,8 +156,8 @@ func damage_number(pos: Vector3, amount: float, big: bool = false) -> void:
 	var k := _n_next
 	_n_next = (_n_next + 1) % NUMBERS
 	var l := _numbers[k]
-	l.text = str(int(round(amount)))
-	l.modulate = Color("ffd24a") if big else Color(1, 1, 1)
+	l.text = text if text != "" else str(int(round(amount)))
+	l.modulate = Color("ffd24a") if big else (Color("8fe0ff") if text != "" else Color(1, 1, 1))
 	l.font_size = 56 if big else 40
 	l.global_position = pos + Vector3(_rng.randf_range(-0.25, 0.25), 0, 0)
 	l.visible = true

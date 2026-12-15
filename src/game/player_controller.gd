@@ -2,7 +2,7 @@ class_name PlayerController
 extends RefCounted
 ## Turns keyboard and mouse input into survivor intent.
 ##
-## WASD move · mouse aim · left click attack · hold E interact ·
+## WASD move · Shift run · Space dodge roll · mouse aim · left click attack · hold E interact ·
 ## 1/2 weapon · F eat · H med · R antidote · Q ping · Tab/C next and X previous
 ## workbench recipe · T throw a 폭죽 미끼 · V throw a 화염병 (at the mouse).
 
@@ -15,6 +15,9 @@ func update(s: Survivor, _delta: float) -> void:
 		s.aim_dir = s.plane_pos().direction_to(mouse)
 	s.want_attack = Input.is_action_pressed("attack")
 	s.want_interact = Input.is_action_pressed("interact")
+	s.want_sprint = Input.is_action_pressed("sprint")
+	if Input.is_action_just_pressed("roll"):
+		s.want_roll = true
 	if Input.is_action_just_pressed("weapon_melee"):
 		s.set_weapon("melee")
 	if Input.is_action_just_pressed("weapon_gun"):
