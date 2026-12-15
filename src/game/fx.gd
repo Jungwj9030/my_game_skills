@@ -105,6 +105,7 @@ func _ready() -> void:
 func _vertex_color_mat(unshaded: bool, rough: float = 0.6) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	m.vertex_color_use_as_albedo = true
+	m.vertex_color_is_srgb = true
 	m.roughness = rough
 	if unshaded:
 		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED

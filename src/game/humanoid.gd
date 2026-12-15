@@ -132,7 +132,7 @@ func _pivot(parent: Node3D, pos: Vector3) -> Node3D:
 func _mesh(parent: Node3D, m: Mesh, pos: Vector3, col: Color, rough: float = 0.85) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	mi.mesh = m
-	mi.material_override = _world.mat(col, rough)
+	mi.material_override = _world.actor_mat(col, rough)
 	mi.position = pos
 	parent.add_child(mi)
 	meshes.append(mi)

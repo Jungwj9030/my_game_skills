@@ -27,6 +27,7 @@ extends Node3D
 ## [br]`--boss`  a boss appears right away (testing)
 ## [br]`--blueprints=all`  the demo character knows every weapon blueprint
 ## [br]`--auto-travel`  after winning a region, move on by itself (testing)
+## [br]`--gfx=low`  skip SSAO, night mist and smoke columns (slow PCs)
 ## [br]`--event=ID`  today's random event is ID (rescue, heli, horde_pass), early
 ##
 ## Journey (여정): surviving a region's last night moves the team to the next
@@ -158,6 +159,10 @@ var _autoplay := false
 var _args := {}
 var _run_time := 0.0
 var _next_shot := 0.0
+## Sky light, sun and moon, fog and colour grade. See [Look].
+var look: Look
+## How wet the street is (0–1); rain soaks it slowly, it dries slowly.
+var _wet := 0.0
 var _env: Environment
 var _sun: DirectionalLight3D
 var _moon_fill: DirectionalLight3D
@@ -463,33 +468,12 @@ func _spawn_survivors() -> void:
 
 
 func _setup_environment() -> void:
-	_env = Environment.new()
-	_env.background_mode = Environment.BG_COLOR
-	_env.background_color = Color("6d7682")
-	_env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	_env.ambient_light_color = Color("9aa4b0")
-	_env.ambient_light_energy = 0.35
-	_env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	_env.fog_enabled = true
-	_env.fog_light_color = Color("7a8494")
-	_env.fog_density = 0.004
-	_env.ssao_enabled = true
-	_env.glow_enabled = true
-	_env.glow_intensity = 0.5
-	_env.adjustment_enabled = true
-	_env.adjustment_contrast = 1.08
-	_env.adjustment_saturation = 1.1
-	var we := WorldEnvironment.new()
-	we.environment = _env
-	add_child(we)
-	_sun = DirectionalLight3D.new()
-	_sun.shadow_enabled = true
-	_sun.directional_shadow_max_distance = 60.0
-	add_child(_sun)
-	_moon_fill = DirectionalLight3D.new()
-	_moon_fill.light_color = Color("6a80c0")
-	_moon_fill.rotation_degrees = Vector3(-70, 30, 0)
-	add_child(_moon_fill)
+	look = Look.new()
+	add_child(look)
+	look.setup(world, str(_args.get("gfx", "")) == "low")
+	_env = look.env
+	_sun = look.sun
+	_moon_fill = look.moon
 	_safehouse_light = OmniLight3D.new()
 	_safehouse_light.light_color = Color("d8f0ff")
 	_safehouse_light.omni_range = 9.0
@@ -744,19 +728,12 @@ func _update_lighting() -> void:
 	elif cycle.is_dusk():
 		k = clampf(1.0 - cycle.time_left / cycle.dusk_warning_seconds, 0.0, 1.0)
 	var dusk := sin(k * PI)
-	_sun.rotation_degrees = Vector3(lerpf(-55.0, -12.0, k), -35.0, 0)
-	_sun.light_color = Color("fff1dc").lerp(Color("ff8a4a"), dusk)
-	_sun.light_energy = lerpf(0.95, 0.0, k) + dusk * 0.3
-	_moon_fill.light_energy = lerpf(0.0, 0.12, k)
-	_env.ambient_light_energy = lerpf(0.35, 0.1, k)
-	_env.ambient_light_color = Color("9aa4b0").lerp(Color("2a3450"), k)
-	_env.background_color = Color("6d7682").lerp(Color("ff9a60"), dusk * 0.5).lerp(Color("070a12"), k)
-	_env.fog_light_color = Color("7a8494").lerp(Color("0c1220"), k)
-	_env.fog_density = lerpf(0.004, 0.03, k) * float(region.get("fog", 1.0)) * weather.mul("fog")
-	if world.indoor:
-		# Underground: the sun barely reaches, the ceiling lights stay on.
-		_sun.light_energy *= 0.35
-		_env.ambient_light_energy *= 0.75
+	look.update(k, dusk, float(region.get("fog", 1.0)) * weather.mul("fog"), world.indoor,
+		World.to3(_cam_target), get_process_delta_time())
+	var wet_to := 1.0 if weather.is_raining() and not world.indoor else 0.0
+	if _wet != wet_to:
+		_wet = move_toward(_wet, wet_to, get_process_delta_time() * 0.08)
+		world.set_wet(_wet)
 	var lights_on := k > 0.5 or world.indoor
 	var flicker := 0.4 + 0.6 * float(int(_run_time * 7.0) % 9 != 0)
 	for i in _street_lights.size():
@@ -767,7 +744,6 @@ func _update_lighting() -> void:
 	if lights_on != _night_windows_on:
 		_night_windows_on = lights_on
 		world.set_night_lights(lights_on)
-	_env.adjustment_saturation = lerpf(1.1, 0.75, k)
 	for s in survivors:
 		s.set_flashlight(lights_on and not s.stats.is_downed)
 	_vignette.modulate.a = lerpf(_vignette.modulate.a, 0.85 if k > 0.5 else (0.55 if world.indoor else 0.35), 0.03)

@@ -97,7 +97,7 @@ func _dress_boss() -> void:
 	# One sickly grey-green hide (torn clothes long gone), a little uneven.
 	var hide := Color(str(_b.get("color", "4a5a44")))
 	for k in _body.meshes.size():
-		_body.meshes[k].material_override = game.world.mat(hide.lightened(0.06 * (k % 3)), 0.9)
+		_body.meshes[k].material_override = game.world.actor_mat(hide.lightened(0.06 * (k % 3)), 0.9)
 	var bone := Color("d8d0b8")
 	for k in 3:
 		_body.box(_body.spine, Vector3(0.44 - k * 0.06, 0.1, 0.06), Vector3(0, 0.12 + k * 0.14, 0.16), bone)
