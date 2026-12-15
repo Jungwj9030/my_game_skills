@@ -410,12 +410,12 @@ func _animate() -> void:
 	if loadout.melee != _shown_melee:
 		_shown_melee = loadout.melee
 		var col := Color(str(game.balance.dict("weapons." + loadout.melee).get("color", "c9a26b")))
-		_melee_mesh.material_override = game.world.mat(col, 0.6)
+		_melee_mesh.material_override = game.world.actor_mat(col, 0.6)
 		_melee_mesh.scale = _model_scale(loadout.melee)
 	if loadout.gun != _shown_gun:
 		_shown_gun = loadout.gun
 		var gcol := Color(str(game.balance.dict("weapons." + loadout.gun).get("color", "1e1e1e")))
-		_gun_mesh.material_override = game.world.mat(gcol, 0.4)
+		_gun_mesh.material_override = game.world.actor_mat(gcol, 0.4)
 		_gun_mesh.scale = _model_scale(loadout.gun)
 	if loadout.body != _shown_body:
 		_shown_body = loadout.body

@@ -35,6 +35,9 @@ var _font: Font
 var _night_windows: Array[MeshInstance3D] = []
 var _deco_rng := RandomNumberGenerator.new()
 var _mats: Dictionary = {}
+## Matte materials that turn glossy in the rain ([method set_wet]).
+var _wettable: Array[StandardMaterial3D] = []
+static var _grime: NoiseTexture2D
 ## Map look: "city" (서울 블록), "highway", "subway" or "port". See [WorldDecor].
 var theme := "city"
 ## True for an underground map (no rain, no sky).
@@ -108,6 +111,7 @@ func build(map: Dictionary, balance: Balance, rng: RandomNumberGenerator, font: 
 			_build_prop(p)
 		if theme == "city":
 			_build_street_details(map.get("roads", {}))
+		_build_scatter()
 
 
 ## A solid piece of the map that is not a building (guardrail, median
@@ -136,8 +140,65 @@ func mat(col: Color, rough: float = 0.9, emission: Color = Color.BLACK, metal: f
 		m.emission_enabled = true
 		m.emission = emission
 		m.emission_energy_multiplier = 1.5
+	elif rough >= 0.45:
+		# Matte surfaces get a soft world-space grime so walls, roads and
+		# props are not one flat colour. Glass and gloss stay clean.
+		m.albedo_texture = grime_texture()
+		m.uv1_triplanar = true
+		m.uv1_world_triplanar = true
+		m.uv1_scale = Vector3(0.22, 0.22, 0.22)
+		if rough >= 0.85:
+			m.set_meta("dry", rough)
+			_wettable.append(m)
 	_mats[key] = m
 	return m
+
+
+## Material for moving models (people, zombies): the grime is fixed to the
+## model so it does not swim as they walk. Cached like [method mat].
+func actor_mat(col: Color, rough: float = 0.85) -> StandardMaterial3D:
+	var key := "actor|%s|%s" % [col.to_html(), rough]
+	if _mats.has(key):
+		return _mats[key]
+	var m := StandardMaterial3D.new()
+	m.albedo_color = col
+	m.roughness = rough
+	if rough >= 0.45:
+		m.albedo_texture = grime_texture()
+		m.uv1_triplanar = true
+		m.uv1_scale = Vector3(1.6, 1.6, 1.6)
+	_mats[key] = m
+	return m
+
+
+## Shared tileable grime (light speckle and stains, 0.78–1.0 brightness).
+static func grime_texture() -> NoiseTexture2D:
+	if _grime:
+		return _grime
+	var n := FastNoiseLite.new()
+	n.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	n.frequency = 0.012
+	n.fractal_octaves = 5
+	n.fractal_gain = 0.6
+	var ramp := Gradient.new()
+	ramp.set_color(0, Color(0.8, 0.79, 0.78))
+	ramp.set_color(1, Color(1.0, 1.0, 1.0))
+	ramp.add_point(0.45, Color(0.95, 0.95, 0.95))
+	_grime = NoiseTexture2D.new()
+	_grime.width = 256
+	_grime.height = 256
+	_grime.seamless = true
+	_grime.noise = n
+	_grime.color_ramp = ramp
+	_grime.generate_mipmaps = true
+	return _grime
+
+
+## Rain makes the street glossy: 0 = dry, 1 = soaked. Slow fade is the
+## caller's job.
+func set_wet(amount: float) -> void:
+	for m in _wettable:
+		m.roughness = lerpf(float(m.get_meta("dry", 0.9)), 0.35, amount)
 
 
 ## Adds a box of [param sz] centred on [param pos]. Returns the mesh.
@@ -418,16 +479,7 @@ func _draw_building(r: Rect2, h: float, b: Dictionary) -> void:
 	var base := Color(b.get("color", "cccccc"))
 	var sign_col := Color(b.get("sign_color", "333333"))
 	if kind == "car":
-		var body_h := h * 0.55
-		box(Vector3(r.size.x, body_h, r.size.y), to3(r.get_center(), body_h * 0.5 + 0.15), base, 0.5)
-		var is_bus: bool = b.get("name", "") == "마을버스" or bool(b.get("bus", false))
-		var cab := Vector3(r.size.x * (0.92 if is_bus else 0.55), h - body_h, r.size.y * 0.9)
-		box(cab, to3(r.get_center(), body_h + cab.y * 0.5 + 0.15), Color("27313c"), 0.2)
-		for dx in [-0.35, 0.35]:
-			for dz in [-0.5, 0.5]:
-				box(Vector3(0.6, 0.6, 0.25), to3(r.get_center() + Vector2(r.size.x * dx, r.size.y * dz), 0.3), Color("151515"))
-		if _font and is_bus:
-			_label(str(b.get("text", "마을버스 02")), to3(Vector2(r.get_center().x, r.end.y + 0.02), body_h * 0.6 + 0.15), 40, Color.WHITE)
+		_draw_car(r, h, b, base)
 		return
 	box(Vector3(r.size.x, h, r.size.y), to3(r.get_center(), h * 0.5), base)
 	box(Vector3(r.size.x + 0.2, 0.25, r.size.y + 0.2), to3(r.get_center(), h + 0.1), base.darkened(0.25))
@@ -487,6 +539,69 @@ func _draw_building(r: Rect2, h: float, b: Dictionary) -> void:
 			var red := mat(Color("e03c46"), 0.5, Color("e03c46"))
 			box(Vector3(0.8, 0.25, 0.1), Vector3(cx, h - 1.4, fz + 0.1), Color("e03c46")).material_override = red
 			box(Vector3(0.25, 0.8, 0.1), Vector3(cx, h - 1.4, fz + 0.1), Color("e03c46")).material_override = red
+
+
+## An abandoned car or bus: body with a lower skirt, glass cabin, real
+## wheels, lights, a little rust and dust. Long side along the rect's long axis.
+func _draw_car(r: Rect2, h: float, b: Dictionary, base: Color) -> void:
+	var c := r.get_center()
+	var along_x := r.size.x >= r.size.y
+	var ln := r.size.x if along_x else r.size.y
+	var wd := r.size.y if along_x else r.size.x
+	var fwd := Vector3(1, 0, 0) if along_x else Vector3(0, 0, 1)
+	var side := Vector3(0, 0, 1) if along_x else Vector3(1, 0, 0)
+	var is_bus: bool = b.get("name", "") == "마을버스" or bool(b.get("bus", false))
+	var body_h := h * 0.5
+	var lift := 0.28
+	var centre := to3(c)
+	var paint := mat(base, 0.45, Color.BLACK, 0.25)
+	var sz := func(l: float, hh: float, w: float) -> Vector3:
+		return Vector3(l, hh, w) if along_x else Vector3(w, hh, l)
+	mat_box(sz.call(ln, body_h, wd), centre + Vector3(0, lift + body_h * 0.5, 0), paint)
+	box(sz.call(ln + 0.04, 0.16, wd + 0.04), centre + Vector3(0, lift + 0.05, 0), Color("1d1e20"), 0.8)
+	# Glass cabin (a bus is glass almost end to end).
+	var cab_l := ln * (0.9 if is_bus else 0.52)
+	var cab_h := h - body_h - 0.05
+	var cab_off := 0.0 if is_bus else -ln * 0.06
+	var glass := mat(Color("1b2630"), 0.08, Color.BLACK, 0.5)
+	mat_box(sz.call(cab_l, cab_h, wd * 0.86), centre + fwd * cab_off + Vector3(0, lift + body_h + cab_h * 0.5, 0), glass)
+	mat_box(sz.call(cab_l * 0.96, 0.08, wd * 0.9), centre + fwd * cab_off + Vector3(0, lift + body_h + cab_h + 0.04, 0), paint)
+	# Pillars between the windows.
+	var pillars := 5 if is_bus else 3
+	for k in pillars:
+		var t := -0.5 + float(k) / float(pillars - 1)
+		box(sz.call(0.09, cab_h, wd * 0.88), centre + fwd * (cab_off + t * cab_l * 0.98) + Vector3(0, lift + body_h + cab_h * 0.5, 0), base.darkened(0.2), 0.5)
+	# Wheels.
+	var wheel := CylinderMesh.new()
+	wheel.top_radius = 0.34
+	wheel.bottom_radius = 0.34
+	wheel.height = 0.24
+	wheel.radial_segments = 10
+	var tyre := mat(Color("141416"), 0.95)
+	for dl in [-0.32, 0.32]:
+		for ds in [-0.5, 0.5]:
+			var wm := MeshInstance3D.new()
+			wm.mesh = wheel
+			wm.material_override = tyre
+			wm.position = centre + fwd * (ln * dl) + side * (wd * ds) + Vector3(0, 0.34, 0)
+			wm.rotation = Vector3(PI * 0.5, 0, 0) if along_x else Vector3(0, 0, PI * 0.5)
+			add_child(wm)
+	# Head and tail lights, number plate.
+	var head := mat(Color("e8e4d0"), 0.2, Color("4a4430"))
+	var tail := mat(Color("a01818"), 0.3, Color("300404"))
+	for ds in [-0.34, 0.34]:
+		mat_box(sz.call(0.06, 0.14, 0.3), centre + fwd * (ln * 0.5) + side * (wd * ds) + Vector3(0, lift + body_h * 0.7, 0), head)
+		mat_box(sz.call(0.06, 0.14, 0.26), centre - fwd * (ln * 0.5) + side * (wd * ds) + Vector3(0, lift + body_h * 0.7, 0), tail)
+	box(sz.call(0.05, 0.12, 0.45), centre + fwd * (ln * 0.5 + 0.01) + Vector3(0, lift + 0.3, 0), Color("e8e8e0"), 0.5)
+	# Rust patches and a coat of dust on the roof: left here a long time.
+	for k in 2:
+		var rp := centre + fwd * (ln * _deco_rng.randf_range(-0.35, 0.35)) + side * (wd * 0.5 + 0.01) * (1.0 if k == 0 else -1.0)
+		box(sz.call(_deco_rng.randf_range(0.3, 0.7), 0.25, 0.02), rp + Vector3(0, lift + body_h * 0.35, 0), Color("6a3a1e"))
+	if _font and is_bus:
+		var lp := Vector2(c.x, r.end.y + 0.02) if along_x else Vector2(r.end.x + 0.02, c.y)
+		var lbl := _label(str(b.get("text", "마을버스 02")), to3(lp, lift + body_h * 0.6), 40, Color.WHITE)
+		if not along_x:
+			lbl.rotation.y = PI * 0.5
 
 
 ## Turns the lit windows on or off (night).
@@ -586,6 +701,112 @@ func _build_street_details(roads: Dictionary) -> void:
 			continue
 		var paper := box(Vector3(0.22, 0.01, 0.3), to3(pp, 0.11), Color("d8d4c8").darkened(_deco_rng.randf() * 0.3))
 		paper.rotation.y = _deco_rng.randf() * TAU
+
+
+## Small ground clutter, drawn as a few MultiMeshes (cheap however many):
+## weeds along walls, cracks and patched asphalt, broken bricks and glass.
+func _build_scatter() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 11
+	var outdoor := not indoor
+	# Weeds hugging the bottom of walls (abandoned for weeks).
+	var weeds: Array[Transform3D] = []
+	var weed_cols: Array[Color] = []
+	if outdoor:
+		for r in building_rects:
+			if r.size.x < 2.0 or r.size.y < 2.0:
+				continue
+			var per := int((r.size.x + r.size.y) * 0.7)
+			for k in per:
+				var e := _edge_point(r, rng)
+				if _blocked_for_deco(e, 0.05):
+					continue
+				var sc := rng.randf_range(0.6, 1.4)
+				weeds.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(sc, sc * rng.randf_range(0.7, 1.5), sc)), to3(e, 0.0)))
+				weed_cols.append(Color("4f6a32").lerp(Color("8a8a4a"), rng.randf()))
+	var tuft := CylinderMesh.new()
+	tuft.top_radius = 0.0
+	tuft.bottom_radius = 0.16
+	tuft.height = 0.34
+	tuft.radial_segments = 4
+	tuft.rings = 0
+	_multi(tuft, weeds, weed_cols, 0.95)
+	# Cracks, patches and stains on the ground.
+	var flats: Array[Transform3D] = []
+	var flat_cols: Array[Color] = []
+	for k in int(size.x * size.y / 28.0):
+		var p := Vector2(rng.randf_range(0, size.x), rng.randf_range(0, size.y))
+		if _blocked_for_deco(p, 0.3):
+			continue
+		var roll := rng.randf()
+		var b := Basis(Vector3.UP, rng.randf() * TAU)
+		if roll < 0.5:
+			b = b.scaled(Vector3(rng.randf_range(0.8, 2.4), 1, rng.randf_range(0.03, 0.07)))
+			flat_cols.append(Color(0.05, 0.05, 0.06, 0.8))
+		elif roll < 0.75:
+			b = b.scaled(Vector3(rng.randf_range(1.0, 2.6), 1, rng.randf_range(0.8, 1.8)))
+			flat_cols.append(Color(0.0, 0.0, 0.0, 0.16) if rng.randf() < 0.6 else Color(1.0, 1.0, 1.0, 0.07))
+		else:
+			var r2 := rng.randf_range(0.4, 1.1)
+			b = b.scaled(Vector3(r2 * 1.4, 1, r2))
+			flat_cols.append(Color(0.04, 0.04, 0.05, 0.3))
+		flats.append(Transform3D(b, to3(p, 0.075 + k * 0.00001)))
+	var quad := PlaneMesh.new()
+	quad.size = Vector2(1, 1)
+	_multi(quad, flats, flat_cols, 0.95, true)
+	# Rubble: bricks, concrete chunks, a glint of broken glass.
+	var bits: Array[Transform3D] = []
+	var bit_cols: Array[Color] = []
+	for k in int(size.x * size.y / 30.0):
+		var p := Vector2(rng.randf_range(0, size.x), rng.randf_range(0, size.y))
+		if _blocked_for_deco(p, 0.2):
+			continue
+		var sc := rng.randf_range(0.6, 1.6)
+		var b := Basis.from_euler(Vector3(rng.randf_range(-0.3, 0.3), rng.randf() * TAU, rng.randf_range(-0.3, 0.3))).scaled(Vector3(sc, sc * 0.6, sc * 0.8))
+		bits.append(Transform3D(b, to3(p, 0.1)))
+		var pick := rng.randf()
+		bit_cols.append(Color("6a4a3e") if pick < 0.3 else (Color("7e7c78") if pick < 0.92 else Color("8aa0aa")))
+	var chunk := BoxMesh.new()
+	chunk.size = Vector3(0.16, 0.1, 0.12)
+	_multi(chunk, bits, bit_cols, 0.8)
+
+
+func _edge_point(r: Rect2, rng: RandomNumberGenerator) -> Vector2:
+	var t := rng.randf()
+	var o := 0.12
+	match rng.randi_range(0, 3):
+		0:
+			return Vector2(lerpf(r.position.x, r.end.x, t), r.position.y - o)
+		1:
+			return Vector2(lerpf(r.position.x, r.end.x, t), r.end.y + o)
+		2:
+			return Vector2(r.position.x - o, lerpf(r.position.y, r.end.y, t))
+		_:
+			return Vector2(r.end.x + o, lerpf(r.position.y, r.end.y, t))
+
+
+func _multi(mesh: Mesh, xforms: Array[Transform3D], cols: Array[Color], rough: float, alpha: bool = false) -> void:
+	if xforms.is_empty():
+		return
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.mesh = mesh
+	mm.instance_count = xforms.size()
+	for i in xforms.size():
+		mm.set_instance_transform(i, xforms[i])
+		mm.set_instance_color(i, cols[i])
+	var m := StandardMaterial3D.new()
+	m.vertex_color_use_as_albedo = true
+	m.vertex_color_is_srgb = true
+	m.roughness = rough
+	if alpha:
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	var mi := MultiMeshInstance3D.new()
+	mi.multimesh = mm
+	mi.material_override = m
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
 
 
 ## Splits [param from]..[param to] into pieces that skip each cut
