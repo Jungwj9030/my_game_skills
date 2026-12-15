@@ -535,7 +535,11 @@
     "day_ammo_reserve": 10,
     "craft_after_day_progress": 0.6,
     "gas_keep_distance": 4.5,
-    "day_noise_limit": 0.6
+    "day_noise_limit": 0.6,
+    "sprint_beyond": 10.0,
+    "sprint_min_stamina": 0.5,
+    "boss_engage_distance": 16.0,
+    "boss_kite_distance": 6.0
   },
   "opening_zombies": 3,
   "day_zombie_cluster_ratio": 0.7,
@@ -708,10 +712,12 @@
     },
     "courier": {
       "name": "배달기사",
-      "summary": "이동 1.2배, 뒤지기 1.6배 빠름, 뒤질 때 25% 확률로 물건 하나 더",
+      "summary": "이동 1.2배, 뒤지기 1.6배 빠름, 뒤질 때 25% 확률로 물건 하나 더, 기력 회복 1.3배·구르기 기력 덜 씀",
       "move_speed": 1.2,
       "search_speed": 1.6,
-      "extra_loot_chance": 0.25
+      "extra_loot_chance": 0.25,
+      "stamina_regen": 1.3,
+      "roll_cost": 0.8
     },
     "carpenter": {
       "name": "목수",
@@ -1090,7 +1096,7 @@
     "horde_runner_ratio": 0.25
   },
   "team_scaling": {
-    "_note": "참가 인원(사람+봇)별 난이도. zombies=좀비 수 배수, zombie_hp=좀비 체력 배수, zombie_damage=좀비 공격 배수, kill_goals=처치 목표 배수, start_bonus=시작 보급 추가.",
+    "_note": "참가 인원(사람+봇)별 난이도. zombies=좀비 수 배수, zombie_hp=좀비 체력 배수, zombie_damage=좀비 공격 배수, kill_goals=처치 목표 배수, start_bonus=시작 보급 추가. boss_hp=보스 체력 배수.",
     "by_size": {
       "1": {
         "zombies": 0.55,
@@ -1099,7 +1105,8 @@
         "kill_goals": 0.5,
         "start_bonus": {
           "adrenaline": 1
-        }
+        },
+        "boss_hp": 0.35
       },
       "2": {
         "zombies": 0.7,
@@ -1108,20 +1115,385 @@
         "kill_goals": 0.7,
         "start_bonus": {
           "adrenaline": 1
-        }
+        },
+        "boss_hp": 0.55
       },
       "3": {
         "zombies": 0.85,
         "zombie_hp": 1.0,
         "zombie_damage": 1.0,
-        "kill_goals": 0.85
+        "kill_goals": 0.85,
+        "boss_hp": 0.8
       },
       "4": {
         "zombies": 1.0,
         "zombie_hp": 1.0,
         "zombie_damage": 1.0,
-        "kill_goals": 1.0
+        "kill_goals": 1.0,
+        "boss_hp": 1.0
       }
     }
-  }
+  },
+  "movement": {
+    "_note": "달리기(Shift)·구르기(Space). 기력(stamina)은 달리면 초당 sprint_drain_per_second씩, 구르면 roll_cost만큼 줄고, 안 쓰고 stamina_regen_delay초 지나면 초당 stamina_regen_per_second씩 찬다. 0이 되면 지쳐서 winded_until(최대치 비율)까지 찰 때까지 못 달리고 못 구른다. 구르는 동안 roll_invuln_seconds 동안은 맞지 않는다. 달리는 중엔 공격 못 함.",
+    "sprint_mul": 1.55,
+    "stamina_max": 100.0,
+    "sprint_drain_per_second": 24.0,
+    "stamina_regen_per_second": 20.0,
+    "stamina_regen_delay": 0.8,
+    "roll_cost": 32.0,
+    "roll_seconds": 0.42,
+    "roll_distance": 3.6,
+    "roll_invuln_seconds": 0.32,
+    "roll_cooldown": 0.25,
+    "winded_until": 0.35,
+    "sprint_noise_radius": 5.0
+  },
+  "boss": {
+    "_note": "보스 좀비 '거인'. 각 지역 마지막 밤 spawn_night_progress 지점에 나온다. 한 명만 노린다(어그로). 앞에서 때리면 피해 front_damage배·어그로 front_threat배, 뒤에서(등 뒤 back_arc_degrees 안) 때리면 피해 back_damage배·어그로 back_threat배. aggro_seconds마다 어그로가 가장 큰 사람으로 표적을 바꾸고, aggro_warn_seconds 전에 다음 표적을 미리 알려준다. 가까우면 내려찍기(slam: 빨간 원, windup초 뒤 radius 안 모두 피해 — 굴러서 피하기), 멀면 돌진(charge). 체력 rage_at 이하면 분노(빨라짐).",
+    "name": "거인",
+    "hp": 2200.0,
+    "speed": 2.3,
+    "damage": 28.0,
+    "barricade_damage": 55.0,
+    "attack_cooldown": 1.5,
+    "sight": 30.0,
+    "radius": 0.8,
+    "color": "4a5a44",
+    "spawn_night_progress": 0.45,
+    "aggro_seconds": 12.0,
+    "aggro_warn_seconds": 4.0,
+    "aggro_keep_ratio": 0.3,
+    "front_threat": 1.5,
+    "back_threat": 0.4,
+    "back_arc_degrees": 120.0,
+    "front_damage": 0.6,
+    "back_damage": 2.0,
+    "slam_range": 3.6,
+    "slam_radius": 3.2,
+    "slam_windup": 1.1,
+    "slam_damage": 40.0,
+    "slam_cooldown": 4.5,
+    "charge_min_distance": 8.0,
+    "charge_windup": 0.9,
+    "charge_seconds": 1.1,
+    "charge_speed": 10.0,
+    "charge_damage": 34.0,
+    "charge_cooldown": 7.0,
+    "summon_seconds": 30.0,
+    "summon_count": 2,
+    "rage_at": 0.4,
+    "rage_speed": 1.35,
+    "rage_cooldown": 0.7,
+    "drops": {
+      "ammo": 10,
+      "med": 2,
+      "parts": 2,
+      "fuel": 1
+    }
+  },
+  "events": {
+    "_note": "낮마다 랜덤 사건 하나(at_day_progress 범위 안 무작위 시점). deck = 사건별 가중치(같은 사건 연속 안 나옴). first_day=false면 첫날은 건너뜀.",
+    "first_day": true,
+    "at_day_progress": [
+      0.12,
+      0.5
+    ],
+    "deck": {
+      "rescue": 3,
+      "heli": 2,
+      "horde_pass": 2
+    },
+    "rescue": {
+      "name": "생존자 구출 요청",
+      "zombies": 5,
+      "hold_seconds": 3.0,
+      "reward": {
+        "med": 2,
+        "food": 2,
+        "ammo": 6,
+        "parts": 1
+      },
+      "min_distance": 15.0,
+      "alert": "[무전] 살려주세요! 좀비에 둘러싸였어요… 지도에 표시된 곳입니다. 해 지기 전에 와 주세요!"
+    },
+    "heli": {
+      "name": "헬기 보급",
+      "min_distance": 20.0,
+      "guard_zombies": 3,
+      "search_seconds": 3.0,
+      "contents": {
+        "ammo": 10,
+        "med": 2,
+        "bolts": 6,
+        "fuel": 2,
+        "parts": 2
+      },
+      "weapons": {
+        "rifle": 3,
+        "smg": 3,
+        "vest": 2,
+        "crossbow": 2,
+        "firesuit": 1
+      },
+      "flare_seconds": 30.0,
+      "flare_noise_per_second": 1.1,
+      "flare_noise_radius": 18.0,
+      "alert": "[재난문자] 군 헬기가 고급 보급품을 떨어뜨렸습니다. 연막탄 소리에 감염자가 몰릴 수 있습니다."
+    },
+    "horde_pass": {
+      "name": "무리 이동",
+      "count": 16,
+      "runner_ratio": 0.1,
+      "lure_seconds": 45.0,
+      "alert": "[재난문자] 대규모 감염자 무리가 이동 중입니다. 소리를 내지 말고 길을 비키십시오."
+    }
+  },
+  "journey": {
+    "_note": "여정: 지역 순서대로. 각 지역 마지막 밤을 버티면 다음 지역으로 이동. zombies/zombie_hp/boss_hp = 지역 난이도 배수(인원 배수에 곱함). 이동할 때 배낭에 물건마다 max_per_item개까지만 챙기고, 잃은 체력의 heal_on_travel만큼 회복.",
+    "carry": {
+      "max_per_item": 6
+    },
+    "heal_on_travel": 0.5,
+    "regions": [
+      {
+        "id": "seoul",
+        "name": "서울",
+        "place": "행복상가 일대",
+        "map": "res://assets/data/map_block.json",
+        "zombies": 1.0,
+        "zombie_hp": 1.0,
+        "boss_hp": 1.0,
+        "rain": true,
+        "fog": 1.0,
+        "ground": "5a5e64",
+        "intro": "[재난문자] 행정안전부: 서울 전역 감염자 급속 확산. 남쪽 항구에서 피난선이 출발합니다. 남쪽으로 이동하십시오."
+      },
+      {
+        "id": "pyeongtaek",
+        "name": "평택",
+        "place": "고속도로 휴게소",
+        "map": "res://assets/data/map_pyeongtaek.json",
+        "zombies": 1.15,
+        "zombie_hp": 1.1,
+        "boss_hp": 1.2,
+        "rain": false,
+        "fog": 1.8,
+        "ground": "6a6656",
+        "intro": "[재난문자] 경부고속도로 평택 구간 통제. 휴게소에 고립된 시민은 3일간 버티십시오."
+      },
+      {
+        "id": "busan",
+        "name": "부산항",
+        "place": "피난선 부두",
+        "map": "res://assets/data/map_busan.json",
+        "zombies": 1.3,
+        "zombie_hp": 1.2,
+        "boss_hp": 1.45,
+        "rain": true,
+        "fog": 1.3,
+        "ground": "4e5660",
+        "intro": "[재난문자] 부산항 피난선이 3일 뒤 출항합니다. 부두를 지키며 기다리십시오."
+      }
+    ]
+  },
+  "progression": {
+    "_note": "내 캐릭터 육성. levels = 레벨별 누적 경험치(1레벨=0). per_level = 레벨당 최대 체력·기력 증가. xp = 한 판에서 일어난 일마다 경험치(죽어도 그때까지 번 경험치는 남는다, death = 죽으면서 배운 것). perks = 직업별 레벨 보너스(mul=곱하기, add=더하기, start=판 시작 때 물건).",
+    "levels": [
+      0,
+      60,
+      150,
+      280,
+      450,
+      670,
+      940,
+      1260,
+      1630,
+      2050
+    ],
+    "per_level": {
+      "max_hp": 2.0,
+      "stamina": 3.0
+    },
+    "xp": {
+      "kill": 1,
+      "boss_kill": 40,
+      "boss_hit": 0,
+      "revive": 6,
+      "rescue": 15,
+      "night": 20,
+      "region": 50,
+      "craft": 2,
+      "death": 10
+    },
+    "perks": {
+      "nurse": [
+        {
+          "level": 2,
+          "text": "시작할 때 약 +1",
+          "start": {
+            "med": 1
+          }
+        },
+        {
+          "level": 4,
+          "text": "약 효과 +15%",
+          "mul": {
+            "med_heal": 1.15
+          }
+        },
+        {
+          "level": 6,
+          "text": "살리기 25% 더 빠름",
+          "mul": {
+            "revive_speed": 1.25
+          }
+        },
+        {
+          "level": 8,
+          "text": "함께 치료 범위 +1.5m",
+          "add": {
+            "heal_aura_radius": 1.5
+          }
+        },
+        {
+          "level": 10,
+          "text": "동료 치료량 +25%p",
+          "add": {
+            "heal_aura_ratio": 0.25
+          }
+        }
+      ],
+      "courier": [
+        {
+          "level": 2,
+          "text": "시작할 때 음식 +1",
+          "start": {
+            "food": 1
+          }
+        },
+        {
+          "level": 4,
+          "text": "이동 +5%",
+          "mul": {
+            "move_speed": 1.05
+          }
+        },
+        {
+          "level": 6,
+          "text": "뒤지기 20% 더 빠름",
+          "mul": {
+            "search_speed": 1.2
+          }
+        },
+        {
+          "level": 8,
+          "text": "물건 하나 더 확률 +10%p",
+          "add": {
+            "extra_loot_chance": 0.1
+          }
+        },
+        {
+          "level": 10,
+          "text": "구르기 기력 40% 덜 씀",
+          "mul": {
+            "roll_cost": 0.6
+          }
+        }
+      ],
+      "carpenter": [
+        {
+          "level": 2,
+          "text": "시작할 때 판자 +2",
+          "start": {
+            "planks": 2
+          }
+        },
+        {
+          "level": 4,
+          "text": "판자 대기 20% 더 빠름",
+          "mul": {
+            "repair_speed": 1.2
+          }
+        },
+        {
+          "level": 6,
+          "text": "판자 15% 더 튼튼",
+          "mul": {
+            "plank_strength": 1.15
+          }
+        },
+        {
+          "level": 8,
+          "text": "제작 30% 더 빠름",
+          "mul": {
+            "craft_speed": 1.3
+          }
+        },
+        {
+          "level": 10,
+          "text": "시작할 때 고철 +3, 부품 +1",
+          "start": {
+            "scrap": 3,
+            "parts": 1
+          }
+        }
+      ],
+      "reservist": [
+        {
+          "level": 2,
+          "text": "시작 탄약 +5",
+          "add": {
+            "start_ammo": 5
+          }
+        },
+        {
+          "level": 4,
+          "text": "총 피해 +10%",
+          "mul": {
+            "gun_damage": 1.1
+          }
+        },
+        {
+          "level": 6,
+          "text": "연사 10% 빠름",
+          "mul": {
+            "gun_cooldown": 0.9
+          }
+        },
+        {
+          "level": 8,
+          "text": "보스에게 주는 피해 +20%",
+          "add": {
+            "boss_damage": 0.2
+          }
+        },
+        {
+          "level": 10,
+          "text": "시작할 때 화살 +10",
+          "start": {
+            "bolts": 10
+          }
+        }
+      ]
+    }
+  },
+  "character_names": [
+    "김민수",
+    "이서준",
+    "박지민",
+    "최유나",
+    "정하늘",
+    "강도윤",
+    "조수아",
+    "윤태양",
+    "장미래",
+    "임하준",
+    "한소율",
+    "오지호",
+    "신다은",
+    "권우진",
+    "황보람",
+    "송가온"
+  ]
 }

@@ -19,6 +19,8 @@ var zombie_mul := 1.0
 var hp_mul := 1.0
 var damage_mul := 1.0
 var kill_goal_mul := 1.0
+## Boss hit points multiplier ("boss_hp").
+var boss_hp_mul := 1.0
 var start_bonus: Dictionary = {}
 
 
@@ -38,6 +40,7 @@ static func from_defs(defs: Dictionary, p_size: int) -> TeamScaling:
 	t.damage_mul = float(row.get("zombie_damage", 1.0))
 	t.kill_goal_mul = float(row.get("kill_goals", t.zombie_mul))
 	t.start_bonus = row.get("start_bonus", {})
+	t.boss_hp_mul = float(row.get("boss_hp", 1.0))
 	return t
 
 

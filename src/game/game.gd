@@ -20,7 +20,17 @@ extends Node3D
 ## [br]`--give=ID,ID`  the player starts holding these weapons (+20 of their ammo)
 ## [br]`--throw-test`  the player throws a decoy and a molotov at dusk (checks)
 ## [br]`--class=ID`  play as profession ID (nurse, courier, carpenter, reservist)
-##   and skip the profession screen; demo runs default to nurse
+##   and skip the start screens; demo runs default to nurse
+## [br]`--level=N`  the demo character's level (perks and bonuses)
+## [br]`--mix=M`  teammate jobs: balanced, same, random
+## [br]`--region=N`  start the journey at region N (1 = 서울)
+## [br]`--boss`  a boss appears right away (testing)
+## [br]`--auto-travel`  after winning a region, move on by itself (testing)
+## [br]`--event=ID`  today's random event is ID (rescue, heli, horde_pass), early
+##
+## Journey (여정): surviving a region's last night moves the team to the next
+## region ([Journey]); the player's raised character ([CharacterProfile]) earns
+## XP every run and is saved by [SaveStore].
 
 signal ended_run(won: bool)
 
@@ -66,6 +76,40 @@ var crate: SupplyCrate = null
 ## Night plan (G): true = bots spend the night in the player's building,
 ## false = bots hold the safehouse and the player may go it alone.
 var team_together := true
+## The boss zombie on the field, or null.
+var boss: Boss = null
+## Bosses the team killed this region.
+var boss_kills := 0
+## Today's stranded survivor (구출 요청), or null.
+var stranded: Stranded = null
+## Today's helicopter crate (헬기 보급), or null.
+var event_crate: SupplyCrate = null
+## Id of today's random event ("" before it starts).
+var event_id := ""
+## The trip south; [method Journey.region] is where the team is.
+var journey: Journey
+## Current region data (name, map, difficulty).
+var region: Dictionary = {}
+## The player's raised character.
+var profile: CharacterProfile
+## Every saved character.
+var roster: CharacterRoster
+## True while the character screen is up (the game is paused).
+var choosing_character := false
+## True when the profession screen makes a new character.
+var making_character := false
+## Teammate jobs: "balanced", "same" or "random".
+var team_mix := "balanced"
+## What the run earned the character (results screen).
+var xp_report: Dictionary = {}
+
+var _event_deck: EventDeck
+var _event_at := 2.0
+var _flare_t := 0.0
+var _flare_acc := 0.0
+var _boss_spawned := false
+var _save_enabled := false
+var _auto_travel_t := 0.0
 
 var _wave: WavePlan
 var _night_elapsed := 0.0
@@ -111,9 +155,17 @@ func _ready() -> void:
 	recipes = RecipeBook.from_defs(balance.dict("recipes"))
 	noise = NoiseMeter.from_defs(balance.dict("noise"))
 	scaling = TeamScaling.from_defs(balance.dict("team_scaling"), 4)
+	_event_deck = EventDeck.new(balance.dict("events.deck"), rng)
+	journey = Journey.current
+	if journey == null:
+		journey = Journey.from_defs(balance.dict("journey"))
+		if _args.has("region"):
+			journey.index = clampi(int(_args["region"]) - 1, 0, maxi(journey.regions.size() - 1, 0))
+	region = journey.region()
+	roster = SaveStore.load_roster()
 	world = World.new()
 	add_child(world)
-	world.build(World.load_map(), balance, rng, font)
+	world.build(World.load_map(str(region.get("map", World.MAP_PATH))), balance, rng, font)
 	fx = Fx.new()
 	add_child(fx)
 	if _args.has("timescale"):
@@ -129,17 +181,31 @@ func _ready() -> void:
 		sfx.play_ui("warning", -4.0)
 		alert(str(balance.get_value("alerts.dusk", "해가 진다!"))))
 	cycle.run_won.connect(func() -> void: _end(true))
-	var demo := _autoplay or _args.has("idle") or _args.has("night") or _args.has("shots")
-	if _args.has("team") or _args.has("class") or demo:
+	cycle.dusk_started.connect(func(_n: int) -> void: _turn_stranded())
+	var demo := _autoplay or _args.has("idle") or _args.has("night") or _args.has("shots") or _args.has("class")
+	team_mix = str(_args.get("mix", "balanced"))
+	if Journey.current != null:
+		# Arrived in the next region: same team, carried gear, no menus.
+		team_mix = journey.mix
+		profile = roster.find(journey.character_id)
+		_save_enabled = profile != null
+		if profile == null:
+			profile = _demo_profile(str(journey.professions[0]) if not journey.professions.is_empty() else "nurse")
+		_set_team(journey.team_size)
+		_apply_professions(profile.profession, journey.professions)
+		_apply_carry()
+		_begin_run()
+	elif demo:
+		profile = _demo_profile(str(_args.get("class", "nurse")))
 		_set_team(int(_args.get("team", 4)))
-		if _args.has("class") or demo:
-			_apply_professions(str(_args.get("class", "nurse")))
-			_begin_run()
-		else:
-			choosing_profession = true
-			get_tree().paused = true
+		_apply_professions(profile.profession)
+		_add_start_items()
+		_begin_run()
 	else:
-		choosing_team = true
+		_save_enabled = true
+		choosing_character = true
+		if _args.has("team"):
+			team_mix = str(_args.get("mix", team_mix))
 		get_tree().paused = true
 
 
@@ -163,12 +229,59 @@ func _begin_run() -> void:
 		for _i in scaling.count(balance.i("opening_zombies", 0)):
 			var b := world.barricades[rng.randi_range(0, world.barricades.size() - 1)]
 			_spawn_zombie("normal", b.outer_point() + b.normal * rng.randf_range(4.0, 7.0), true)
-		alert(str(balance.get_value("alerts.start", "")))
+		alert(str(region.get("intro", balance.get_value("alerts.start", ""))))
+		toast("여정 %d/%d: %s · %s" % [journey.index + 1, journey.regions.size(), region.get("name", ""), region.get("place", "")])
+	if _args.has("boss"):
+		spawn_boss(player.plane_pos() + Vector2(0, -12))
 
 
-## True while a start screen (team size, profession) is up.
+## True while a start screen (character, job, team size) is up.
 func in_menu() -> bool:
-	return choosing_team or choosing_profession
+	return choosing_team or choosing_profession or choosing_character
+
+
+## A throwaway character for demo runs (`--class`, `--level`); never saved.
+func _demo_profile(job: String) -> CharacterProfile:
+	var c := CharacterProfile.create("", "나", job if Profession.IDS.has(job) else "nurse")
+	var levels: Array = balance.dict("progression").get("levels", [0])
+	var lv := clampi(int(_args.get("level", 1)), 1, levels.size())
+	c.xp = int(levels[lv - 1])
+	return c
+
+
+## Called by the character screen: plays saved character [param index], or
+## (index == number of characters) starts making a new one.
+func choose_character(index: int) -> void:
+	if not choosing_character:
+		return
+	if index < roster.characters.size():
+		profile = roster.characters[index]
+		roster.last_id = profile.id
+		SaveStore.save_roster(roster)
+		choosing_character = false
+		choosing_team = true
+	elif roster.has_room():
+		choosing_character = false
+		making_character = true
+		choosing_profession = true
+	else:
+		return
+	sfx.play_ui("click")
+
+
+## Removes saved character [param index] (character screen, Delete key).
+func delete_character(index: int) -> void:
+	if choosing_character and index < roster.characters.size():
+		roster.remove(roster.characters[index].id)
+		SaveStore.save_roster(roster)
+		sfx.play_ui("click")
+
+
+## Cycles the teammate-jobs rule on the team screen.
+func cycle_mix() -> void:
+	var order := ["balanced", "same", "random"]
+	team_mix = order[(order.find(team_mix) + 1) % order.size()]
+	sfx.play_ui("click")
 
 
 ## Called by the team-size screen: [param n] survivors (1 = 솔로, no bots).
@@ -178,12 +291,11 @@ func choose_team(n: int) -> void:
 	choosing_team = false
 	_set_team(n)
 	sfx.play_ui("click")
-	if _args.has("class"):
-		_apply_professions(str(_args["class"]))
-		get_tree().paused = false
-		_begin_run()
-	else:
-		choosing_profession = true
+	sfx.play_ui("revive", -4.0)
+	_apply_professions(profile.profession)
+	_add_start_items()
+	get_tree().paused = false
+	_begin_run()
 
 
 ## Keeps the first [param n] survivors (the player and n-1 bots) and sets the
@@ -194,30 +306,83 @@ func _set_team(n: int) -> void:
 		var s: Survivor = survivors.pop_back()
 		s.queue_free()
 	scaling = TeamScaling.from_defs(balance.dict("team_scaling"), n)
+	# The road south gets harder region by region.
+	scaling.zombie_mul *= journey.mul("zombies")
+	scaling.hp_mul *= journey.mul("zombie_hp")
 	for item in scaling.start_bonus:
 		stash.add(str(item), int(scaling.start_bonus[item]))
 
 
-## Called by the profession screen: the player takes [param id], the bots the rest.
+## Called by the job screen when making a new character: it gets job
+## [param id] and a name, is saved, and the team screen comes up.
 func choose_profession(id: String) -> void:
 	if not choosing_profession:
 		return
 	choosing_profession = false
-	_apply_professions(id)
-	get_tree().paused = false
+	making_character = false
+	profile = roster.add(_new_name(), id)
+	if profile == null:
+		profile = _demo_profile(id)
+	SaveStore.save_roster(roster)
 	sfx.play_ui("click")
-	sfx.play_ui("revive", -4.0)
-	_begin_run()
+	choosing_team = true
 
 
-func _apply_professions(first: String) -> void:
-	var ids := Profession.assign(first, survivors.size())
+func _new_name() -> String:
+	var names: Array = balance.get_value("character_names", ["생존자"])
+	var used := {}
+	for c in roster.characters:
+		used[c.name] = true
+	var free: Array = names.filter(func(n: Variant) -> bool: return not used.has(n))
+	if free.is_empty():
+		return "생존자 %d" % (roster.characters.size() + 1)
+	return str(free[rng.randi_range(0, free.size() - 1)])
+
+
+## Gives every survivor a job: the player the raised character's, the bots
+## jobs by [member team_mix] (or [param keep], their jobs from the last
+## region). Bots get the perks of the player's level, so the team grows
+## together.
+func _apply_professions(first: String, keep: Array = []) -> void:
+	var ids := Profession.assign_mix(first, survivors.size(), team_mix, rng)
+	for k in mini(keep.size(), ids.size()):
+		ids[k] = str(keep[k])
+	var defs := balance.dict("professions")
+	var prog := balance.dict("progression")
 	for k in survivors.size():
 		var s := survivors[k]
-		s.set_profession(ids[k])
-		stash.add("ammo", int(s.profession.bonus("start_ammo")))
+		var c := profile if k == 0 else CharacterProfile.create("", "", ids[k])
+		c.xp = profile.xp
+		if k == 0 and profile.name != "":
+			s.display_name = profile.name
+		s.set_profession_data(ids[k], c.profession_data(defs, prog))
 		if s.craft_choice == "" and not recipes.order.is_empty():
 			s.craft_choice = recipes.order[0]
+
+
+## Fresh-start items: each job's start ammo and the character's perks.
+func _add_start_items() -> void:
+	for s in survivors:
+		stash.add("ammo", int(s.profession.bonus("start_ammo")))
+	var items := profile.start_items(balance.dict("progression"))
+	for item in items:
+		stash.add(str(item), int(items[item]))
+
+
+## Puts what the team carried from the last region back: stash, weapons,
+## armour, health and infection.
+func _apply_carry() -> void:
+	for item in TeamStash.ITEMS:
+		stash.counts[item] = int(journey.stash.get(item, 0))
+	for k in mini(survivors.size(), journey.survivors.size()):
+		var d: Dictionary = journey.survivors[k]
+		var s := survivors[k]
+		for slot in ["melee", "gun", "body"]:
+			if str(d.get(slot, "")) != "":
+				s.loadout.equip(str(d[slot]))
+		s.stats.hp = s.stats.max_hp * float(d.get("hp_ratio", 1.0))
+		if d.get("infected", false):
+			s.stats.infected = true
 
 
 func _parse_args() -> Dictionary:
@@ -325,6 +490,7 @@ func _setup_view() -> void:
 	_rain.initial_velocity_min = 16.0
 	_rain.initial_velocity_max = 20.0
 	_rain.particle_flag_align_y = true
+	_rain.emitting = bool(region.get("rain", true))
 	add_child(_rain)
 	_ping_marker = MeshInstance3D.new()
 	var cm := CylinderMesh.new()
@@ -380,6 +546,8 @@ func all_loot_spots() -> Array[LootSpot]:
 	var out: Array[LootSpot] = world.loot_spots.duplicate()
 	if crate and is_instance_valid(crate):
 		out.append(crate)
+	if event_crate and is_instance_valid(event_crate):
+		out.append(event_crate)
 	return out
 
 
@@ -400,7 +568,7 @@ func _process(delta: float) -> void:
 	var low := not player.stats.is_downed and player.stats.hp < player.stats.max_hp * 0.35 and not ended
 	_hurt.modulate.a = maxf(_hurt_flash, (0.35 + 0.15 * sin(_run_time * 6.0)) if low else 0.0)
 	var night := cycle.phase == DayNightCycle.Phase.NIGHT
-	sfx.set_loop_volume("rain", -10.0 if night else -16.0, delta)
+	sfx.set_loop_volume("rain", (-10.0 if night else -16.0) if _rain.emitting else -80.0, delta)
 	sfx.set_loop_volume("drone", -8.0 if night else (-16.0 if cycle.is_dusk() else -80.0), delta)
 	sfx.set_loop_volume("heartbeat", -2.0 if low else -80.0, delta)
 	var calm := cycle.phase == DayNightCycle.Phase.DAY and not cycle.is_dusk() and not in_menu()
@@ -418,6 +586,12 @@ func _process(delta: float) -> void:
 		var img := get_viewport().get_texture().get_image()
 		if img:
 			img.save_png("%s/shot_%04d.png" % [_args["shots"], int(_run_time)])
+	if _args.has("auto-travel") and ended and won and not journey.is_last():
+		_auto_travel_t += delta
+		if _auto_travel_t > 2.0:
+			print(run_summary())
+			travel_on()
+			return
 	if _args.has("quit-at") and _run_time >= float(_args["quit-at"]):
 		print(run_summary())
 		get_tree().quit()
@@ -441,7 +615,8 @@ func run_summary() -> String:
 		crafted += s.stats.items_crafted
 		if s.stats.infected:
 			sick += 1
-	return "RUN team=%d hordes=%d t=%.0f phase=%s night=%d ended=%s won=%s downed=%d infected=%d zombies=%d goals=%d crafted=%d traps=%d stash=%s weapons=%s barricades=%s" % [
+	return "RUN region=%s boss=%s boss_kills=%d event=%s team=%d hordes=%d t=%.0f phase=%s night=%d ended=%s won=%s downed=%d infected=%d zombies=%d goals=%d crafted=%d traps=%d stash=%s weapons=%s barricades=%s" % [
+		region.get("id", "?"), ("%d/%d" % [int(boss.hp), int(boss.max_hp)]) if boss and is_instance_valid(boss) else "-", boss_kills, event_id,
 		survivors.size(), noise_hordes, _run_time, DayNightCycle.Phase.keys()[cycle.phase], cycle.night_index, ended, won, downed, sick, zombies.size(),
 		goals.done_count() if goals else 0, crafted, traps.size(), stash.counts, ",".join(weapons), ", ".join(bars)]
 
@@ -464,6 +639,13 @@ func _physics_process(delta: float) -> void:
 		_night_elapsed += delta
 		for e in _wave.pop_due(_night_elapsed):
 			_spawn_wave_zombie(e["type"])
+		if cycle.night_index >= cycle.nights_to_win and not _boss_spawned \
+				and _night_elapsed >= cycle.night_seconds * balance.f("boss.spawn_night_progress", 0.3):
+			_boss_spawned = true
+			spawn_boss(world.random_edge_point(rng))
+	if cycle.phase == DayNightCycle.Phase.DAY and event_id == "" and cycle.phase_progress() >= _event_at:
+		_start_event(str(_args["event"]) if _args.has("event") else _event_deck.draw())
+	_tick_flare(delta)
 	for t: Trap in traps.duplicate():
 		if not t.tick(delta):
 			traps.erase(t)
@@ -482,7 +664,10 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("pause") and not ended:
 		get_tree().paused = not get_tree().paused
 		_hud.set_paused(get_tree().paused)
+	elif event.is_action_pressed("travel") and ended and won and not journey.is_last():
+		travel_on()
 	elif event.is_action_pressed("restart") and ended:
+		Journey.current = null
 		get_tree().paused = false
 		Engine.time_scale = fx.base_time_scale
 		get_tree().reload_current_scene()
@@ -491,7 +676,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event.is_action_pressed("team_plan") and not ended:
 		team_together = not team_together
 		sfx.play_ui("click")
-		toast("밤 계획: %s" % ("동료들이 내가 있는 건물로 모인다" if team_together else "동료들은 행복상가, 나는 따로"))
+		toast("밤 계획: %s" % ("동료들이 내가 있는 건물로 모인다" if team_together else "동료들은 %s, 나는 따로" % world.safehouse.name))
 
 
 func _update_lighting() -> void:
@@ -510,7 +695,7 @@ func _update_lighting() -> void:
 	_env.ambient_light_color = Color("9aa4b0").lerp(Color("2a3450"), k)
 	_env.background_color = Color("6d7682").lerp(Color("ff9a60"), dusk * 0.5).lerp(Color("070a12"), k)
 	_env.fog_light_color = Color("7a8494").lerp(Color("0c1220"), k)
-	_env.fog_density = lerpf(0.004, 0.03, k)
+	_env.fog_density = lerpf(0.004, 0.03, k) * float(region.get("fog", 1.0))
 	var lights_on := k > 0.5
 	var flicker := 0.4 + 0.6 * float(int(_run_time * 7.0) % 9 != 0)
 	for i in _street_lights.size():
@@ -559,10 +744,13 @@ func _on_phase_changed(phase: DayNightCycle.Phase, night_index: int) -> void:
 		_night_elapsed = 0.0
 		_group_side.clear()
 		_spawned_this_night = 0
+		_boss_spawned = false
 		sfx.play_ui("night")
 		for z in zombies:
 			z.aggressive = true
 		toast("%d번째 밤이 왔다. 새벽까지 버텨라!" % night_index)
+		if night_index >= cycle.nights_to_win:
+			toast("%s의 마지막 밤. 큰 놈이 온다는 소문이 있다…" % region.get("name", ""))
 	elif phase == DayNightCycle.Phase.DAY:
 		_wave = null
 		for z in zombies:
@@ -581,6 +769,16 @@ func _on_phase_changed(phase: DayNightCycle.Phase, night_index: int) -> void:
 
 func _start_day() -> void:
 	_start_goals()
+	event_id = ""
+	var at: Array = balance.get_value("events.at_day_progress", [0.2, 0.5])
+	_event_at = rng.randf_range(float(at[0]), float(at[1]))
+	if cycle.night_index == 1 and not balance.get_value("events.first_day", true):
+		_event_at = 2.0
+	if _args.has("event"):
+		_event_at = 0.04
+	if event_crate and is_instance_valid(event_crate):
+		event_crate.queue_free()
+	event_crate = null
 	_crate_dropped = false
 	if crate and is_instance_valid(crate):
 		crate.queue_free()
@@ -632,7 +830,7 @@ func on_searched(s: Survivor, spot: LootSpot) -> void:
 		goals.on_supply_opened()
 		sfx.play_ui("revive")
 		toast("%s: 보급 상자 → %s" % [s.display_name, Game.items_text(found)])
-		if rng.randf() < balance.f("supply_drop.weapon_chance", 1.0):
+		if (spot as SupplyCrate).always_weapon or rng.randf() < balance.f("supply_drop.weapon_chance", 1.0):
 			_offer_weapon(s, (spot as SupplyCrate).bonus_weapon)
 		return
 	toast("%s: %s에서 %s" % [s.display_name, spot.label, Game.items_text(found)])
@@ -912,6 +1110,9 @@ func _spawn_zombie(type: String, pos: Vector2, aggressive: bool, outfit: String 
 
 func _on_zombie_died(z: Zombie) -> void:
 	zombies.erase(z)
+	if z == boss:
+		_on_boss_died()
+		return
 	var drop := balance.dict("zombie_drops." + z.outfit)
 	if drop.is_empty() or rng.randf() >= float(drop.get("chance", 0.0)):
 		return
@@ -1065,5 +1266,241 @@ func _end(p_won: bool) -> void:
 		return
 	ended = true
 	won = p_won
+	_award_xp()
 	_hud.show_results(p_won)
 	ended_run.emit(p_won)
+
+
+## Spawns the boss 거인 at plane point [param at].
+func spawn_boss(at: Vector2) -> Boss:
+	if boss and is_instance_valid(boss):
+		return boss
+	var b := Boss.new()
+	b.setup_boss(self)
+	b.max_hp *= scaling.boss_hp_mul * journey.mul("boss_hp")
+	b.hp = b.max_hp
+	b.damage *= scaling.damage_mul
+	b.position = World.to3(at)
+	b.died.connect(_on_zombie_died)
+	_zombie_layer.add_child(b)
+	zombies.append(b)
+	boss = b
+	sfx.play_ui("warning", 0.0)
+	sfx.play("scream", World.to3(at), 8.0, 0.05)
+	alert("[재난문자] 대형 변이체 '%s' 출현! 한 사람만 집요하게 노립니다." % balance.get_value("boss.name", "거인"))
+	toast("거인은 한 명만 노린다(빨간 화살표). 등 뒤 빨간 혹을 치면 2배!")
+	toast("빨간 원·빨간 길이 보이면 Space로 굴러서 피해라")
+	return b
+
+
+## The boss roared: zombies come from the edges toward its target.
+func on_boss_roar(b: Boss) -> void:
+	var t := b.target_survivor()
+	for _i in scaling.count(balance.i("boss.summon_count", 3)):
+		var z := _spawn_zombie("normal", world.random_edge_point(rng), true)
+		if t:
+			z.alert(t)
+	sfx.play("scream", b.global_position, 6.0, 0.05)
+	fx.scream_ring(b.global_position)
+	toast("거인이 울부짖었다! 좀비가 몰려온다")
+
+
+## The boss is badly hurt and enraged.
+func on_boss_rage(_b: Boss) -> void:
+	sfx.play_ui("warning", -2.0)
+	toast("거인이 분노했다! 더 빠르고 더 자주 내려찍는다")
+
+
+## The boss announced its next target [param next].
+func on_boss_warn(_b: Boss, next: Survivor) -> void:
+	if next == null:
+		return
+	sfx.play_ui("warning", -8.0)
+	if next == player:
+		toast("곧 거인이 나를 노린다! 준비해라")
+	else:
+		toast("곧 거인이 %s을(를) 노린다 (노란 화살표)" % next.display_name)
+
+
+## The boss now hunts [param t].
+func on_boss_target(_b: Boss, t: Survivor) -> void:
+	if t:
+		toast("거인의 표적: %s" % ("나!" if t == player else t.display_name))
+
+
+func _on_boss_died() -> void:
+	boss_kills += 1
+	var drops := balance.dict("boss.drops")
+	var parts: Array[String] = []
+	for item in drops:
+		stash.add(str(item), int(drops[item]))
+		for k in int(drops[item]):
+			parts.append(str(item))
+	sfx.play_ui("revive", 2.0)
+	fx.shake(0.6)
+	alert("거인을 쓰러뜨렸다! 몸에서 %s" % Game.items_text(parts))
+	boss = null
+
+
+## Starts today's random event [param id] (see "events" in the balance file).
+func _start_event(id: String) -> void:
+	event_id = id if id != "" else "none"
+	var data := balance.dict("events." + id)
+	match id:
+		"rescue":
+			var p := world.random_open_point(rng, float(data.get("min_distance", 15.0)))
+			stranded = Stranded.new()
+			stranded.setup(self, data)
+			add_child(stranded)
+			stranded.position = World.to3(p)
+			for _i in scaling.count(int(data.get("zombies", 5))):
+				var z := _spawn_zombie("normal", p + Vector2.from_angle(rng.randf() * TAU) * rng.randf_range(2.0, 4.0), false)
+				z.lure(p, 999.0)
+		"heli":
+			var p := world.random_open_point(rng, float(data.get("min_distance", 20.0)))
+			var weapons: Dictionary = data.get("weapons", {})
+			event_crate = SupplyCrate.new()
+			event_crate.setup_crate({"label": "헬기 보급 상자", "contents": data.get("contents", {}),
+				"weapon": LootTable.new(weapons, rng).roll()})
+			event_crate.always_weapon = true
+			add_child(event_crate)
+			event_crate.position = World.to3(p)
+			_flare_t = float(data.get("flare_seconds", 30.0))
+			for _i in scaling.count(int(data.get("guard_zombies", 3))):
+				_spawn_zombie("normal", p + Vector2.from_angle(rng.randf() * TAU) * rng.randf_range(2.0, 4.0), false)
+			_fly_heli(p)
+		"horde_pass":
+			var side := rng.randi_range(0, 3)
+			var other: int = [1, 0, 3, 2][side]
+			for _i in scaling.count(int(data.get("count", 14))):
+				var type := "runner" if rng.randf() < float(data.get("runner_ratio", 0.0)) else "normal"
+				var z := _spawn_zombie(type, world.random_edge_point(rng, side), false)
+				z.lure(world.random_edge_point(rng, other), float(data.get("lure_seconds", 40.0)))
+			sfx.play("horde", World.to3(world.size * 0.5), 2.0, 0.05)
+		_:
+			return
+	sfx.play_ui("warning", -2.0)
+	alert(str(data.get("alert", "")))
+
+
+## Where today's event wants the team (HUD arrow), or Vector2.INF.
+func event_marker() -> Vector2:
+	if stranded and is_instance_valid(stranded) and stranded.waiting():
+		return stranded.plane_pos()
+	if event_crate and is_instance_valid(event_crate) and event_crate.has_loot():
+		return event_crate.plane_pos()
+	return Vector2.INF
+
+
+## HUD label for [method event_marker].
+func event_marker_label() -> String:
+	if stranded and is_instance_valid(stranded) and stranded.waiting():
+		return "구조 요청"
+	return "헬기 보급"
+
+
+## [param s] rescued today's stranded survivor.
+func on_rescued(s: Survivor) -> void:
+	var reward := balance.dict("events.rescue.reward")
+	var parts: Array[String] = []
+	for item in reward:
+		stash.add(str(item), int(reward[item]))
+		for k in int(reward[item]):
+			parts.append(str(item))
+	sfx.play_ui("revive", 0.0)
+	toast("%s: 생존자를 구했다! 답례로 %s" % [s.display_name, Game.items_text(parts)])
+
+
+## Dusk: a survivor nobody came for turns.
+func _turn_stranded() -> void:
+	if stranded and is_instance_valid(stranded) and stranded.waiting():
+		var p := stranded.plane_pos()
+		stranded.queue_free()
+		stranded = null
+		_spawn_zombie("runner", p, true)
+		sfx.play("scream", World.to3(p), 4.0, 0.1)
+		toast("구조 무전이 끊겼다… 그 생존자는 좀비가 됐다")
+
+
+## The helicopter crate's flare keeps making noise until it is opened.
+func _tick_flare(delta: float) -> void:
+	if _flare_t <= 0.0 or event_crate == null or not is_instance_valid(event_crate) or not event_crate.has_loot():
+		_flare_t = 0.0
+		return
+	_flare_t -= delta
+	_flare_acc += delta
+	if _flare_acc >= 1.0:
+		_flare_acc -= 1.0
+		make_noise(event_crate.plane_pos(), balance.f("events.heli.flare_noise_radius", 18.0),
+			balance.f("events.heli.flare_noise_per_second", 1.0), null)
+
+
+## A helicopter crosses the sky over [param at] (look only).
+func _fly_heli(at: Vector2) -> void:
+	var heli := Node3D.new()
+	var green := Color("3e4a32")
+	world.box(Vector3(1.4, 1.2, 3.4), Vector3(0, 0, 0), green, 0.6, heli)
+	world.box(Vector3(0.4, 0.4, 3.0), Vector3(0, 0.2, -3.0), green, 0.6, heli)
+	world.box(Vector3(1.2, 0.6, 1.0), Vector3(0, 0.1, 1.5), Color("8ab0c8"), 0.1, heli)
+	var rotor := world.box(Vector3(7.0, 0.05, 0.3), Vector3(0, 0.8, 0), Color("202020"), 0.5, heli)
+	add_child(heli)
+	var from := World.to3(Vector2(-10, at.y - 10), 14.0)
+	var over := World.to3(at, 11.0)
+	var to := World.to3(Vector2(world.size.x + 10, at.y + 10), 14.0)
+	heli.position = from
+	heli.look_at(over, Vector3.UP)
+	heli.rotate_object_local(Vector3.UP, PI)
+	var tw := create_tween()
+	tw.tween_property(heli, "position", over, 3.0)
+	tw.tween_property(heli, "position", to, 3.0)
+	tw.tween_callback(heli.queue_free)
+	var spin := create_tween().set_loops(30)
+	spin.tween_property(rotor, "rotation:y", TAU, 0.2).from(0.0)
+
+
+## Moves the team on to the next region with what it carries.
+func travel_on() -> void:
+	var snap: Array = []
+	journey.professions = []
+	for s in survivors:
+		snap.append({"melee": s.loadout.melee, "gun": s.loadout.gun, "body": s.loadout.body,
+			"hp_ratio": s.stats.hp / s.stats.max_hp if not s.stats.is_downed else 0.3, "infected": s.stats.infected})
+		journey.professions.append(s.profession.id)
+	journey.team_size = survivors.size()
+	journey.mix = team_mix
+	journey.character_id = profile.id if _save_enabled else ""
+	if not journey.travel(stash.counts, snap):
+		return
+	Journey.current = journey
+	get_tree().paused = false
+	Engine.time_scale = fx.base_time_scale
+	get_tree().reload_current_scene()
+
+
+## Gives the player's character XP for this region (also on a loss: dying
+## teaches too) and saves it. Fills [member xp_report] for the results screen.
+func _award_xp() -> void:
+	if profile == null:
+		return
+	var prog := balance.dict("progression")
+	var st := player.stats
+	var nights := cycle.nights_to_win if won else maxi(cycle.night_index - 1, 0)
+	var counts := {"kill": st.kills, "revive": st.revives_given, "rescue": st.rescues, "craft": st.items_crafted,
+		"night": nights, "region": 1 if won else 0, "boss_kill": boss_kills, "death": 0 if won else 1}
+	var gained := CharacterProfile.run_xp(counts, prog)
+	var before := profile.perks(prog).size()
+	var ups := profile.add_xp(gained, prog)
+	profile.bosses += boss_kills
+	profile.best_region = maxi(profile.best_region, journey.index + 1)
+	if not won or journey.is_last():
+		profile.runs += 1
+		profile.deaths += 0 if won else 1
+	var fresh: Array[String] = []
+	var all := profile.perks(prog)
+	for k in range(before, all.size()):
+		fresh.append(str(all[k].get("text", "")))
+	xp_report = {"xp": gained, "levels": ups, "level": profile.level(prog), "progress": profile.level_progress(prog),
+		"perks": fresh, "counts": counts}
+	if _save_enabled:
+		SaveStore.save_roster(roster)
+
