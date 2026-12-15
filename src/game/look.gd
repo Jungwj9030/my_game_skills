@@ -50,7 +50,7 @@ func setup(world: World, p_low: bool) -> void:
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	env.tonemap_mode = Environment.TONE_MAPPER_AGX
 	env.tonemap_exposure = 1.05
-	env.tonemap_agx_contrast = 1.35
+	env.tonemap_agx_contrast = 1.5
 	env.fog_enabled = true
 	env.fog_density = 0.004
 	env.fog_sky_affect = 0.0
@@ -111,10 +111,10 @@ func update(k: float, dusk: float, fog_mul: float, indoor: bool, focus: Vector3,
 	sun.shadow_enabled = sun.light_energy > 0.05
 	moon.light_energy = lerpf(0.0, 0.32, k)
 	moon.shadow_enabled = k > 0.6 and not low
-	env.ambient_light_energy = lerpf(0.75, 0.5, k)
+	env.ambient_light_energy = lerpf(0.55, 0.5, k)
 	env.background_color = pal["bg"]
 	env.fog_light_color = pal["fog"]
-	env.fog_density = lerpf(0.004, 0.022, k) * fog_mul
+	env.fog_density = lerpf(0.003, 0.022, k) * fog_mul
 	# Night mist that lamp and flashlight beams show up in (Forward+ only).
 	var mist := clampf((k - 0.4) / 0.6, 0.0, 1.0) * clampf(fog_mul, 0.6, 1.1)
 	env.volumetric_fog_enabled = mist > 0.01 and not low
