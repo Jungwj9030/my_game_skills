@@ -57,6 +57,7 @@ var _body: Humanoid
 var _limp := 0.0
 var _phase_off := 0.0
 var _stagger := 0.0
+var _swipe_right := true
 var _arm_l: Node3D
 var _arm_r: Node3D
 var _leg_l: Node3D
@@ -248,6 +249,7 @@ func _physics_process(delta: float) -> void:
 				elif _attack_cd <= 0.0:
 					_attack_cd = attack_cooldown
 					_lunge = 0.25
+					_swipe_right = not _swipe_right
 					_face(me.direction_to(_breach.center()))
 					_breach.state.damage(barricade_damage)
 					var bpos := World.to3(_breach.center(), 0.8)
@@ -269,6 +271,7 @@ func _physics_process(delta: float) -> void:
 					if _attack_cd <= 0.0:
 						_attack_cd = attack_cooldown
 						_lunge = 0.25
+						_swipe_right = not _swipe_right
 						target.stats.take_damage(damage)
 						game.on_survivor_hit(target, me.direction_to(target.plane_pos()))
 				else:
@@ -323,6 +326,19 @@ func _animate() -> void:
 	if type == "runner":
 		_arm_l.rotation.x = -0.6 + sin(_wobble) * 0.9
 		_arm_r.rotation.x = -0.6 - sin(_wobble) * 0.9
+	if _lunge > 0.0:
+		# Attack: pound a barricade with both fists, or claw a survivor with
+		# alternating arms, the body lurching into it.
+		var k := 1.0 - _lunge / 0.25
+		var slam := ease(k, 0.35)
+		_body.spine.rotation.x += 0.35 * sin(k * PI)
+		if state == State.BREACH:
+			_arm_l.rotation = Vector3(lerpf(-2.8, -1.1, slam), 0, -0.15)
+			_arm_r.rotation = Vector3(lerpf(-2.8, -1.1, slam), 0, 0.15)
+		else:
+			var arm := _arm_r if _swipe_right else _arm_l
+			var side := 1.0 if _swipe_right else -1.0
+			arm.rotation = Vector3(lerpf(-2.7, -0.9, slam), lerpf(0.6, -0.5, slam) * side, 0)
 	if type == "screamer" and _scream_cd > float(_data.get("scream_cooldown", 9.0)) - 1.0:
 		_body.head.rotation.x = -0.6
 		_arm_l.rotation = Vector3(-2.4, 0, -0.5)

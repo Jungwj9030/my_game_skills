@@ -309,8 +309,34 @@ func _draw_building(r: Rect2, h: float, b: Dictionary) -> void:
 	box(Vector3(1.2, 0.8, 1.0), to3(r.position + Vector2(1.5, 1.5), h + 0.4), Color("9aa3ad"))
 	box(Vector3(0.8, 0.6, 0.8), to3(r.end - Vector2(1.5, 2.0), h + 0.3), Color("b0b6bd"))
 	var fz := r.end.y + 0.03
+	# Darker plinth along the base.
+	box(Vector3(r.size.x + 0.06, 0.35, r.size.y + 0.06), to3(r.get_center(), 0.175), base.darkened(0.35))
+	var shop := kind == "convenience" or kind == "pharmacy"
+	if shop:
+		# Ground-floor shop window and glass door instead of small windows.
+		mat_box(Vector3(r.size.x * 0.82, 1.5, 0.06), Vector3(r.get_center().x, 1.1, fz), mat(Color("6f8fa6"), 0.05, Color.BLACK, 0.4))
+		box(Vector3(r.size.x * 0.82 + 0.2, 0.12, 0.12), Vector3(r.get_center().x, 1.9, fz + 0.02), Color("3a3c40"))
+		box(Vector3(1.1, 1.9, 0.08), Vector3(r.get_center().x + r.size.x * 0.25, 0.95, fz + 0.03), Color("88a4b8"), 0.05)
+		box(Vector3(0.06, 1.9, 0.1), Vector3(r.get_center().x + r.size.x * 0.25, 0.95, fz + 0.06), Color("3a3c40"))
+		# Posters taped inside the glass.
+		box(Vector3(0.5, 0.7, 0.02), Vector3(r.position.x + r.size.x * 0.22, 1.2, fz + 0.04), Color("f2e0a0"))
+		box(Vector3(0.5, 0.7, 0.02), Vector3(r.position.x + r.size.x * 0.36, 1.1, fz + 0.04), Color("e0f0f0"))
+	else:
+		box(Vector3(0.12, 0.4, r.size.y + 0.2), to3(Vector2(r.position.x + 0.3, r.get_center().y), h + 0.35), Color("6a6e72"))
+		# Rooftop water tank (옥상 물탱크).
+		var tank := MeshInstance3D.new()
+		var tm := CylinderMesh.new()
+		tm.top_radius = 0.7
+		tm.bottom_radius = 0.7
+		tm.height = 1.2
+		tm.radial_segments = 10
+		tank.mesh = tm
+		tank.material_override = mat(Color("3a7ab8"), 0.5)
+		tank.position = to3(r.end - Vector2(1.6, 1.4), h + 0.85)
+		add_child(tank)
+		box(Vector3(1.6, 0.25, 1.6), to3(r.end - Vector2(1.6, 1.4), h + 0.3), Color("5a5e62"))
 	var wx := r.position.x + 0.9
-	while wx < r.end.x - 0.6:
+	while wx < r.end.x - 0.6 and not shop:
 		var y := 1.0
 		while y < h - 1.0:
 			var pane := box(Vector3(0.9, 0.7, 0.06), Vector3(wx, y, fz), Color("2c3a48"), 0.2)
@@ -438,6 +464,13 @@ func _build_street_details(roads: Dictionary) -> void:
 
 ## Splits [param from]..[param to] into pieces that skip each cut
 ## (centre ± [param half]). Returns (start, end) pairs.
+## A box of [param sz] at [param pos] with material [param m] (glass, metal).
+func mat_box(sz: Vector3, pos: Vector3, m: Material) -> MeshInstance3D:
+	var mi := box(sz, pos, Color.WHITE)
+	mi.material_override = m
+	return mi
+
+
 func _segments(from: float, to: float, cuts: Array, half: float) -> Array[Vector2]:
 	var sorted := cuts.duplicate()
 	sorted.sort()

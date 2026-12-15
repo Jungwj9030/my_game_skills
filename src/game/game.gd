@@ -730,6 +730,7 @@ func shake_at(pos: Vector3, amount: float) -> void:
 ## A zombie hit [param s] from plane direction [param dir].
 func on_survivor_hit(s: Survivor, dir: Vector2) -> void:
 	fx.blood(s.global_position + Vector3(0, 1.1, 0), World.to3(dir), 6, Color("8a1a1a"))
+	s.flinch()
 	sfx.play("hurt", s.global_position, 0.0 if s == player else -6.0, 0.15)
 	if s == player:
 		fx.shake(0.3)

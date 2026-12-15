@@ -50,6 +50,8 @@ var _rig: Node3D
 var _body: Humanoid
 var _anim_t := 0.0
 var _move_amount := 0.0
+var _flinch := 0.0
+var _down_anim := 0.0
 var _arm_r: Node3D
 var _arm_l: Node3D
 var _leg_r: Node3D
@@ -291,9 +293,13 @@ func _animate() -> void:
 	_name_label.visible = not stats.is_downed
 	var dt := get_physics_process_delta_time()
 	_anim_t += dt
+	_flinch = maxf(_flinch - dt * 4.0, 0.0)
 	if stats.is_downed:
-		_rig.rotation = Vector3(-PI / 2, _rig.rotation.y, 0)
-		_rig.position = Vector3(0, 0.2, 0)
+		# Collapse onto the back over 0.45 s instead of snapping flat.
+		_down_anim = minf(_down_anim + dt / 0.45, 1.0)
+		var fall := ease(_down_anim, 2.2)
+		_rig.rotation = Vector3(-PI / 2 * fall, _rig.rotation.y, 0)
+		_rig.position = Vector3(0, 0.2 * fall, 0)
 		_body.pose_walk(0.0, 0.0, _anim_t)
 		_body.arm_l.rotation = Vector3(-0.4, 0, -0.6)
 		_body.arm_r.rotation = Vector3(-2.6, 0, 0.3)
@@ -301,6 +307,7 @@ func _animate() -> void:
 		_ring.scale = Vector3(1.4 + pulse * 0.2, 0.1, 1.4 + pulse * 0.2)
 		_ring_mat.albedo_color = Color(1, 0.3, 0.3).lerp(Color("7cf07c"), stats.revive_progress / stats.revive_seconds)
 		return
+	_down_anim = 0.0
 	_ring.scale = Vector3(1, 0.1, 1)
 	_ring_mat.albedo_color = Color(vest_color.lightened(0.3), 0.9 if not is_bot else 0.45)
 	_rig.position = Vector3.ZERO
@@ -337,6 +344,17 @@ func _animate() -> void:
 		_body.fore_r.rotation.x = -0.15
 		_body.spine.rotation.y = lerpf(0.5, -0.6, e)
 		_body.arm_l.rotation = Vector3(-0.6, 0, -0.3)
+	if _flinch > 0.0:
+		# Knocked back by a hit: torso and head snap back, arms jolt.
+		_body.spine.rotation.x -= 0.45 * _flinch
+		_body.head.rotation.x -= 0.4 * _flinch
+		_body.arm_l.rotation.x += 0.5 * _flinch
+		_rig.position.y -= 0.04 * _flinch
+
+
+## Plays the hit reaction.
+func flinch() -> void:
+	_flinch = 1.0
 
 
 func _find_interact_target() -> Dictionary:
