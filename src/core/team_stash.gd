@@ -1,16 +1,16 @@
 class_name TeamStash
 extends RefCounted
-## The team's shared supplies: food, med, planks, ammo, and the crafting
-## materials scrap (고철) and cloth (천).
+## The team's shared supplies: food, med, antidote (해독제), planks, ammo, and
+## the crafting materials scrap (고철) and cloth (천).
 ##
 ## One shared pool keeps the first build simple; per-survivor inventories are
 ## a later decision.
 
 signal changed
 
-const ITEMS: Array[String] = ["food", "med", "planks", "ammo", "scrap", "cloth"]
+const ITEMS: Array[String] = ["food", "med", "antidote", "planks", "ammo", "scrap", "cloth"]
 
-var counts: Dictionary = {"food": 0, "med": 0, "planks": 0, "ammo": 0, "scrap": 0, "cloth": 0}
+var counts: Dictionary = {"food": 0, "med": 0, "antidote": 0, "planks": 0, "ammo": 0, "scrap": 0, "cloth": 0}
 
 
 ## Builds a stash filled from the "start_stash" block of [param b].

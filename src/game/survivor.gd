@@ -65,6 +65,11 @@ var _ring: MeshInstance3D
 var _ring_mat: StandardMaterial3D
 var _shown_melee := ""
 var _shown_gun := ""
+var _shown_body := ""
+var _armor_meshes: Array[MeshInstance3D] = []
+var _sick_label: Label3D
+var _sick_mat: StandardMaterial3D
+var _gas_flash := 0.0
 
 
 ## Configures the survivor. Call before adding to the tree.
@@ -75,7 +80,10 @@ func setup(p_game: Game, p_index: int, p_name: String, p_color: Color, p_is_bot:
 	vest_color = p_color
 	is_bot = p_is_bot
 	stats = SurvivorStats.from_balance(game.balance)
-	loadout = Loadout.new(game.balance.dict("weapons"))
+	var gear := game.balance.dict("weapons").duplicate()
+	gear.merge(game.balance.dict("armor"))
+	gear.erase("_note")
+	loadout = Loadout.new(gear)
 	profession = Profession.from_defs({}, "")
 	_base_speed = game.balance.f("survivor.move_speed", 5.0)
 	_speed = _base_speed
@@ -146,6 +154,13 @@ func _build_model() -> void:
 	_name_label = _make_label(display_name + (" [BOT]" if is_bot else ""), vest_color.lightened(0.45), 2.2)
 	_down_label = _make_label("쓰러짐! E로 살리기", Color("ff6b6b"), 1.2)
 	_down_label.visible = false
+	_sick_label = _make_label("감염", Color("a8e040"), 2.5)
+	_sick_label.font_size = 32
+	_sick_label.visible = false
+	_sick_mat = StandardMaterial3D.new()
+	_sick_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_sick_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_sick_mat.albedo_color = Color(0.5, 0.75, 0.1, 0.0)
 	_ring = MeshInstance3D.new()
 	var tm := TorusMesh.new()
 	tm.inner_radius = 0.5
@@ -270,7 +285,7 @@ func _physics_process(delta: float) -> void:
 	var interacting := want_interact and _handle_interact(delta)
 	if not want_interact:
 		_clear_interact()
-	var mv := Vector2.ZERO if interacting else move_dir.limit_length(1.0) * _speed
+	var mv := Vector2.ZERO if interacting else move_dir.limit_length(1.0) * _speed * stats.speed_multiplier()
 	velocity = Vector3(mv.x, 0.0, mv.y)
 	move_and_slide()
 	global_position.y = 0.0
@@ -291,7 +306,18 @@ func _animate() -> void:
 		_melee_mesh.scale = Vector3(1.8, 1.1, 1.8) if loadout.melee == "axe" else Vector3.ONE
 	if loadout.gun != _shown_gun:
 		_shown_gun = loadout.gun
-		_gun_mesh.scale = Vector3(1, 2.2, 1) if loadout.gun == "shotgun" else Vector3.ONE
+		_gun_mesh.scale = Vector3(1, 2.2, 1) if loadout.gun == "shotgun" else (Vector3(1.1, 2.8, 1.1) if loadout.gun == "rifle" else Vector3.ONE)
+	if loadout.body != _shown_body:
+		_shown_body = loadout.body
+		_wear_armor(loadout.body)
+	_sick_label.visible = stats.infected and not stats.is_downed
+	_gas_flash = maxf(_gas_flash - get_physics_process_delta_time(), 0.0)
+	var sick := stats.infected or _gas_flash > 0.0
+	if sick:
+		var pulse := 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.006)
+		_sick_mat.albedo_color.a = (0.12 + 0.18 * pulse) if stats.infected else 0.25
+	for m in _body.meshes:
+		m.material_overlay = _sick_mat if sick else null
 	_down_label.visible = stats.is_downed
 	_name_label.visible = not stats.is_downed
 	var dt := get_physics_process_delta_time()
@@ -366,13 +392,27 @@ func _find_interact_target() -> Dictionary:
 	for s in game.survivors:
 		if s != self and s.stats.is_downed and me.distance_squared_to(s.plane_pos()) <= r2 * 1.3:
 			return {"kind": "revive", "node": s}
+	# Boarding and searching can both be in reach inside a building: the
+	# closer one wins.
+	var repair: Barricade = null
 	if game.stash.count("planks") > 0:
-		for b in game.world.barricades:
+		for b in game.world.all_barricades():
 			if b.state.can_repair() and b.rect.grow(_interact_range).has_point(me):
-				return {"kind": "repair", "node": b}
+				repair = b
+				break
+	var search: LootSpot = null
 	for spot in game.all_loot_spots():
 		if spot.has_loot() and me.distance_squared_to(spot.plane_pos()) <= r2:
-			return {"kind": "search", "node": spot}
+			search = spot
+			break
+	if repair and search:
+		if me.distance_to(search.plane_pos()) < me.distance_to(repair.center()):
+			return {"kind": "search", "node": search}
+		return {"kind": "repair", "node": repair}
+	if repair:
+		return {"kind": "repair", "node": repair}
+	if search:
+		return {"kind": "search", "node": search}
 	if craft_choice != "" and me.distance_to(game.world.workbench_pos) <= _interact_range + 0.4:
 		return {"kind": "craft", "node": game.world}
 	return {}
@@ -453,31 +493,97 @@ func aura_targets() -> Array[Survivor]:
 	if r <= 0.0:
 		return out
 	for o in game.survivors:
-		if o != self and not o.stats.is_downed and o.stats.hp < o.stats.max_hp - 5.0 \
-				and o.plane_pos().distance_to(plane_pos()) <= r:
+		var needs := o.stats.hp < o.stats.max_hp - 5.0 or (o.stats.infected and cures_with_med())
+		if o != self and not o.stats.is_downed and needs and o.plane_pos().distance_to(plane_pos()) <= r:
 			out.append(o)
 	return out
 
 
-## Uses one med from the stash. A nurse's med heals more and also heals
-## teammates nearby. Returns true if used.
+## True when this survivor's ordinary med also cures infection (간호사).
+func cures_with_med() -> bool:
+	return profession.bonus("med_cures_infection") > 0.0
+
+
+## Uses one med from the stash. A nurse's med heals more, also heals
+## teammates nearby, and cures infection in everyone it reaches.
+## Returns true if used.
 func use_med() -> bool:
 	if stats.is_downed:
 		return false
 	var others := aura_targets()
-	if stats.hp >= stats.max_hp - 5.0 and others.is_empty():
+	var self_cure := stats.infected and cures_with_med()
+	if stats.hp >= stats.max_hp - 5.0 and others.is_empty() and not self_cure:
 		return false
 	if game.stash.take("med"):
 		var amount := game.balance.f("survivor.med_heal", 50.0) * profession.mul("med_heal")
 		stats.heal(amount)
+		var cured: Array[String] = []
+		if cures_with_med() and stats.cure():
+			cured.append(display_name)
 		for o in others:
 			o.stats.heal(amount * profession.bonus("heal_aura_ratio"))
+			if cures_with_med() and o.stats.cure():
+				cured.append(o.display_name)
 			game.fx.heal_glow(o.global_position)
 		game.fx.heal_glow(global_position)
-		if not others.is_empty():
+		if not cured.is_empty():
+			game.toast("%s(간호사)가 감염 치료: %s" % [display_name, ", ".join(cured)])
+		elif not others.is_empty():
 			game.toast("%s(간호사)가 %d명을 함께 치료했다" % [display_name, others.size()])
 		return true
 	return false
+
+
+## Takes one antidote (해독제) from the stash if infected. Returns true if used.
+func use_antidote() -> bool:
+	if stats.is_downed or not stats.infected:
+		return false
+	if game.stash.take("antidote"):
+		stats.cure()
+		game.fx.heal_glow(global_position)
+		game.sfx.play("revive", global_position, -4.0)
+		game.toast("%s: 해독제를 먹었다. 감염이 나았다" % display_name)
+		return true
+	return false
+
+
+## A zombie's claw for [param amount] from plane direction [param dir]:
+## body armour cuts the damage and the infection chance.
+func take_zombie_hit(amount: float, dir: Vector2) -> void:
+	var dmg := amount * loadout.stat("body", "damage_taken", 1.0)
+	var infected := stats.zombie_hit(dmg, game.rng.randf(), loadout.stat("body", "infect_mul", 1.0))
+	game.on_survivor_hit(self, dir)
+	if infected:
+		game.on_infected(self)
+
+
+## Stinker gas for [param amount] (this frame's share). A 소방복 ignores it.
+func take_gas(amount: float) -> void:
+	if loadout.stat("body", "gas_immune", 0.0) > 0.0:
+		return
+	stats.take_damage(amount)
+	_gas_flash = 0.2
+	game.on_gassed(self)
+
+
+## Shows body armour on the model: a dark plate vest, or a tan turnout coat
+## with reflective stripes.
+func _wear_armor(id: String) -> void:
+	for m in _armor_meshes:
+		_body.meshes.erase(m)
+		m.queue_free()
+	_armor_meshes.clear()
+	if id == "":
+		return
+	var col := Color(str(game.balance.dict("armor." + id).get("color", "2c3540")))
+	_armor_meshes.append(_body.box(_body.spine, Vector3(0.5, 0.4, 0.3), Vector3(0, 0.32, 0), col))
+	if id == "vest":
+		_armor_meshes.append(_body.box(_body.spine, Vector3(0.3, 0.14, 0.02), Vector3(0, 0.4, 0.16), Color("d8d8d0")))
+	else:
+		for y in [0.2, 0.42]:
+			_armor_meshes.append(_body.box(_body.spine, Vector3(0.52, 0.05, 0.32), Vector3(0, y, 0), Color("e8e8a0")))
+		_armor_meshes.append(_body.box(_body.arm_l, Vector3(0.15, 0.3, 0.15), Vector3(0, -0.15, 0), col))
+		_armor_meshes.append(_body.box(_body.arm_r, Vector3(0.15, 0.3, 0.15), Vector3(0, -0.15, 0), col))
 
 
 ## Switches the active slot ("melee" or "gun").

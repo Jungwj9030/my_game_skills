@@ -14,6 +14,8 @@ extends Node3D
 ## [br]`--shots=DIR --shot-every=S`  save a PNG of the screen every S game seconds
 ## [br]`--quit-at=S`  print a run summary and quit after S game seconds
 ## [br]`--zoom=X`   camera distance multiplier (close-up screenshots)
+## [br]`--night-in=KIND`  the (autoplay) player spends nights in building KIND
+##   (mart, hospital, police, fire); with the night plan "together" the bots follow
 ## [br]`--class=ID`  play as profession ID (nurse, courier, carpenter, reservist)
 ##   and skip the profession screen; demo runs default to nurse
 
@@ -22,7 +24,7 @@ signal ended_run(won: bool)
 const VEST_COLORS := [Color("d9443c"), Color("3d7bd9"), Color("e6c23a"), Color("43b05c")]
 const NAMES := ["나", "민준", "서연", "지훈"]
 const CAM_PITCH := 58.0
-const ITEM_NAMES := {"food": "음식", "med": "약", "planks": "판자", "ammo": "탄약", "scrap": "고철", "cloth": "천"}
+const ITEM_NAMES := {"food": "음식", "med": "약", "antidote": "해독제", "planks": "판자", "ammo": "탄약", "scrap": "고철", "cloth": "천"}
 
 var balance: Balance
 var cycle: DayNightCycle
@@ -48,6 +50,9 @@ var sfx: Sfx
 var camera: Camera3D
 ## Today's air-dropped crate, or null.
 var crate: SupplyCrate = null
+## Night plan (G): true = bots spend the night in the player's building,
+## false = bots hold the safehouse and the player may go it alone.
+var team_together := true
 
 var _wave: WavePlan
 var _night_elapsed := 0.0
@@ -74,6 +79,8 @@ var _cam_target := Vector2.ZERO
 var _cam_dist := 16.0
 var _ping_marker: MeshInstance3D
 var _night_windows_on := false
+var _shelter_lights: Array[OmniLight3D] = []
+var _gas_toast := 0.0
 
 
 func _ready() -> void:
@@ -208,6 +215,15 @@ func _setup_environment() -> void:
 	_safehouse_light.shadow_enabled = true
 	_safehouse_light.position = World.to3(world.safehouse_rect.get_center(), 3.0)
 	add_child(_safehouse_light)
+	for sh in world.shelters:
+		if sh.is_safehouse:
+			continue
+		var sl := OmniLight3D.new()
+		sl.light_color = Color("e8f0ff")
+		sl.omni_range = 8.0
+		sl.position = World.to3(sh.center(), 2.6)
+		add_child(sl)
+		_shelter_lights.append(sl)
 	for p in world.streetlights:
 		var l := OmniLight3D.new()
 		l.light_color = Color("ffb35c")
@@ -355,12 +371,15 @@ func run_summary() -> String:
 		bars.append("%s=%d" % [b.id, int(b.state.hp)])
 	var weapons: Array[String] = []
 	for s in survivors:
-		weapons.append("%s/%s" % [s.loadout.melee, s.loadout.gun])
+		weapons.append("%s/%s/%s" % [s.loadout.melee, s.loadout.gun, s.loadout.body])
 	var crafted := 0
+	var sick := 0
 	for s in survivors:
 		crafted += s.stats.items_crafted
-	return "RUN t=%.0f phase=%s night=%d ended=%s won=%s downed=%d zombies=%d goals=%d crafted=%d traps=%d stash=%s weapons=%s barricades=%s" % [
-		_run_time, DayNightCycle.Phase.keys()[cycle.phase], cycle.night_index, ended, won, downed, zombies.size(),
+		if s.stats.infected:
+			sick += 1
+	return "RUN t=%.0f phase=%s night=%d ended=%s won=%s downed=%d infected=%d zombies=%d goals=%d crafted=%d traps=%d stash=%s weapons=%s barricades=%s" % [
+		_run_time, DayNightCycle.Phase.keys()[cycle.phase], cycle.night_index, ended, won, downed, sick, zombies.size(),
 		goals.done_count() if goals else 0, crafted, traps.size(), stash.counts, ",".join(weapons), ", ".join(bars)]
 
 
@@ -369,6 +388,7 @@ func _physics_process(delta: float) -> void:
 		return
 	cycle.advance(delta)
 	ping_time_left = maxf(ping_time_left - delta, 0.0)
+	_gas_toast = maxf(_gas_toast - delta, 0.0)
 	if cycle.phase == DayNightCycle.Phase.NIGHT and _wave:
 		_night_elapsed += delta
 		for e in _wave.pop_due(_night_elapsed):
@@ -397,6 +417,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_tree().reload_current_scene()
 	elif event.is_action_pressed("debug_skip") and not ended:
 		cycle.skip_phase()
+	elif event.is_action_pressed("team_plan") and not ended:
+		team_together = not team_together
+		sfx.play_ui("click")
+		toast("밤 계획: %s" % ("동료들이 내가 있는 건물로 모인다" if team_together else "동료들은 행복상가, 나는 따로"))
 
 
 func _update_lighting() -> void:
@@ -421,6 +445,8 @@ func _update_lighting() -> void:
 	for i in _street_lights.size():
 		_street_lights[i].light_energy = (2.2 * (flicker if i == 3 else 1.0)) if lights_on else 0.0
 	_safehouse_light.light_energy = 1.4 if lights_on else 0.0
+	for sl in _shelter_lights:
+		sl.light_energy = 1.0 if lights_on else 0.0
 	if lights_on != _night_windows_on:
 		_night_windows_on = lights_on
 		world.set_night_lights(lights_on)
@@ -472,8 +498,10 @@ func _on_phase_changed(phase: DayNightCycle.Phase, night_index: int) -> void:
 		for s in survivors:
 			if s.stats.is_downed:
 				s.stats.add_revive(s.stats.revive_seconds)
+		var interior := balance.i("loot.interior_restock_per_day", 1)
 		for spot in world.loot_spots:
-			spot.restock(balance.i("loot.restock_per_day", 2))
+			var inside := world.shelter_at(spot.plane_pos()) != null
+			spot.restock(interior if inside else balance.i("loot.restock_per_day", 2))
 		sfx.play_ui("dawn", -2.0)
 		toast("%d일차 아침. 살아남았다! 건물에 물자가 다시 생겼다" % night_index)
 		_start_day()
@@ -531,6 +559,9 @@ func on_searched(s: Survivor, spot: LootSpot) -> void:
 	var pool: Array = balance.get_value("loot.weapon_pools." + spot.kind, [])
 	if not pool.is_empty() and rng.randf() < balance.f("loot.weapon_chance", 0.0):
 		_offer_weapon(s, str(pool[rng.randi_range(0, pool.size() - 1)]))
+	var gear := balance.dict("loot.gear." + spot.kind)
+	if not gear.is_empty() and rng.randf() < float(gear.get("chance", 0.0)):
+		_offer_weapon(s, LootTable.new(gear.get("items", {}), rng).roll())
 	if rng.randf() < balance.f("loot.ambush_chance", 0.0):
 		var range_arr: Array = balance.get_value("loot.ambush_zombies", [1, 1])
 		var n := rng.randi_range(int(range_arr[0]), int(range_arr[1]))
@@ -548,7 +579,7 @@ func on_searched(s: Survivor, spot: LootSpot) -> void:
 func _offer_weapon(finder: Survivor, id: String) -> void:
 	if id == "":
 		return
-	var wname := str(balance.dict("weapons." + id).get("name", id))
+	var wname := item_name(id)
 	var order: Array[Survivor] = [finder]
 	for s in survivors:
 		if s != finder:
@@ -562,6 +593,48 @@ func _offer_weapon(finder: Survivor, id: String) -> void:
 				toast("%s: %s을(를) %s에게 넘겼다" % [finder.display_name, wname, s.display_name])
 			return
 	toast("%s을(를) 찾았지만 다들 더 좋은 무기가 있다" % wname)
+
+
+## Korean name of weapon or armour [param id].
+func item_name(id: String) -> String:
+	var d := balance.dict("weapons." + id)
+	if d.is_empty():
+		d = balance.dict("armor." + id)
+	return str(d.get("name", id))
+
+
+## Where bot [param s] spends the night: with the player's building when
+## [member team_together] (the safehouse if the player is outdoors), else the
+## safehouse.
+func night_shelter_for(s: Survivor) -> Shelter:
+	if s == player and _args.has("night-in"):
+		for sh in world.shelters:
+			if sh.kind == str(_args["night-in"]):
+				return sh
+	if team_together and s != player and not player.stats.is_downed:
+		var sh := world.shelter_at(player.plane_pos())
+		if sh:
+			return sh
+	return world.safehouse
+
+
+## A zombie infected [param s].
+func on_infected(s: Survivor) -> void:
+	sfx.play("hurt", s.global_position, 2.0, 0.3)
+	if s == player:
+		alert(str(balance.get_value("alerts.infected", "감염됐다!")))
+	else:
+		toast("%s 감염됨! 해독제나 간호사 치료가 필요하다" % s.display_name)
+
+
+## [param s] is standing in a stinker's gas this frame.
+func on_gassed(s: Survivor) -> void:
+	if s != player:
+		return
+	_hurt_flash = maxf(_hurt_flash, 0.3)
+	if _gas_toast <= 0.0:
+		_gas_toast = 6.0
+		toast("독한 악취! 가까이 가지 말고 총으로 쏴라")
 
 
 ## Why [param s] cannot make recipe [param id] right now ("" when it can).
@@ -692,6 +765,26 @@ func _spawn_wave_zombie(type: String) -> void:
 func _spawn_day_zombies() -> void:
 	var counts: Array = balance.get_value("day_zombies", [6])
 	var n := int(counts[mini(cycle.night_index - 1, counts.size() - 1)])
+	var specials: Array = balance.get_value("day_specials", [])
+	if not specials.is_empty():
+		var today: Dictionary = specials[mini(cycle.night_index - 1, specials.size() - 1)]
+		for type in today:
+			for _i in int(today[type]):
+				_spawn_zombie(str(type), world.random_open_point(rng, 15.0), false)
+	# Zombies lurking inside the enterable buildings, dressed for the place.
+	var lurk: Array = balance.get_value("loot.building_zombies", [0, 0])
+	for sh in world.shelters:
+		if sh.is_safehouse:
+			continue
+		var occupied := false
+		for s in survivors:
+			occupied = occupied or sh.has_point(s.plane_pos())
+		if occupied:
+			continue
+		for _i in rng.randi_range(int(lurk[0]), int(lurk[1])):
+			var r := sh.rect.grow(-1.2)
+			var p := Vector2(rng.randf_range(r.position.x, r.end.x), rng.randf_range(r.position.y, r.end.y))
+			_spawn_zombie("normal", p, false, sh.zombie_outfit).lurk_in = sh
 	var clustered := int(round(n * balance.f("day_zombie_cluster_ratio", 0.0)))
 	for i in n:
 		var p: Vector2
@@ -705,9 +798,9 @@ func _spawn_day_zombies() -> void:
 		_spawn_zombie("normal", p, false)
 
 
-func _spawn_zombie(type: String, pos: Vector2, aggressive: bool) -> Zombie:
+func _spawn_zombie(type: String, pos: Vector2, aggressive: bool, outfit: String = "") -> Zombie:
 	var z := Zombie.new()
-	z.setup(self, type)
+	z.setup(self, type, outfit)
 	z.position = World.to3(pos)
 	z.aggressive = aggressive
 	z.died.connect(_on_zombie_died)
@@ -718,6 +811,17 @@ func _spawn_zombie(type: String, pos: Vector2, aggressive: bool) -> Zombie:
 
 func _on_zombie_died(z: Zombie) -> void:
 	zombies.erase(z)
+	var drop := balance.dict("zombie_drops." + z.outfit)
+	if drop.is_empty() or rng.randf() >= float(drop.get("chance", 0.0)):
+		return
+	var items: Dictionary = drop.get("items", {})
+	var parts: Array[String] = []
+	for item in items:
+		stash.add(item, int(items[item]))
+		for k in int(items[item]):
+			parts.append(item)
+	sfx.play("pickup", z.global_position, -6.0)
+	toast("좀비 몸에서 %s" % Game.items_text(parts))
 
 
 func _on_survivor_down(s: Survivor) -> void:

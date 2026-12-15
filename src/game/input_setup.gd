@@ -13,6 +13,8 @@ const KEYS := {
 	"weapon_gun": [KEY_2],
 	"eat": [KEY_F],
 	"use_med": [KEY_H],
+	"use_antidote": [KEY_R],
+	"team_plan": [KEY_G],
 	"ping": [KEY_Q],
 	"craft_next": [KEY_TAB, KEY_C],
 	"pause": [KEY_ESCAPE],

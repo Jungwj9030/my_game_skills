@@ -8,7 +8,8 @@ extends Node3D
 ## swings a limb forward. Owners drive the pose every frame with
 ## [method pose_walk] and then override joints for attacks.
 ## [br]Build options ([method build]): skin, shirt, pants, shoes, hair (Color),
-## hair_style (short/long/bald/bun), frame (normal/thin/big), zombie (bool).
+## hair_style (short/long/bald/bun), frame (normal/thin/big), zombie (bool),
+## female (bool: narrower shoulders and chest, slightly smaller).
 
 var hips: Node3D
 var spine: Node3D
@@ -43,6 +44,10 @@ func build(world: World, o: Dictionary) -> void:
 	var frame: String = o.get("frame", "normal")
 	var zombie: bool = o.get("zombie", false)
 	var wide := 1.0 if frame == "normal" else (0.82 if frame == "thin" else 1.4)
+	var female: bool = o.get("female", false)
+	var chest := 0.86 if female else 1.0
+	if female:
+		scale = Vector3.ONE * 0.95
 	hips = _pivot(self, Vector3(0, _hip_y, 0))
 	box(hips, Vector3(0.34 * wide, 0.18, 0.22 * minf(wide, 1.2)), Vector3(0, 0.0, 0), pants)
 	# Legs: thigh → knee → shin → shoe.
@@ -62,8 +67,8 @@ func build(world: World, o: Dictionary) -> void:
 	# Spine: belly, chest, shoulders.
 	spine = _pivot(hips, Vector3(0, 0.08, 0))
 	box(spine, Vector3(0.36 * wide, 0.24, 0.22 * wide), Vector3(0, 0.12, 0.0 if frame != "big" else 0.04), shirt)
-	box(spine, Vector3(0.44 * wide, 0.3, 0.25 * minf(wide, 1.2)), Vector3(0, 0.37, 0), shirt)
-	box(spine, Vector3(0.5 * wide, 0.08, 0.24 * minf(wide, 1.2)), Vector3(0, 0.5, 0), shirt.darkened(0.08))
+	box(spine, Vector3(0.44 * wide * chest, 0.3, 0.25 * minf(wide, 1.2)), Vector3(0, 0.37, 0), shirt)
+	box(spine, Vector3(0.5 * wide * chest, 0.08, 0.24 * minf(wide, 1.2)), Vector3(0, 0.5, 0), shirt.darkened(0.08))
 	cyl(spine, 0.055, 0.06, 0.1, Vector3(0, 0.58, 0), skin)
 	# Head.
 	head = _pivot(spine, Vector3(0, 0.62, 0))
@@ -83,7 +88,7 @@ func build(world: World, o: Dictionary) -> void:
 	_hair(o.get("hair", Color("2a221c")), str(o.get("hair_style", "short")))
 	# Arms: upper → elbow → forearm → hand.
 	for side in [-1, 1]:
-		var arm := _pivot(spine, Vector3(0.27 * side * wide, 0.48, 0))
+		var arm := _pivot(spine, Vector3(0.27 * side * wide * chest, 0.48, 0))
 		cyl(arm, 0.065 * minf(wide, 1.25), 0.055 * minf(wide, 1.25), 0.3, Vector3(0, -0.15, 0), shirt if not o.get("bare_arms", false) else skin)
 		var fore := _pivot(arm, Vector3(0, -0.3, 0))
 		cyl(fore, 0.055 * minf(wide, 1.25), 0.045 * minf(wide, 1.25), 0.26, Vector3(0, -0.13, 0), skin)
