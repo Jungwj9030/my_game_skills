@@ -53,6 +53,11 @@ var _slow_time := 0.0
 var _slow_mul := 1.0
 
 var _rig: Node3D
+var _body: Humanoid
+var _limp := 0.0
+var _phase_off := 0.0
+var _stagger := 0.0
+var _swipe_right := true
 var _arm_l: Node3D
 var _arm_r: Node3D
 var _leg_l: Node3D
@@ -100,54 +105,65 @@ func _scale() -> float:
 	return 1.0
 
 
-func _part(parent: Node3D, sz: Vector3, pos: Vector3, col: Color) -> MeshInstance3D:
-	var mi := game.world.box(sz, pos, col, 0.85, parent)
-	_parts.append(mi)
-	return mi
-
-
 func _build_model() -> void:
-	var shirts := [Color("4a4f55"), Color("5a5048"), Color("4f5547"), Color("615a52"), Color("3e4144"), Color("6b6258")]
-	var shirt: Color = shirts[game.rng.randi_range(0, shirts.size() - 1)]
+	var rng := game.rng
+	var shirts := [Color("4a4f55"), Color("5a5048"), Color("4f5547"), Color("615a52"), Color("3e4144"), Color("6b6258"),
+		Color("7a7468"), Color("3c4a5c"), Color("8a8478")]
+	var pants := [Color("2c2a28"), Color("353b48"), Color("3a3026"), Color("44403a")]
+	var hairs := [Color("161412"), Color("2a221c"), Color("4a4038"), Color("6a6460")]
+	var styles := ["short", "short", "bald", "long", "bun"]
+	var o := {
+		"skin": body_color.lerp(Color("8a9a80"), rng.randf() * 0.3),
+		"shirt": shirts[rng.randi_range(0, shirts.size() - 1)],
+		"pants": pants[rng.randi_range(0, pants.size() - 1)],
+		"hair": hairs[rng.randi_range(0, hairs.size() - 1)],
+		"hair_style": styles[rng.randi_range(0, styles.size() - 1)],
+		"zombie": true,
+		"barefoot": rng.randf() < 0.35,
+	}
+	match type:
+		"brute":
+			o["frame"] = "big"
+			o["bare_arms"] = true
+			o["shirt"] = Color("5a5a50")
+			o["hair_style"] = "bald"
+		"runner":
+			o["frame"] = "thin"
+			o["shirt"] = [Color("2a4a8a"), Color("8a2a2a"), Color("2a6a4a")][rng.randi_range(0, 2)]
+		"screamer":
+			o["shirt"] = Color("6a4a6e")
+			o["hair_style"] = "long"
+	var body := Humanoid.new()
+	body.build(game.world, o)
+	body.scale = Vector3.ONE * _scale()
+	body.hunch = 0.35 if type != "runner" else 0.55
+	add_child(body)
+	_rig = body
+	_body = body
+	_arm_l = body.arm_l
+	_arm_r = body.arm_r
+	_leg_l = body.leg_l
+	_leg_r = body.leg_r
+	_parts = body.meshes
+	# Wounds and torn clothes.
+	var blood := Color("5a1010")
+	body.box(body.spine, Vector3(0.16, 0.14, 0.02), Vector3(rng.randf_range(-0.12, 0.12), rng.randf_range(0.15, 0.4), 0.13), blood)
+	body.box(body.spine, Vector3(0.12, 0.06, 0.24), Vector3(0.18, 0.02, 0), o["shirt"].darkened(0.3))
+	if rng.randf() < 0.5:
+		body.box(body.head, Vector3(0.08, 0.1, 0.02), Vector3(0.09, 0.2, 0.14), blood)
 	if type == "screamer":
-		shirt = Color("6a4a6e")
-	var skin := body_color
+		body.box(body.head, Vector3(0.1, 0.1, 0.02), Vector3(0, 0.05, 0.15), Color("1a0508"))
+	if type == "brute":
+		body.box(body.spine, Vector3(0.5, 0.26, 0.12), Vector3(0, 0.14, 0.14), o["skin"].darkened(0.1))
+	_limp = rng.randf_range(0.0, 0.35)
+	_phase_off = rng.randf() * TAU
 	var s := _scale()
-	_rig = Node3D.new()
-	_rig.scale = Vector3(s, s, s)
-	add_child(_rig)
-	_leg_l = Node3D.new()
-	_leg_l.position = Vector3(-0.12, 0.8, 0)
-	_rig.add_child(_leg_l)
-	_part(_leg_l, Vector3(0.16, 0.8, 0.18), Vector3(0, -0.4, 0), Color("2c2a28"))
-	_leg_r = Node3D.new()
-	_leg_r.position = Vector3(0.12, 0.8, 0)
-	_rig.add_child(_leg_r)
-	_part(_leg_r, Vector3(0.16, 0.8, 0.18), Vector3(0, -0.4, 0), Color("2c2a28"))
-	var torso := Node3D.new()
-	torso.position = Vector3(0, 0.85, 0)
-	torso.rotation.x = 0.25 if type != "runner" else 0.5
-	_rig.add_child(torso)
-	_part(torso, Vector3(0.5 if type != "brute" else 0.7, 0.62, 0.32), Vector3(0, 0.3, 0), shirt)
-	_part(torso, Vector3(0.18, 0.2, 0.05), Vector3(-0.1, 0.25, 0.17), Color("5a1010"))
-	var head := _part(torso, Vector3(0.3, 0.3, 0.3), Vector3(0.03, 0.78, 0.06), skin)
-	head.rotation.z = 0.25
-	_part(torso, Vector3(0.05, 0.05, 0.02), Vector3(-0.04, 0.82, 0.22), Color("f0e85a"))
-	_part(torso, Vector3(0.05, 0.05, 0.02), Vector3(0.1, 0.82, 0.22), Color("f0e85a"))
-	if type == "screamer":
-		_part(torso, Vector3(0.12, 0.12, 0.02), Vector3(0.03, 0.7, 0.22), Color("1a0508"))
-	_arm_l = Node3D.new()
-	_arm_l.position = Vector3(-0.31 if type != "brute" else -0.42, 0.55, 0)
-	torso.add_child(_arm_l)
-	_part(_arm_l, Vector3(0.13, 0.6, 0.13), Vector3(0, -0.3, 0), skin)
-	_arm_r = Node3D.new()
-	_arm_r.position = Vector3(0.31 if type != "brute" else 0.42, 0.55, 0)
-	torso.add_child(_arm_r)
-	_part(_arm_r, Vector3(0.13, 0.6, 0.13), Vector3(0, -0.3, 0), skin)
 	_flash_mat = StandardMaterial3D.new()
-	_flash_mat.albedo_color = Color.WHITE
+	_flash_mat.albedo_color = Color(1.0, 0.92, 0.88, 0.55)
+	_flash_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_flash_mat.emission_enabled = true
-	_flash_mat.emission = Color.WHITE
+	_flash_mat.emission = Color(1.0, 0.85, 0.8)
+	_flash_mat.emission_energy_multiplier = 0.6
 	_hp_bar = MeshInstance3D.new()
 	var bm := BoxMesh.new()
 	bm.size = Vector3(0.7, 0.06, 0.06)
@@ -174,6 +190,7 @@ func take_hit(amount: float, dir: Vector2) -> bool:
 	game.sfx.play("hit", global_position, -2.0)
 	hp -= amount
 	_hit_flash = 0.1
+	_stagger = 1.0
 	var chest := global_position + Vector3(0, 1.1 * _scale(), 0)
 	game.fx.blood(chest, World.to3(dir), 8)
 	_knock = dir * (4.0 if type != "brute" else 1.0)
@@ -232,6 +249,7 @@ func _physics_process(delta: float) -> void:
 				elif _attack_cd <= 0.0:
 					_attack_cd = attack_cooldown
 					_lunge = 0.25
+					_swipe_right = not _swipe_right
 					_face(me.direction_to(_breach.center()))
 					_breach.state.damage(barricade_damage)
 					var bpos := World.to3(_breach.center(), 0.8)
@@ -253,6 +271,7 @@ func _physics_process(delta: float) -> void:
 					if _attack_cd <= 0.0:
 						_attack_cd = attack_cooldown
 						_lunge = 0.25
+						_swipe_right = not _swipe_right
 						target.stats.take_damage(damage)
 						game.on_survivor_hit(target, me.direction_to(target.plane_pos()))
 				else:
@@ -289,14 +308,41 @@ func _face(d: Vector2) -> void:
 
 func _animate() -> void:
 	_rig.rotation.y = _facing
-	var sway := sin(_wobble) * 0.15
-	_rig.rotation.z = sway
-	var stride := sin(_wobble) * 0.5
-	_leg_l.rotation.x = stride
-	_leg_r.rotation.x = -stride
-	var reach := -PI / 2 + 0.2 + (0.6 * _lunge / 0.25)
-	_arm_l.rotation.x = reach + sin(_wobble * 1.3) * 0.25
-	_arm_r.rotation.x = reach + cos(_wobble * 1.3) * 0.25
+	var dt := get_physics_process_delta_time()
+	_stagger = maxf(_stagger - dt * 3.0, 0.0)
+	var v := get_real_velocity()
+	var amount := clampf(Vector2(v.x, v.z).length() / maxf(speed, 0.1), 0.25, 1.0)
+	_body.pose_walk(_wobble + _phase_off, amount, _wobble)
+	# Shambling: a limp on one leg, the body swaying side to side.
+	_body.shin_r.rotation.x += _limp * 0.6
+	_rig.rotation.z = sin(_wobble + _phase_off) * (0.08 + _limp * 0.2) - _stagger * 0.3
+	_body.spine.rotation.x += _stagger * -0.7
+	# Arms reach for the target; a lunge thrusts them forward.
+	var reach := -PI / 2 + 0.35 - (0.5 * _lunge / 0.25)
+	_arm_l.rotation = Vector3(reach + sin(_wobble * 1.3) * 0.2, 0, -0.1)
+	_arm_r.rotation = Vector3(reach + cos(_wobble * 1.3) * 0.2 + _limp * 0.8, 0, 0.1)
+	_body.fore_l.rotation.x = -0.2
+	_body.fore_r.rotation.x = -0.2
+	if type == "runner":
+		_arm_l.rotation.x = -0.6 + sin(_wobble) * 0.9
+		_arm_r.rotation.x = -0.6 - sin(_wobble) * 0.9
+	if _lunge > 0.0:
+		# Attack: pound a barricade with both fists, or claw a survivor with
+		# alternating arms, the body lurching into it.
+		var k := 1.0 - _lunge / 0.25
+		var slam := ease(k, 0.35)
+		_body.spine.rotation.x += 0.35 * sin(k * PI)
+		if state == State.BREACH:
+			_arm_l.rotation = Vector3(lerpf(-2.8, -1.1, slam), 0, -0.15)
+			_arm_r.rotation = Vector3(lerpf(-2.8, -1.1, slam), 0, 0.15)
+		else:
+			var arm := _arm_r if _swipe_right else _arm_l
+			var side := 1.0 if _swipe_right else -1.0
+			arm.rotation = Vector3(lerpf(-2.7, -0.9, slam), lerpf(0.6, -0.5, slam) * side, 0)
+	if type == "screamer" and _scream_cd > float(_data.get("scream_cooldown", 9.0)) - 1.0:
+		_body.head.rotation.x = -0.6
+		_arm_l.rotation = Vector3(-2.4, 0, -0.5)
+		_arm_r.rotation = Vector3(-2.4, 0, 0.5)
 	var flash := _hit_flash > 0.0
 	for p in _parts:
 		p.material_overlay = _flash_mat if flash else null

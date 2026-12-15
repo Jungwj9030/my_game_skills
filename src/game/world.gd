@@ -27,6 +27,9 @@ var streetlights: Array[Vector2] = []
 ## Plane position of the safehouse workbench (작업대).
 var workbench_pos := Vector2.ZERO
 var _font: Font
+## Window panes that glow warm at night (some residents are still hiding).
+var _night_windows: Array[MeshInstance3D] = []
+var _deco_rng := RandomNumberGenerator.new()
 var _mats: Dictionary = {}
 
 
@@ -54,6 +57,7 @@ static func _rect(a: Array) -> Rect2:
 ## [param visuals] false skips meshes (tests).
 func build(map: Dictionary, balance: Balance, rng: RandomNumberGenerator, font: Font, visuals: bool = true) -> void:
 	_font = font
+	_deco_rng.seed = 7
 	var s: Array = map.get("size", [75, 50])
 	size = Vector2(s[0], s[1])
 	var sh: Dictionary = map.get("safehouse", {})
@@ -78,6 +82,7 @@ func build(map: Dictionary, balance: Balance, rng: RandomNumberGenerator, font: 
 	if visuals:
 		for p in map.get("props", []):
 			_build_prop(p)
+		_build_street_details(map.get("roads", {}))
 
 
 # --- Geometry helpers -------------------------------------------------------
@@ -304,11 +309,44 @@ func _draw_building(r: Rect2, h: float, b: Dictionary) -> void:
 	box(Vector3(1.2, 0.8, 1.0), to3(r.position + Vector2(1.5, 1.5), h + 0.4), Color("9aa3ad"))
 	box(Vector3(0.8, 0.6, 0.8), to3(r.end - Vector2(1.5, 2.0), h + 0.3), Color("b0b6bd"))
 	var fz := r.end.y + 0.03
+	# Darker plinth along the base.
+	box(Vector3(r.size.x + 0.06, 0.35, r.size.y + 0.06), to3(r.get_center(), 0.175), base.darkened(0.35))
+	var shop := kind == "convenience" or kind == "pharmacy"
+	if shop:
+		# Ground-floor shop window and glass door instead of small windows.
+		mat_box(Vector3(r.size.x * 0.82, 1.5, 0.06), Vector3(r.get_center().x, 1.1, fz), mat(Color("6f8fa6"), 0.05, Color.BLACK, 0.4))
+		box(Vector3(r.size.x * 0.82 + 0.2, 0.12, 0.12), Vector3(r.get_center().x, 1.9, fz + 0.02), Color("3a3c40"))
+		box(Vector3(1.1, 1.9, 0.08), Vector3(r.get_center().x + r.size.x * 0.25, 0.95, fz + 0.03), Color("88a4b8"), 0.05)
+		box(Vector3(0.06, 1.9, 0.1), Vector3(r.get_center().x + r.size.x * 0.25, 0.95, fz + 0.06), Color("3a3c40"))
+		# Posters taped inside the glass.
+		box(Vector3(0.5, 0.7, 0.02), Vector3(r.position.x + r.size.x * 0.22, 1.2, fz + 0.04), Color("f2e0a0"))
+		box(Vector3(0.5, 0.7, 0.02), Vector3(r.position.x + r.size.x * 0.36, 1.1, fz + 0.04), Color("e0f0f0"))
+	else:
+		box(Vector3(0.12, 0.4, r.size.y + 0.2), to3(Vector2(r.position.x + 0.3, r.get_center().y), h + 0.35), Color("6a6e72"))
+		# Rooftop water tank (옥상 물탱크).
+		var tank := MeshInstance3D.new()
+		var tm := CylinderMesh.new()
+		tm.top_radius = 0.7
+		tm.bottom_radius = 0.7
+		tm.height = 1.2
+		tm.radial_segments = 10
+		tank.mesh = tm
+		tank.material_override = mat(Color("3a7ab8"), 0.5)
+		tank.position = to3(r.end - Vector2(1.6, 1.4), h + 0.85)
+		add_child(tank)
+		box(Vector3(1.6, 0.25, 1.6), to3(r.end - Vector2(1.6, 1.4), h + 0.3), Color("5a5e62"))
 	var wx := r.position.x + 0.9
-	while wx < r.end.x - 0.6:
+	while wx < r.end.x - 0.6 and not shop:
 		var y := 1.0
 		while y < h - 1.0:
-			box(Vector3(0.9, 0.7, 0.06), Vector3(wx, y, fz), Color("2c3a48"), 0.2)
+			var pane := box(Vector3(0.9, 0.7, 0.06), Vector3(wx, y, fz), Color("2c3a48"), 0.2)
+			box(Vector3(1.0, 0.08, 0.12), Vector3(wx, y - 0.4, fz + 0.03), base.darkened(0.15))
+			if _deco_rng.randf() < 0.3:
+				_night_windows.append(pane)
+			if kind == "apartment" and _deco_rng.randf() < 0.35:
+				# Outdoor air-conditioner unit under the window.
+				box(Vector3(0.6, 0.45, 0.3), Vector3(wx + 0.1, y - 0.7, fz + 0.18), Color("e8e8e2"), 0.6)
+				box(Vector3(0.36, 0.36, 0.02), Vector3(wx + 0.1, y - 0.7, fz + 0.34), Color("9a9a96"), 0.6)
 			y += 1.6
 		wx += 1.6
 	box(Vector3(r.size.x * 0.9, 0.7, 0.12), Vector3(r.get_center().x, h - 0.45, fz + 0.04), sign_col, 0.5)
@@ -324,6 +362,170 @@ func _draw_building(r: Rect2, h: float, b: Dictionary) -> void:
 			var red := mat(Color("e03c46"), 0.5, Color("e03c46"))
 			box(Vector3(0.8, 0.25, 0.1), Vector3(cx, h - 1.4, fz + 0.1), Color("e03c46")).material_override = red
 			box(Vector3(0.25, 0.8, 0.1), Vector3(cx, h - 1.4, fz + 0.1), Color("e03c46")).material_override = red
+
+
+## Turns the lit windows on or off (night).
+func set_night_lights(on: bool) -> void:
+	var lit := mat(Color("ffcf7a"), 0.3, Color("ffb050"))
+	var dark := mat(Color("2c3a48"), 0.2)
+	for w in _night_windows:
+		w.material_override = lit if on else dark
+
+
+func _blocked_for_deco(p: Vector2, margin: float) -> bool:
+	if safehouse_rect.grow(margin).has_point(p):
+		return true
+	for r in building_rects:
+		if r.grow(margin).has_point(p):
+			return true
+	return false
+
+
+func _build_street_details(roads: Dictionary) -> void:
+	var w := float(roads.get("width", 3.4))
+	var hz: Array = roads.get("horizontal_z", [])
+	var vx: Array = roads.get("vertical_x", [])
+	var walk := Color("8e8c86")
+	var curb := Color("b4b2aa")
+	# Raised sidewalks with a pale curb along every road, cut where a cross
+	# road passes so the asphalt stays continuous.
+	for z in hz:
+		for seg in _segments(-30.0, size.x + 30.0, vx, w * 0.5 + 0.1):
+			var cx := (seg.x + seg.y) * 0.5
+			var ln := seg.y - seg.x
+			for side in [-1, 1]:
+				box(Vector3(ln, 0.1, 1.6), Vector3(cx, 0.05, float(z) + side * (w * 0.5 + 0.95)), walk)
+				box(Vector3(ln, 0.14, 0.18), Vector3(cx, 0.07, float(z) + side * (w * 0.5 + 0.12)), curb)
+	for x in vx:
+		for seg in _segments(-30.0, size.y + 30.0, hz, w * 0.5 + 0.1):
+			var cz := (seg.x + seg.y) * 0.5
+			var ln := seg.y - seg.x
+			for side in [-1, 1]:
+				box(Vector3(1.6, 0.1, ln), Vector3(float(x) + side * (w * 0.5 + 0.95), 0.05, cz), walk)
+				box(Vector3(0.18, 0.14, ln), Vector3(float(x) + side * (w * 0.5 + 0.12), 0.07, cz), curb)
+	# Utility poles (전봇대) with sagging wires along the horizontal roads.
+	for z in hz:
+		var pz: float = float(z) - (w * 0.5 + 1.3)
+		var prev := Vector2.INF
+		var x := 4.0
+		while x < size.x:
+			var near_cross := false
+			for vxx in vx:
+				near_cross = near_cross or absf(x - float(vxx)) < w
+			var p := Vector2(x, pz)
+			if not near_cross and not _blocked_for_deco(p, 0.5):
+				_build_pole(p)
+				if prev != Vector2.INF:
+					for k in 2:
+						var y := 5.0 - k * 0.35
+						var mid := (prev + p) * 0.5
+						var seg_len := prev.distance_to(p)
+						box(Vector3(seg_len, 0.03, 0.03), to3(mid, y - 0.25), Color("151515"))
+				prev = p
+			else:
+				prev = Vector2.INF
+			x += 11.0
+	# Street trees along the vertical roads.
+	for xv in vx:
+		for side in [-1, 1]:
+			var tx: float = float(xv) + side * (w * 0.5 + 1.1)
+			var z2 := 3.0
+			while z2 < size.y - 2.0:
+				var near := false
+				for hzz in hz:
+					near = near or absf(z2 - float(hzz)) < w
+				var tp := Vector2(tx, z2 + _deco_rng.randf_range(-0.6, 0.6))
+				if not near and not _blocked_for_deco(tp, 0.8):
+					_build_tree(tp)
+				z2 += 7.5
+	# Litter: trash bags by the shops and paper on the street.
+	for r in building_rects:
+		if r.size.y < 3.0:
+			continue
+		for k in 3:
+			var bp := Vector2(r.position.x + _deco_rng.randf_range(0.5, 2.0) + k * 0.5, r.end.y + 0.5)
+			var sm := SphereMesh.new()
+			sm.radius = 0.3
+			sm.height = 0.5
+			sm.radial_segments = 6
+			sm.rings = 3
+			var mi := MeshInstance3D.new()
+			mi.mesh = sm
+			mi.material_override = mat(Color("1a1a1c"), 0.25)
+			mi.position = to3(bp, 0.22)
+			add_child(mi)
+	for k in 60:
+		var pp := Vector2(_deco_rng.randf_range(0, size.x), _deco_rng.randf_range(0, size.y))
+		if _blocked_for_deco(pp, 0.2):
+			continue
+		var paper := box(Vector3(0.22, 0.01, 0.3), to3(pp, 0.11), Color("d8d4c8").darkened(_deco_rng.randf() * 0.3))
+		paper.rotation.y = _deco_rng.randf() * TAU
+
+
+## Splits [param from]..[param to] into pieces that skip each cut
+## (centre ± [param half]). Returns (start, end) pairs.
+## A box of [param sz] at [param pos] with material [param m] (glass, metal).
+func mat_box(sz: Vector3, pos: Vector3, m: Material) -> MeshInstance3D:
+	var mi := box(sz, pos, Color.WHITE)
+	mi.material_override = m
+	return mi
+
+
+func _segments(from: float, to: float, cuts: Array, half: float) -> Array[Vector2]:
+	var sorted := cuts.duplicate()
+	sorted.sort()
+	var out: Array[Vector2] = []
+	var cursor := from
+	for c in sorted:
+		var a := float(c) - half
+		if a > cursor:
+			out.append(Vector2(cursor, a))
+		cursor = maxf(cursor, float(c) + half)
+	if to > cursor:
+		out.append(Vector2(cursor, to))
+	return out
+
+
+func _build_pole(p: Vector2) -> void:
+	var mi := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.1
+	cm.bottom_radius = 0.14
+	cm.height = 6.0
+	cm.radial_segments = 6
+	mi.mesh = cm
+	mi.material_override = mat(Color("8a8880"))
+	mi.position = to3(p, 3.0)
+	add_child(mi)
+	box(Vector3(1.4, 0.1, 0.1), to3(p, 5.2), Color("5a5850"))
+	box(Vector3(0.3, 0.4, 0.3), to3(p + Vector2(0.25, 0), 4.4), Color("6a6e72"))
+	box(Vector3(0.25, 1.2, 0.03), to3(p + Vector2(0, 0.14), 2.0), Color("e8d24a"))
+
+
+func _build_tree(p: Vector2) -> void:
+	var trunk := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.08
+	cm.bottom_radius = 0.13
+	cm.height = 2.2
+	cm.radial_segments = 6
+	trunk.mesh = cm
+	trunk.material_override = mat(Color("4a3a2a"))
+	trunk.position = to3(p, 1.1)
+	add_child(trunk)
+	var greens := [Color("3f5a34"), Color("4a6a3a"), Color("566b3c")]
+	for k in 2:
+		var crown := MeshInstance3D.new()
+		var sm := SphereMesh.new()
+		sm.radius = 0.95 - k * 0.25
+		sm.height = 1.5 - k * 0.4
+		sm.radial_segments = 7
+		sm.rings = 4
+		crown.mesh = sm
+		crown.material_override = mat(greens[_deco_rng.randi_range(0, greens.size() - 1)])
+		crown.position = to3(p + Vector2(_deco_rng.randf_range(-0.2, 0.2), _deco_rng.randf_range(-0.2, 0.2)), 2.5 + k * 0.6)
+		add_child(crown)
+	box(Vector3(1.0, 0.12, 1.0), to3(p, 0.1), Color("5a4a3a"))
 
 
 func _build_lamp(p: Vector2) -> void:

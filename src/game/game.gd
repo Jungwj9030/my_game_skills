@@ -13,6 +13,7 @@ extends Node3D
 ## [br]`--timescale=X`  run X times faster (smoke runs)
 ## [br]`--shots=DIR --shot-every=S`  save a PNG of the screen every S game seconds
 ## [br]`--quit-at=S`  print a run summary and quit after S game seconds
+## [br]`--zoom=X`   camera distance multiplier (close-up screenshots)
 ## [br]`--class=ID`  play as profession ID (nurse, courier, carpenter, reservist)
 ##   and skip the profession screen; demo runs default to nurse
 
@@ -72,6 +73,7 @@ var _crate_dropped := false
 var _cam_target := Vector2.ZERO
 var _cam_dist := 16.0
 var _ping_marker: MeshInstance3D
+var _night_windows_on := false
 
 
 func _ready() -> void:
@@ -185,6 +187,9 @@ func _setup_environment() -> void:
 	_env.ssao_enabled = true
 	_env.glow_enabled = true
 	_env.glow_intensity = 0.5
+	_env.adjustment_enabled = true
+	_env.adjustment_contrast = 1.08
+	_env.adjustment_saturation = 1.1
 	var we := WorldEnvironment.new()
 	we.environment = _env
 	add_child(we)
@@ -412,6 +417,10 @@ func _update_lighting() -> void:
 	for i in _street_lights.size():
 		_street_lights[i].light_energy = (2.2 * (flicker if i == 3 else 1.0)) if lights_on else 0.0
 	_safehouse_light.light_energy = 1.4 if lights_on else 0.0
+	if lights_on != _night_windows_on:
+		_night_windows_on = lights_on
+		world.set_night_lights(lights_on)
+	_env.adjustment_saturation = lerpf(1.1, 0.75, k)
 	for s in survivors:
 		s.set_flashlight(lights_on and not s.stats.is_downed)
 	_vignette.modulate.a = lerpf(_vignette.modulate.a, 0.85 if lights_on else 0.35, 0.03)
@@ -424,6 +433,7 @@ func _update_camera(delta: float) -> void:
 	# Follow the player; widen to keep teammates in view, up to a limit.
 	var spread := maxf(box.size.x * 0.6, box.size.y)
 	var want_dist := clampf(14.0 + spread * 0.6, 17.0, 27.0)
+	want_dist *= float(_args.get("zoom", 1.0))
 	var want := player.plane_pos().lerp(box.get_center(), 0.35 if spread < 26.0 else 0.0)
 	var t := clampf(delta * 3.0, 0.0, 1.0)
 	_cam_target = _cam_target.lerp(want, t)
@@ -720,6 +730,7 @@ func shake_at(pos: Vector3, amount: float) -> void:
 ## A zombie hit [param s] from plane direction [param dir].
 func on_survivor_hit(s: Survivor, dir: Vector2) -> void:
 	fx.blood(s.global_position + Vector3(0, 1.1, 0), World.to3(dir), 6, Color("8a1a1a"))
+	s.flinch()
 	sfx.play("hurt", s.global_position, 0.0 if s == player else -6.0, 0.15)
 	if s == player:
 		fx.shake(0.3)

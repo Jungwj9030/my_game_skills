@@ -47,6 +47,11 @@ var _recoil := 0.0
 var _walk := 0.0
 
 var _rig: Node3D
+var _body: Humanoid
+var _anim_t := 0.0
+var _move_amount := 0.0
+var _flinch := 0.0
+var _down_anim := 0.0
 var _arm_r: Node3D
 var _arm_l: Node3D
 var _leg_r: Node3D
@@ -89,10 +94,6 @@ func setup(p_game: Game, p_index: int, p_name: String, p_color: Color, p_is_bot:
 	stats.revived.connect(func() -> void: stood_up.emit(self))
 
 
-func _part(parent: Node3D, sz: Vector3, pos: Vector3, col: Color) -> MeshInstance3D:
-	return game.world.box(sz, pos, col, 0.8, parent)
-
-
 func _make_label(text: String, col: Color, y: float) -> Label3D:
 	var l := Label3D.new()
 	l.text = text
@@ -108,48 +109,31 @@ func _make_label(text: String, col: Color, y: float) -> Label3D:
 	return l
 
 
+const HAIR := [["short", Color("1e1a17")], ["short", Color("2a221c")], ["long", Color("3a2a20")], ["bun", Color("141210")]]
+
+
 func _build_model() -> void:
-	var skin := Color("e0b896")
-	var pants := Color("30343c")
-	_rig = Node3D.new()
-	add_child(_rig)
-	# Legs pivot at the hip so they can swing.
-	_leg_l = Node3D.new()
-	_leg_l.position = Vector3(-0.12, 0.8, 0)
-	_rig.add_child(_leg_l)
-	_part(_leg_l, Vector3(0.16, 0.8, 0.18), Vector3(0, -0.4, 0), pants)
-	_leg_r = Node3D.new()
-	_leg_r.position = Vector3(0.12, 0.8, 0)
-	_rig.add_child(_leg_r)
-	_part(_leg_r, Vector3(0.16, 0.8, 0.18), Vector3(0, -0.4, 0), pants)
-	_part(_rig, Vector3(0.48, 0.6, 0.3), Vector3(0, 1.1, 0), vest_color)
-	_part(_rig, Vector3(0.5, 0.12, 0.32), Vector3(0, 0.86, 0), Color("3a3a3a"))
-	_part(_rig, Vector3(0.36, 0.42, 0.16), Vector3(0, 1.12, -0.22), Color("4a3f30"))
-	var head := MeshInstance3D.new()
-	var sm := SphereMesh.new()
-	sm.radius = 0.17
-	sm.height = 0.34
-	sm.radial_segments = 8
-	sm.rings = 5
-	head.mesh = sm
-	head.material_override = game.world.mat(skin, 0.8)
-	head.position = Vector3(0, 1.58, 0)
-	_rig.add_child(head)
-	_part(_rig, Vector3(0.34, 0.1, 0.34), Vector3(0, 1.72, -0.02), Color("2a221c"))
-	# Arms pivot at the shoulder.
-	_arm_l = Node3D.new()
-	_arm_l.position = Vector3(-0.31, 1.35, 0)
-	_rig.add_child(_arm_l)
-	_part(_arm_l, Vector3(0.13, 0.55, 0.13), Vector3(0, -0.27, 0), skin)
-	_arm_r = Node3D.new()
-	_arm_r.position = Vector3(0.31, 1.35, 0)
-	_rig.add_child(_arm_r)
-	_part(_arm_r, Vector3(0.13, 0.55, 0.13), Vector3(0, -0.27, 0), skin)
-	_melee_mesh = _part(_arm_r, Vector3(0.08, 0.8, 0.08), Vector3(0, -0.85, 0), Color("c9a26b"))
-	_gun_mesh = _part(_arm_r, Vector3(0.09, 0.4, 0.12), Vector3(0, -0.7, 0), Color("1e1e1e"))
+	var body := Humanoid.new()
+	var hair: Array = HAIR[index % HAIR.size()]
+	body.build(game.world, {"skin": Color("e0b896") if index != 3 else Color("d4a882"), "shirt": Color("5a6270"),
+		"pants": Color("30343c"), "shoes": Color("26221e"), "hair": hair[1], "hair_style": hair[0]})
+	add_child(body)
+	_rig = body
+	_body = body
+	# Team-coloured vest and a backpack: the colour is how you tell survivors apart.
+	body.box(body.spine, Vector3(0.47, 0.34, 0.27), Vector3(0, 0.33, 0), vest_color)
+	body.box(body.spine, Vector3(0.12, 0.08, 0.02), Vector3(-0.12, 0.42, 0.14), vest_color.lightened(0.35))
+	body.box(body.spine, Vector3(0.34, 0.4, 0.16), Vector3(0, 0.32, -0.2), Color("4a3f30"))
+	body.box(body.spine, Vector3(0.3, 0.12, 0.05), Vector3(0, 0.22, -0.29), Color("3c3326"))
+	_melee_mesh = body.box(body.hand_r, Vector3(0.07, 0.82, 0.07), Vector3(0, -0.36, 0), Color("c9a26b"), 0.6)
+	_gun_mesh = body.box(body.hand_r, Vector3(0.07, 0.3, 0.1), Vector3(0, -0.1, 0.03), Color("1e1e1e"), 0.4)
+	_arm_r = body.arm_r
+	_arm_l = body.arm_l
+	_leg_r = body.leg_r
+	_leg_l = body.leg_l
 	# Flashlight: a SpotLight3D shines along its local -Z; the rig faces +Z.
 	_light = SpotLight3D.new()
-	_light.position = Vector3(0, 1.3, 0.25)
+	_light.position = Vector3(0.15, 0.4, 0.2)
 	_light.rotation.y = PI
 	_light.rotation.x = deg_to_rad(-12.0)
 	_light.spot_range = 16.0
@@ -158,7 +142,7 @@ func _build_model() -> void:
 	_light.light_color = Color("fff2c8")
 	_light.light_energy = 0.0
 	_light.shadow_enabled = true
-	_rig.add_child(_light)
+	_body.spine.add_child(_light)
 	_name_label = _make_label(display_name + (" [BOT]" if is_bot else ""), vest_color.lightened(0.45), 2.2)
 	_down_label = _make_label("쓰러짐! E로 살리기", Color("ff6b6b"), 1.2)
 	_down_label.visible = false
@@ -180,8 +164,38 @@ func _build_model() -> void:
 func set_profession(id: String) -> void:
 	profession = Profession.from_defs(game.balance.dict("professions"), id)
 	_speed = _base_speed * profession.mul("move_speed")
+	_dress(id)
 	if _name_label:
 		_name_label.text = "%s · %s%s" % [display_name, profession.display_name(), " [BOT]" if is_bot else ""]
+
+
+## Profession gear so each job reads at a glance: nurse cap and mask, courier
+## helmet and delivery box, carpenter hard hat and tool belt, reservist cap.
+func _dress(id: String) -> void:
+	var b := _body
+	b.clear_accessories()
+	match id:
+		"nurse":
+			b.accessory(b.head, Vector3(0.24, 0.08, 0.2), Vector3(0, 0.31, 0.01), Color("f4f4f0"))
+			b.accessory(b.head, Vector3(0.07, 0.025, 0.01), Vector3(0, 0.31, 0.112), Color("d83030"))
+			b.accessory(b.head, Vector3(0.025, 0.07, 0.01), Vector3(0, 0.31, 0.112), Color("d83030"))
+			b.accessory(b.head, Vector3(0.22, 0.09, 0.03), Vector3(0, 0.07, 0.15), Color("bfe0f0"))
+			b.accessory(b.spine, Vector3(0.1, 0.1, 0.02), Vector3(0.13, 0.42, 0.145), Color("f4f4f0"))
+		"courier":
+			b.dome(0.18, Vector3(0, 0.2, 0), Color("e0661e"))
+			b.accessory(b.head, Vector3(0.24, 0.05, 0.02), Vector3(0, 0.17, 0.16), Color("202428"))
+			b.accessory(b.spine, Vector3(0.46, 0.46, 0.36), Vector3(0, 0.38, -0.36), Color("d8382c"))
+			b.accessory(b.spine, Vector3(0.36, 0.1, 0.02), Vector3(0, 0.44, -0.545), Color("f4f4f0"))
+		"carpenter":
+			b.dome(0.18, Vector3(0, 0.21, 0), Color("f2c230"))
+			b.accessory(b.head, Vector3(0.38, 0.025, 0.38), Vector3(0, 0.21, 0.02), Color("f2c230"))
+			b.accessory(b.hips, Vector3(0.42, 0.08, 0.28), Vector3(0, 0.02, 0), Color("7a5530"))
+			b.accessory(b.hips, Vector3(0.05, 0.22, 0.05), Vector3(0.2, -0.08, 0.08), Color("8a8f98"), 0.3)
+		"reservist":
+			b.accessory(b.head, Vector3(0.31, 0.1, 0.31), Vector3(0, 0.3, 0), Color("4f5a3a"))
+			b.accessory(b.head, Vector3(0.28, 0.025, 0.12), Vector3(0, 0.26, 0.19), Color("3f4a2e"))
+			b.accessory(b.spine, Vector3(0.49, 0.12, 0.29), Vector3(0, 0.2, 0), Color("4f5a3a"))
+			b.accessory(b.arm_l, Vector3(0.14, 0.08, 0.14), Vector3(0, -0.08, 0), Color("4f5a3a"))
 
 
 ## Plane position (x, z).
@@ -277,34 +291,70 @@ func _animate() -> void:
 		_gun_mesh.scale = Vector3(1, 2.2, 1) if loadout.gun == "shotgun" else Vector3.ONE
 	_down_label.visible = stats.is_downed
 	_name_label.visible = not stats.is_downed
+	var dt := get_physics_process_delta_time()
+	_anim_t += dt
+	_flinch = maxf(_flinch - dt * 4.0, 0.0)
 	if stats.is_downed:
-		_rig.rotation = Vector3(-PI / 2, _rig.rotation.y, 0)
-		_rig.position = Vector3(0, 0.2, 0)
+		# Collapse onto the back over 0.45 s instead of snapping flat.
+		_down_anim = minf(_down_anim + dt / 0.45, 1.0)
+		var fall := ease(_down_anim, 2.2)
+		_rig.rotation = Vector3(-PI / 2 * fall, _rig.rotation.y, 0)
+		_rig.position = Vector3(0, 0.2 * fall, 0)
+		_body.pose_walk(0.0, 0.0, _anim_t)
+		_body.arm_l.rotation = Vector3(-0.4, 0, -0.6)
+		_body.arm_r.rotation = Vector3(-2.6, 0, 0.3)
 		var pulse := 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.008)
 		_ring.scale = Vector3(1.4 + pulse * 0.2, 0.1, 1.4 + pulse * 0.2)
 		_ring_mat.albedo_color = Color(1, 0.3, 0.3).lerp(Color("7cf07c"), stats.revive_progress / stats.revive_seconds)
 		return
+	_down_anim = 0.0
 	_ring.scale = Vector3(1, 0.1, 1)
 	_ring_mat.albedo_color = Color(vest_color.lightened(0.3), 0.9 if not is_bot else 0.45)
-	_rig.position = Vector3(0, absf(sin(_walk)) * 0.05, 0)
+	_rig.position = Vector3.ZERO
 	# Face the aim direction: plane (x, z) → yaw, with the rig's front on +Z.
-	_rig.rotation = Vector3(0, atan2(aim_dir.x, aim_dir.y), 0)
-	var stride := sin(_walk) * 0.6
-	_leg_l.rotation.x = stride
-	_leg_r.rotation.x = -stride
+	var yaw := atan2(aim_dir.x, aim_dir.y)
+	_rig.rotation = Vector3(0, lerp_angle(_rig.rotation.y, yaw, clampf(dt * 18.0, 0.0, 1.0)), 0)
+	var v := get_real_velocity()
+	var want := clampf(Vector2(v.x, v.z).length() / maxf(_speed, 0.1), 0.0, 1.0)
+	_move_amount = lerpf(_move_amount, want, clampf(dt * 10.0, 0.0, 1.0))
+	_body.pose_walk(_walk, _move_amount, _anim_t)
 	_melee_mesh.visible = weapon == "melee"
 	_gun_mesh.visible = weapon == "gun"
-	if weapon == "gun":
-		# Arms forward (rotate about x so the arm points along +Z).
-		_arm_r.rotation = Vector3(-PI / 2 + _recoil * 4.0, 0, 0)
-		_arm_l.rotation = Vector3(-PI / 2 + _recoil * 3.0, 0.5, 0)
+	if _interact_kind != "":
+		# Working with both hands (searching, hammering, crafting, reviving).
+		var hammer := sin(_anim_t * 14.0)
+		_body.spine.rotation.x = 0.35
+		_body.arm_r.rotation = Vector3(-1.2 + hammer * 0.45, 0, 0.1)
+		_body.arm_l.rotation = Vector3(-1.0, 0, -0.1)
+		_body.fore_r.rotation.x = -0.6
+		_body.fore_l.rotation.x = -0.5
+	elif weapon == "gun":
+		# Two-handed aim along the arm, with recoil kicking the arms up.
+		var kick := _recoil * 4.0
+		_body.arm_r.rotation = Vector3(-PI / 2 + kick, -0.15, 0)
+		_body.arm_l.rotation = Vector3(-PI / 2 + kick * 0.8, 0.42, 0)
+		_body.fore_r.rotation.x = 0.0
+		_body.fore_l.rotation.x = -0.3
+		_body.spine.rotation.x = -kick * 0.15
 	elif _swing > 0.0:
+		# Wind-up, then a fast horizontal sweep with the torso turning into it.
 		var k := 1.0 - _swing / 0.18
-		_arm_r.rotation = Vector3(-PI / 2, lerpf(1.3, -1.3, k), 0)
-		_arm_l.rotation = Vector3(-stride * 0.6, 0, 0)
-	else:
-		_arm_r.rotation = Vector3(-0.9 + stride * 0.3, 0, 0)
-		_arm_l.rotation = Vector3(-stride * 0.6, 0, 0)
+		var e := ease(k, 0.4)
+		_body.arm_r.rotation = Vector3(-PI / 2, lerpf(1.5, -1.4, e), 0)
+		_body.fore_r.rotation.x = -0.15
+		_body.spine.rotation.y = lerpf(0.5, -0.6, e)
+		_body.arm_l.rotation = Vector3(-0.6, 0, -0.3)
+	if _flinch > 0.0:
+		# Knocked back by a hit: torso and head snap back, arms jolt.
+		_body.spine.rotation.x -= 0.45 * _flinch
+		_body.head.rotation.x -= 0.4 * _flinch
+		_body.arm_l.rotation.x += 0.5 * _flinch
+		_rig.position.y -= 0.04 * _flinch
+
+
+## Plays the hit reaction.
+func flinch() -> void:
+	_flinch = 1.0
 
 
 func _find_interact_target() -> Dictionary:

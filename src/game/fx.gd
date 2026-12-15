@@ -12,6 +12,7 @@ const MAX_PARTICLES := 400
 const MAX_STAINS := 300
 const MAX_CORPSES := 50
 const CORPSE_SECONDS := 25.0
+const FALL_SECONDS := 0.4
 const TRACERS := 16
 
 var trauma := 0.0
@@ -173,9 +174,21 @@ func corpse(z: Zombie, dir: Vector3) -> void:
 	rig.reparent(self, false)
 	rig.position = at
 	var yaw := atan2(dir.x, dir.z)
-	rig.rotation = Vector3(PI / 2 * 0.98, yaw + PI, 0)
-	rig.position.y = 0.15
-	_corpses.append({"node": rig, "t": CORPSE_SECONDS})
+	# Falls backwards along the hit over FALL_SECONDS (see _process), limbs going slack.
+	rig.rotation = Vector3(0, yaw + PI, rig.rotation.z)
+	if rig is Humanoid:
+		var h := rig as Humanoid
+		h.arm_l.rotation = Vector3(-2.6, 0, -0.5)
+		h.arm_r.rotation = Vector3(-2.4, 0, 0.6)
+		h.fore_l.rotation.x = -0.3
+		h.fore_r.rotation.x = -0.6
+		h.spine.rotation = Vector3(-0.2, 0, 0)
+		h.head.rotation = Vector3(-0.4, 0.5, 0)
+		h.leg_l.rotation = Vector3(-0.3, 0, -0.1)
+		h.leg_r.rotation = Vector3(0.1, 0, 0.15)
+		h.shin_l.rotation.x = 0.5
+		h.shin_r.rotation.x = 0.1
+	_corpses.append({"node": rig, "t": CORPSE_SECONDS, "fall": 0.0, "from": at, "dir": Vector3(dir.x, 0, dir.z).normalized()})
 	if _corpses.size() > MAX_CORPSES:
 		var old: Dictionary = _corpses.pop_front()
 		(old["node"] as Node).queue_free()
@@ -254,6 +267,17 @@ func _process(delta: float) -> void:
 			_flash.light_energy = 0.0
 	for c in _corpses:
 		c["t"] = float(c["t"]) - delta
+		var fall := float(c["fall"])
+		if fall < FALL_SECONDS:
+			fall = minf(fall + delta, FALL_SECONDS)
+			c["fall"] = fall
+			var k := fall / FALL_SECONDS
+			var n := c["node"] as Node3D
+			# Ease-in tip-over with a small bounce at the end, sliding back a little.
+			var tip := k * k
+			var bounce := sin(clampf((k - 0.8) / 0.2, 0.0, 1.0) * PI) * 0.08
+			n.rotation.x = -(PI / 2 * 0.98) * tip + bounce
+			n.position = (c["from"] as Vector3) + (c["dir"] as Vector3) * 0.5 * k + Vector3(0, 0.15 * tip, 0)
 		if float(c["t"]) < 2.0:
 			(c["node"] as Node3D).position.y = 0.15 - (2.0 - float(c["t"])) * 0.3
 	while not _corpses.is_empty() and float(_corpses[0]["t"]) <= 0.0:
