@@ -64,3 +64,22 @@ static func assign(first: String, count: int = 4) -> Array[String]:
 	while out.size() < count:
 		out.append(IDS[out.size() % IDS.size()])
 	return out
+
+
+## Teammate jobs for a team of [param count] led by [param first], by
+## [param mix]: "balanced" (every job once, see [method assign]), "same"
+## (everyone has [param first]'s job: a squad of 예비군, a crew of 목수) or
+## "random" (any jobs, repeats allowed; [param rng] decides).
+static func assign_mix(first: String, count: int, mix: String, rng: RandomNumberGenerator = null) -> Array[String]:
+	match mix:
+		"same":
+			var out: Array[String] = []
+			for k in count:
+				out.append(first if IDS.has(first) else IDS[0])
+			return out
+		"random":
+			var out: Array[String] = [first if IDS.has(first) else IDS[0]]
+			while out.size() < count:
+				out.append(IDS[rng.randi_range(0, IDS.size() - 1)] if rng else IDS[out.size() % IDS.size()])
+			return out
+	return assign(first, count)

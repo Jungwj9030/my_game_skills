@@ -40,3 +40,15 @@ func test_assign_puts_choice_first_and_covers_all() -> void:
 
 func test_assign_unknown_choice_uses_default_order() -> void:
 	assert_array(Profession.assign("wizard")).is_equal(["nurse", "courier", "carpenter", "reservist"])
+
+
+func test_assign_mix_same_and_random() -> void:
+	assert_array(Profession.assign_mix("reservist", 3, "same")).is_equal(["reservist", "reservist", "reservist"])
+	assert_array(Profession.assign_mix("nurse", 4, "balanced")).is_equal(Profession.assign("nurse", 4))
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 3
+	var r := Profession.assign_mix("carpenter", 4, "random", rng)
+	assert_int(r.size()).is_equal(4)
+	assert_str(r[0]).is_equal("carpenter")
+	for id in r:
+		assert_bool(Profession.IDS.has(id)).is_true()
