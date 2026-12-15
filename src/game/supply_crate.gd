@@ -6,12 +6,14 @@ extends LootSpot
 
 var contents: Array[String] = []
 var bonus_weapon := ""
+## True for the helicopter crate: its weapon is always given.
+var always_weapon := false
 var _light: OmniLight3D
 
 
 ## Fills the crate from the "supply_drop" block [param data].
 func setup_crate(data: Dictionary) -> void:
-	setup("보급 상자", "supply", LootTable.new({}, RandomNumberGenerator.new()), 1, 0)
+	setup(str(data.get("label", "보급 상자")), "supply", LootTable.new({}, RandomNumberGenerator.new()), 1, 0)
 	contents.clear()
 	var c: Dictionary = data.get("contents", {})
 	for item in c:

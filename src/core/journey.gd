@@ -22,6 +22,10 @@ var survivors: Array = []
 ## Team setup kept between regions.
 var team_size := 4
 var mix := "balanced"
+## Jobs of the team, slot by slot, so bots keep theirs between regions.
+var professions: Array = []
+## The player's raised character ([CharacterProfile] id; "" in demos).
+var character_id := ""
 var max_per_item := 6
 var heal_on_travel := 0.5
 

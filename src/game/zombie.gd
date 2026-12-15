@@ -83,6 +83,10 @@ var _leg_r: Node3D
 var _parts: Array[MeshInstance3D] = []
 var _flash_mat: StandardMaterial3D
 var _hp_bar: MeshInstance3D
+## Damage multiplier of the last hit (a boss's weak back shows bigger numbers).
+var last_hit_mul := 1.0
+## When true, [method _decide] keeps [member target] (a boss's aggro picks it).
+var target_locked := false
 
 
 ## Configures the zombie from its [param p_type] block in the balance file.
@@ -91,7 +95,7 @@ func setup(p_game: Game, p_type: String, p_outfit: String = "") -> void:
 	game = p_game
 	type = p_type
 	outfit = p_outfit
-	_data = game.balance.dict("zombies." + type)
+	_data = game.balance.dict("zombies." + type) if type != "boss" else game.balance.dict("boss")
 	max_hp = float(_data.get("hp", 60.0))
 	hp = max_hp
 	speed = float(_data.get("speed", 1.7))
@@ -120,6 +124,7 @@ func setup(p_game: Game, p_type: String, p_outfit: String = "") -> void:
 
 func _scale() -> float:
 	match type:
+		"boss": return 2.0
 		"brute": return 1.35
 		"stinker": return 1.12
 		"runner": return 0.95
@@ -306,7 +311,8 @@ func plane_pos() -> Vector2:
 
 
 ## Applies [param amount] damage pushed along plane [param dir]. Returns true on kill.
-func take_hit(amount: float, dir: Vector2) -> bool:
+## [param _by] is the survivor who hit (a boss tracks aggro with it).
+func take_hit(amount: float, dir: Vector2, _by: Survivor = null) -> bool:
 	if hp <= 0.0:
 		return false
 	game.sfx.play("hit", global_position, -2.0)
@@ -315,7 +321,7 @@ func take_hit(amount: float, dir: Vector2) -> bool:
 	_stagger = 1.0
 	var chest := global_position + Vector3(0, 1.1 * _scale(), 0)
 	game.fx.blood(chest, World.to3(dir), 8)
-	_knock = dir * (4.0 if type != "brute" else 1.0)
+	_knock = dir * (4.0 if type != "brute" else 1.0) * (0.1 if type == "boss" else 1.0)
 	if state == State.WANDER:
 		state = State.CHASE
 	if hp <= 0.0:
@@ -540,7 +546,9 @@ func _decide() -> void:
 		if d < best:
 			best = d
 			nearest = s
-	if nearest and (aggressive or best <= sight or state != State.WANDER):
+	if target_locked:
+		pass
+	elif nearest and (aggressive or best <= sight or state != State.WANDER):
 		if target == null or best < me.distance_to(target.plane_pos()) - 1.2:
 			target = nearest
 	if target == null:
