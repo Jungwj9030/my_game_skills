@@ -1,14 +1,16 @@
 class_name Loadout
 extends RefCounted
-## A survivor's two weapon slots: "melee" and "gun".
+## A survivor's equipment slots: "melee", "gun" and "body" (방탄복, 소방복).
 ##
-## Weapon stats (name, slot, tier, damage...) come from the "weapons" block of
-## game_balance.json. A found weapon replaces the one in its slot only when its
-## tier is higher.
+## Item stats (name, slot, tier, damage...) come from the "weapons" and
+## "armor" blocks of game_balance.json, merged into one dictionary. A found
+## item replaces the one in its slot only when its tier is higher. "body"
+## starts empty.
 
 var weapons: Dictionary
 var melee := ""
 var gun := ""
+var body := ""
 
 
 ## [param p_weapons] is the "weapons" block; slots start with the given ids.
@@ -20,7 +22,11 @@ func _init(p_weapons: Dictionary, p_melee: String = "bat", p_gun: String = "pist
 
 ## Weapon id equipped in [param slot] ("melee" or "gun").
 func in_slot(slot: String) -> String:
-	return melee if slot == "melee" else gun
+	match slot:
+		"melee": return melee
+		"gun": return gun
+		"body": return body
+	return ""
 
 
 ## Slot that weapon [param id] belongs to ("" if unknown).
@@ -45,10 +51,10 @@ func would_upgrade(id: String) -> bool:
 func offer(id: String) -> bool:
 	if not would_upgrade(id):
 		return false
-	if slot_of(id) == "melee":
-		melee = id
-	else:
-		gun = id
+	match slot_of(id):
+		"melee": melee = id
+		"gun": gun = id
+		"body": body = id
 	return true
 
 

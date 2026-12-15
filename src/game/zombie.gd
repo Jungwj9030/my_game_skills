@@ -1,12 +1,20 @@
 class_name Zombie
 extends CharacterBody3D
-## A zombie of one of four types (normal, runner, brute, screamer).
+## A zombie of one of five types (normal, runner, brute, screamer, stinker).
+##
+## Each zombie also wears an outfit (회사원, 학생, 환자, 경찰, 소방관, 아주머니...)
+## and is male or female, so a crowd never looks cloned. Zombies spawned in a
+## building wear its theme (police in the 경찰서) and lurk inside until they
+## see someone; some outfits drop supplies ("zombie_drops").
+## The stinker (악취 좀비) hurts every survivor within "gas_radius" each
+## second, so it is best shot from range (a 소방복 ignores the gas).
 ##
 ## States (re-evaluated every [constant THINK_INTERVAL] seconds):
 ## [br]- WANDER: no survivor in sight → stroll to a random point.
-## [br]- CHASE: walk toward the target survivor, routing through a safehouse
-##   opening when the target is inside.
-## [br]- BREACH: the opening on the route is boarded → hit the planks.
+## [br]- CHASE: walk toward the target survivor, routing through a shelter
+##   opening when the target is in a different shelter.
+## [br]- BREACH: the opening on the route is boarded → hit the planks (from
+##   outside, or from inside when the zombie is shut in a building).
 ## [br]Transitions: WANDER→CHASE on sight/noise/scream or at night;
 ## CHASE→BREACH at a boarded opening; BREACH→CHASE when it breaks;
 ## CHASE→WANDER when the target is lost in daylight.
@@ -28,6 +36,10 @@ var barricade_damage := 6.0
 var attack_cooldown := 1.0
 var sight := 8.0
 var body_color := Color("6f8f66")
+## Look theme ("office", "police"...). Decides drops on death.
+var outfit := ""
+## Building this zombie lurks in by day (wanders inside it), or null.
+var lurk_in: Shelter = null
 ## At night every zombie hunts the nearest survivor regardless of sight.
 var aggressive := false
 var state := State.WANDER
@@ -40,6 +52,9 @@ var _attack_cd := 0.0
 var _wander_to := Vector2.ZERO
 var _via: Barricade = null
 var _breach: Barricade = null
+var _breach_inside := false
+## Corner to walk around a block in the way (re-checked each think), or INF.
+var _detour_to := Vector2.INF
 var _sidestep := 0.0
 var _sidestep_sign := 1.0
 var _scream_cd := 0.0
@@ -68,9 +83,11 @@ var _hp_bar: MeshInstance3D
 
 
 ## Configures the zombie from its [param p_type] block in the balance file.
-func setup(p_game: Game, p_type: String) -> void:
+## [param p_outfit] forces a look theme ("" picks one at random).
+func setup(p_game: Game, p_type: String, p_outfit: String = "") -> void:
 	game = p_game
 	type = p_type
+	outfit = p_outfit
 	_data = game.balance.dict("zombies." + type)
 	max_hp = float(_data.get("hp", 60.0))
 	hp = max_hp
@@ -101,41 +118,17 @@ func setup(p_game: Game, p_type: String) -> void:
 func _scale() -> float:
 	match type:
 		"brute": return 1.35
+		"stinker": return 1.12
 		"runner": return 0.95
 	return 1.0
 
 
 func _build_model() -> void:
 	var rng := game.rng
-	var shirts := [Color("4a4f55"), Color("5a5048"), Color("4f5547"), Color("615a52"), Color("3e4144"), Color("6b6258"),
-		Color("7a7468"), Color("3c4a5c"), Color("8a8478")]
-	var pants := [Color("2c2a28"), Color("353b48"), Color("3a3026"), Color("44403a")]
-	var hairs := [Color("161412"), Color("2a221c"), Color("4a4038"), Color("6a6460")]
-	var styles := ["short", "short", "bald", "long", "bun"]
-	var o := {
-		"skin": body_color.lerp(Color("8a9a80"), rng.randf() * 0.3),
-		"shirt": shirts[rng.randi_range(0, shirts.size() - 1)],
-		"pants": pants[rng.randi_range(0, pants.size() - 1)],
-		"hair": hairs[rng.randi_range(0, hairs.size() - 1)],
-		"hair_style": styles[rng.randi_range(0, styles.size() - 1)],
-		"zombie": true,
-		"barefoot": rng.randf() < 0.35,
-	}
-	match type:
-		"brute":
-			o["frame"] = "big"
-			o["bare_arms"] = true
-			o["shirt"] = Color("5a5a50")
-			o["hair_style"] = "bald"
-		"runner":
-			o["frame"] = "thin"
-			o["shirt"] = [Color("2a4a8a"), Color("8a2a2a"), Color("2a6a4a")][rng.randi_range(0, 2)]
-		"screamer":
-			o["shirt"] = Color("6a4a6e")
-			o["hair_style"] = "long"
+	var o := _pick_look(rng)
 	var body := Humanoid.new()
 	body.build(game.world, o)
-	body.scale = Vector3.ONE * _scale()
+	body.scale = body.scale * _scale()
 	body.hunch = 0.35 if type != "runner" else 0.55
 	add_child(body)
 	_rig = body
@@ -155,6 +148,15 @@ func _build_model() -> void:
 		body.box(body.head, Vector3(0.1, 0.1, 0.02), Vector3(0, 0.05, 0.15), Color("1a0508"))
 	if type == "brute":
 		body.box(body.spine, Vector3(0.5, 0.26, 0.12), Vector3(0, 0.14, 0.14), o["skin"].darkened(0.1))
+	if type == "stinker":
+		# Bloated belly and boils; a gas cloud follows it (see _physics_process).
+		body.box(body.spine, Vector3(0.52, 0.36, 0.2), Vector3(0, 0.16, 0.12), Color("a8a860"))
+		for k in 5:
+			var bp := Vector3(rng.randf_range(-0.2, 0.2), rng.randf_range(0.05, 0.45), 0.2 + rng.randf() * 0.04)
+			body.box(body.spine, Vector3(0.07, 0.07, 0.05), bp, Color("c8c050"))
+		body.box(body.head, Vector3(0.12, 0.08, 0.03), Vector3(0.04, 0.22, 0.13), Color("c8c050"))
+		_build_gas_cloud()
+	_dress(body, o)
 	_limp = rng.randf_range(0.0, 0.35)
 	_phase_off = rng.randf() * TAU
 	var s := _scale()
@@ -176,6 +178,123 @@ func _build_model() -> void:
 	_hp_bar.position.y = 2.1 * s
 	_hp_bar.visible = false
 	add_child(_hp_bar)
+
+
+## Outfit palettes: shirt, pants, and an accent used by [method _dress].
+const OUTFITS := {
+	"office": {"shirt": "d8d8d0", "pants": "2c2a28", "accent": "6a2a3a"},
+	"student": {"shirt": "2a3550", "pants": "3a3a48", "accent": "e8e8e0"},
+	"patient": {"shirt": "9ac0d0", "pants": "9ac0d0", "accent": "7aa0b0"},
+	"doctor": {"shirt": "e8e8e2", "pants": "4a5a6a", "accent": "3a7ab8"},
+	"construction": {"shirt": "5a6a7a", "pants": "3a4048", "accent": "f08a20"},
+	"police": {"shirt": "2a3a5a", "pants": "1e2a40", "accent": "c8e040"},
+	"firefighter": {"shirt": "c8a050", "pants": "c8a050", "accent": "e8e8a0"},
+	"ajumma": {"shirt": "c86a8a", "pants": "5a4a6a", "accent": "e8c040"},
+	"jogger": {"shirt": "3a5a8a", "pants": "3a5a8a", "accent": "f0f0f0"},
+	"soldier": {"shirt": "4f5a3a", "pants": "4f5a3a", "accent": "3a4428"},
+	"mart": {"shirt": "e8e8e0", "pants": "2c2a28", "accent": "2fa84f"},
+	"casual": {"shirt": "", "pants": "", "accent": "8a8478"},
+}
+## Street outfits a zombie of each type may wear when no theme is forced.
+const STREET_LOOKS := {
+	"normal": ["office", "office", "student", "casual", "casual", "casual", "ajumma", "construction", "patient", "jogger", "soldier", "police", "mart", "doctor"],
+	"runner": ["jogger", "student", "casual", "soldier"],
+	"brute": ["construction", "soldier", "casual"],
+	"screamer": ["ajumma", "patient", "casual", "student"],
+	"stinker": ["patient", "casual", "construction"],
+}
+
+
+func _pick_look(rng: RandomNumberGenerator) -> Dictionary:
+	if outfit == "":
+		var pool: Array = STREET_LOOKS.get(type, STREET_LOOKS["normal"])
+		outfit = str(pool[rng.randi_range(0, pool.size() - 1)])
+	var female := rng.randf() < 0.5 and type != "brute"
+	if outfit == "ajumma":
+		female = true
+	var def: Dictionary = OUTFITS.get(outfit, OUTFITS["casual"])
+	var shirts := [Color("4a4f55"), Color("5a5048"), Color("4f5547"), Color("615a52"), Color("3e4144"), Color("6b6258"),
+		Color("7a7468"), Color("3c4a5c"), Color("8a8478"), Color("8a3a3a"), Color("3a6a5a")]
+	var pants := [Color("2c2a28"), Color("353b48"), Color("3a3026"), Color("44403a")]
+	var hairs := [Color("161412"), Color("2a221c"), Color("4a4038"), Color("6a6460")]
+	var styles := ["long", "bun", "long"] if female else ["short", "short", "bald", "short"]
+	var shirt: Color = Color(str(def["shirt"])) if str(def["shirt"]) != "" else shirts[rng.randi_range(0, shirts.size() - 1)]
+	var pant: Color = Color(str(def["pants"])) if str(def["pants"]) != "" else pants[rng.randi_range(0, pants.size() - 1)]
+	# Grime: every outfit is a little dirtier than new.
+	shirt = shirt.lerp(Color("4a4438"), rng.randf_range(0.1, 0.3))
+	var skin := body_color.lerp(Color("8a9a80"), rng.randf() * 0.3)
+	if type == "stinker":
+		skin = body_color.lerp(Color("b0b060"), rng.randf() * 0.3)
+	var o := {
+		"skin": skin,
+		"shirt": shirt,
+		"pants": pant,
+		"hair": hairs[rng.randi_range(0, hairs.size() - 1)],
+		"hair_style": styles[rng.randi_range(0, styles.size() - 1)],
+		"zombie": true,
+		"female": female,
+		"barefoot": rng.randf() < 0.35,
+		"accent": Color(str(def["accent"])),
+		"skirt": female and outfit in ["office", "student"] and rng.randf() < 0.7,
+	}
+	if outfit == "ajumma":
+		o["hair_style"] = "bun"
+		o["hair"] = Color("2a1a14")
+	match type:
+		"brute":
+			o["frame"] = "big"
+			o["bare_arms"] = true
+			o["hair_style"] = "bald"
+		"runner":
+			o["frame"] = "thin"
+		"stinker":
+			o["frame"] = "big"
+		"screamer":
+			o["hair_style"] = "long"
+	if o["skirt"]:
+		o["pants"] = skin.darkened(0.15)
+	return o
+
+
+## Outfit details on top of the coloured base body.
+func _dress(body: Humanoid, o: Dictionary) -> void:
+	var acc: Color = o["accent"]
+	if o.get("skirt", false):
+		body.box(body.hips, Vector3(0.4, 0.3, 0.28), Vector3(0, -0.14, 0), Color(str(OUTFITS[outfit]["pants"])))
+	match outfit:
+		"office":
+			body.box(body.spine, Vector3(0.06, 0.3, 0.02), Vector3(0, 0.34, 0.13), acc)
+		"student":
+			body.box(body.spine, Vector3(0.14, 0.22, 0.02), Vector3(0, 0.38, 0.13), acc)
+			body.box(body.spine, Vector3(0.3, 0.34, 0.12), Vector3(0, 0.32, -0.18), Color("2a2a30"))
+		"patient":
+			body.box(body.fore_l, Vector3(0.08, 0.04, 0.08), Vector3(0, -0.2, 0), Color("f4f4f0"))
+		"doctor":
+			body.box(body.spine, Vector3(0.46, 0.5, 0.26), Vector3(0, 0.15, 0), Color("ecece6"))
+			body.box(body.spine, Vector3(0.04, 0.2, 0.02), Vector3(-0.08, 0.36, 0.14), acc)
+		"construction":
+			body.box(body.spine, Vector3(0.47, 0.32, 0.27), Vector3(0, 0.33, 0), acc)
+			body.box(body.spine, Vector3(0.48, 0.04, 0.28), Vector3(0, 0.3, 0), Color("e8e8d0"))
+			if type != "brute":
+				body.dome(0.18, Vector3(0, 0.21, 0), Color("f2c230"))
+		"police":
+			body.box(body.spine, Vector3(0.47, 0.3, 0.27), Vector3(0, 0.34, 0), acc)
+			body.box(body.head, Vector3(0.31, 0.1, 0.31), Vector3(0, 0.3, 0), Color("1e2a40"))
+			body.box(body.head, Vector3(0.28, 0.025, 0.12), Vector3(0, 0.26, 0.19), Color("101418"))
+		"firefighter":
+			for y in [0.18, 0.42]:
+				body.box(body.spine, Vector3(0.46, 0.05, 0.26), Vector3(0, y, 0), acc)
+			body.dome(0.19, Vector3(0, 0.2, 0), Color("c8281e"))
+		"ajumma":
+			body.box(body.spine, Vector3(0.4, 0.06, 0.24), Vector3(0, 0.22, 0.01), acc)
+			body.box(body.head, Vector3(0.34, 0.03, 0.3), Vector3(0, 0.26, 0.08), Color("e8e8e0"))
+		"jogger":
+			body.box(body.spine, Vector3(0.04, 0.5, 0.26), Vector3(0.22, 0.25, 0), acc)
+		"soldier":
+			body.dome(0.19, Vector3(0, 0.2, 0), Color("3f4a2e"))
+			body.box(body.spine, Vector3(0.1, 0.1, 0.02), Vector3(0.1, 0.3, 0.13), acc)
+		"mart":
+			body.box(body.spine, Vector3(0.4, 0.5, 0.02), Vector3(0, 0.22, 0.13), acc)
 
 
 ## Plane position (x, z).
@@ -239,13 +358,22 @@ func _physics_process(delta: float) -> void:
 	if _think <= 0.0:
 		_think = THINK_INTERVAL
 		_decide()
+		_detour_to = Vector2.INF
+		if target and state == State.CHASE:
+			var wp := game.world.next_waypoint(plane_pos(), target.plane_pos(), _via)
+			var d := game.world.detour(plane_pos(), wp)
+			if d != wp:
+				_detour_to = d
+	if type == "stinker":
+		_gas(delta)
 	var me := plane_pos()
 	var dir := Vector2.ZERO
 	match state:
 		State.BREACH:
 			if _breach and _breach.state.is_intact():
-				if me.distance_to(_breach.outer_point()) > radius + 0.6:
-					dir = me.direction_to(_breach.outer_point())
+				var stand := _breach.inner_point() if _breach_inside else _breach.outer_point()
+				if me.distance_to(stand) > radius + 0.6:
+					dir = me.direction_to(stand)
 				elif _attack_cd <= 0.0:
 					_attack_cd = attack_cooldown
 					_lunge = 0.25
@@ -272,8 +400,7 @@ func _physics_process(delta: float) -> void:
 						_attack_cd = attack_cooldown
 						_lunge = 0.25
 						_swipe_right = not _swipe_right
-						target.stats.take_damage(damage)
-						game.on_survivor_hit(target, me.direction_to(target.plane_pos()))
+						target.take_zombie_hit(damage, me.direction_to(target.plane_pos()))
 				else:
 					dir = me.direction_to(_goal_point())
 				if type == "screamer" and _scream_cd <= 0.0 and dist <= sight:
@@ -283,8 +410,12 @@ func _physics_process(delta: float) -> void:
 					game.on_scream(self)
 		State.WANDER:
 			if me.distance_to(_wander_to) < 0.8 or _wander_to == Vector2.ZERO:
-				_wander_to = game.world.random_open_point(game.rng, 0.0)
-			dir = me.direction_to(_wander_to)
+				if lurk_in:
+					var r := lurk_in.rect.grow(-1.0)
+					_wander_to = Vector2(game.rng.randf_range(r.position.x, r.end.x), game.rng.randf_range(r.position.y, r.end.y))
+				else:
+					_wander_to = game.world.random_open_point(game.rng, 0.0)
+			dir = me.direction_to(game.world.next_waypoint(me, _wander_to))
 	var move_speed := speed if state != State.WANDER else speed * 0.5
 	if _slow_time > 0.0:
 		move_speed *= _slow_mul
@@ -376,14 +507,19 @@ func _decide() -> void:
 		return
 	if state == State.WANDER:
 		state = State.CHASE
-	var inside_t := game.world.is_inside(target.plane_pos())
-	var inside_me := game.world.is_inside(me)
-	if inside_t != inside_me:
-		if _via == null or not inside_me:
-			_via = game.world.nearest_barricade(me)
-		if not inside_me and _via.state.is_intact() and me.distance_to(_via.outer_point()) < radius + 2.0:
+	lurk_in = null
+	var st := game.world.shelter_at(target.plane_pos())
+	var sm := game.world.shelter_at(me)
+	if st != sm:
+		# Leave the shelter we are in first, else enter the target's.
+		var sh := sm if sm != null else st
+		if _via == null or sm == null or not sh.owns(_via):
+			_via = sh.nearest_barricade(me)
+		var stand := _via.inner_point() if sm != null else _via.outer_point()
+		if _via.state.is_intact() and me.distance_to(stand) < radius + 2.0:
 			state = State.BREACH
 			_breach = _via
+			_breach_inside = sm != null
 		elif state == State.BREACH and not _via.state.is_intact():
 			state = State.CHASE
 	else:
@@ -395,4 +531,59 @@ func _decide() -> void:
 func _goal_point() -> Vector2:
 	if target == null:
 		return _wander_to
+	if _detour_to != Vector2.INF and plane_pos().distance_to(_detour_to) > 0.6:
+		return _detour_to
 	return game.world.next_waypoint(plane_pos(), target.plane_pos(), _via)
+
+
+## Stinker: hurts every standing survivor in the gas cloud.
+func _gas(delta: float) -> void:
+	var r := float(_data.get("gas_radius", 2.5))
+	var dps := float(_data.get("gas_dps", 6.0))
+	for s in game.survivors:
+		if not s.stats.is_downed and s.plane_pos().distance_to(plane_pos()) <= r:
+			s.take_gas(dps * delta)
+
+
+## Green gas cloud and a faint ground ring that shows how far the gas reaches.
+func _build_gas_cloud() -> void:
+	var r := float(_data.get("gas_radius", 2.5))
+	var p := CPUParticles3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 0.35
+	sm.height = 0.6
+	sm.radial_segments = 6
+	sm.rings = 3
+	p.mesh = sm
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.albedo_color = Color(0.62, 0.72, 0.2, 0.16)
+	p.material_override = m
+	p.amount = 36
+	p.lifetime = 1.8
+	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+	p.emission_sphere_radius = r * 0.7
+	p.direction = Vector3.UP
+	p.spread = 60.0
+	p.gravity = Vector3(0, 0.25, 0)
+	p.initial_velocity_min = 0.1
+	p.initial_velocity_max = 0.4
+	p.scale_amount_min = 0.8
+	p.scale_amount_max = 2.0
+	p.position.y = 0.6
+	add_child(p)
+	var ring := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = r
+	cm.bottom_radius = r
+	cm.height = 0.02
+	cm.radial_segments = 24
+	ring.mesh = cm
+	var rm := StandardMaterial3D.new()
+	rm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	rm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	rm.albedo_color = Color(0.6, 0.7, 0.15, 0.13)
+	ring.material_override = rm
+	ring.position.y = 0.05
+	add_child(ring)

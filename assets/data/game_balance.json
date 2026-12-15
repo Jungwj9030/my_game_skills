@@ -70,6 +70,16 @@
       "cooldown": 0.95,
       "pellets": 6,
       "spread_degrees": 26.0
+    },
+    "rifle": {
+      "name": "소총",
+      "slot": "gun",
+      "tier": 3,
+      "damage": 34.0,
+      "range": 19.0,
+      "cooldown": 0.16,
+      "pellets": 1,
+      "spread_degrees": 0.0
     }
   },
   "start_stash": {
@@ -78,7 +88,8 @@
     "planks": 3,
     "ammo": 10,
     "scrap": 1,
-    "cloth": 1
+    "cloth": 1,
+    "antidote": 0
   },
   "barricade": {
     "hp_per_plank": 60.0,
@@ -98,7 +109,8 @@
         "med": 6,
         "food": 1,
         "ammo": 1,
-        "cloth": 3
+        "cloth": 3,
+        "antidote": 1
       },
       "apartment": {
         "planks": 4,
@@ -113,6 +125,35 @@
         "planks": 1,
         "food": 1,
         "scrap": 4
+      },
+      "mart": {
+        "food": 7,
+        "cloth": 2,
+        "planks": 1,
+        "med": 1,
+        "ammo": 2
+      },
+      "hospital": {
+        "med": 7,
+        "antidote": 3,
+        "cloth": 3,
+        "food": 1
+      },
+      "police": {
+        "ammo": 9,
+        "med": 1,
+        "planks": 1,
+        "scrap": 2,
+        "food": 1
+      },
+      "fire": {
+        "planks": 3,
+        "med": 2,
+        "cloth": 3,
+        "scrap": 2,
+        "food": 1,
+        "antidote": 1,
+        "ammo": 1
       }
     },
     "searches_per_spot": 3,
@@ -132,13 +173,52 @@
       "car": [
         "shotgun",
         "pipe"
+      ],
+      "mart": [
+        "pipe"
+      ],
+      "hospital": [
+        "pipe"
       ]
     },
     "ambush_chance": 0.2,
     "ambush_zombies": [
       1,
       2
-    ]
+    ],
+    "gear": {
+      "_note": "건물 안 뒤지기마다 chance 확률로 items 가중치에 따라 장비 하나. 매 판 랜덤.",
+      "police": {
+        "chance": 0.2,
+        "items": {
+          "vest": 3,
+          "shotgun": 3,
+          "rifle": 1
+        }
+      },
+      "fire": {
+        "chance": 0.2,
+        "items": {
+          "firesuit": 3,
+          "axe": 3
+        }
+      },
+      "mart": {
+        "chance": 0.06,
+        "items": {
+          "pipe": 1
+        }
+      }
+    },
+    "interior_searches": [
+      1,
+      3
+    ],
+    "building_zombies": [
+      1,
+      3
+    ],
+    "interior_restock_per_day": 1
   },
   "zombies": {
     "normal": {
@@ -183,6 +263,18 @@
       "scream_radius": 16.25,
       "scream_cooldown": 9.0,
       "scream_spawn": 2
+    },
+    "stinker": {
+      "hp": 150.0,
+      "speed": 1.35,
+      "damage": 12.0,
+      "barricade_damage": 8.0,
+      "attack_cooldown": 1.2,
+      "sight": 8.0,
+      "radius": 0.45,
+      "color": "8f9a48",
+      "gas_radius": 2.6,
+      "gas_dps": 7.0
     }
   },
   "day_zombies": [
@@ -195,19 +287,22 @@
       "normal": 30,
       "runner": 6,
       "brute": 0,
-      "screamer": 0
+      "screamer": 0,
+      "stinker": 0
     },
     {
-      "normal": 38,
+      "normal": 42,
       "runner": 18,
       "brute": 3,
-      "screamer": 1
+      "screamer": 1,
+      "stinker": 1
     },
     {
-      "normal": 50,
-      "runner": 22,
+      "normal": 56,
+      "runner": 24,
       "brute": 8,
-      "screamer": 5
+      "screamer": 5,
+      "stinker": 3
     }
   ],
   "night_spawn_fraction": 0.75,
@@ -219,7 +314,8 @@
     "heal_below_hp": 40.0,
     "ping_follow_seconds": 12.0,
     "day_ammo_reserve": 10,
-    "craft_after_day_progress": 0.6
+    "craft_after_day_progress": 0.6,
+    "gas_keep_distance": 4.5
   },
   "opening_zombies": 3,
   "day_zombie_cluster_ratio": 0.7,
@@ -374,16 +470,18 @@
   "alerts": {
     "start": "[재난문자] 행정안전부: 서울 전역 감염자 급속 확산. 가까운 건물로 대피하고 출입문을 막으십시오.",
     "supply": "[재난문자] 국군 보급품 투하. 지도에 표시된 곳에서 회수 바랍니다. 감염자 접근 주의.",
-    "dusk": "[재난문자] 일몰 임박. 야간 감염자 활동 증가. 외출을 삼가십시오."
+    "dusk": "[재난문자] 일몰 임박. 야간 감염자 활동 증가. 외출을 삼가십시오.",
+    "infected": "감염됐다! 해독제(R)를 먹거나 간호사에게 치료받아라"
   },
   "professions": {
     "nurse": {
       "name": "간호사",
-      "summary": "약 효과 1.6배, 약을 쓰면 가까운 동료도 치료, 부활 2배 빠름, 붕대 1개 더",
+      "summary": "약 효과 1.6배, 약을 쓰면 가까운 동료도 치료, 일반 약으로도 감염 치료, 부활 2배 빠름, 붕대 1개 더",
       "med_heal": 1.6,
       "revive_speed": 2.0,
       "heal_aura_radius": 4.0,
-      "heal_aura_ratio": 0.5
+      "heal_aura_ratio": 0.5,
+      "med_cures_infection": 1
     },
     "courier": {
       "name": "배달기사",
@@ -469,5 +567,81 @@
     "uses": 6,
     "max_per_opening": 1,
     "distance": 1.6
+  },
+  "infection": {
+    "_note": "HP가 below_hp_ratio 미만일 때 좀비에게 맞으면 chance 확률로 감염. 감염되면 초당 hp_per_second씩 HP가 빠지고, ramp_seconds에 걸쳐 이동 속도가 speed_min배까지 느려짐. 해독제(antidote) 또는 간호사가 쓴 일반 약으로 치료.",
+    "below_hp_ratio": 0.5,
+    "chance": 1.0,
+    "hp_per_second": 0.35,
+    "speed_min": 0.7,
+    "ramp_seconds": 40.0
+  },
+  "armor": {
+    "_note": "몸 장비 칸(body). damage_taken = 받는 피해 배수, infect_mul = 감염 확률 배수, gas_immune = 악취 좀비 독가스 무시.",
+    "firesuit": {
+      "name": "소방복",
+      "slot": "body",
+      "tier": 1,
+      "damage_taken": 0.85,
+      "infect_mul": 0.6,
+      "gas_immune": true,
+      "color": "c8a050"
+    },
+    "vest": {
+      "name": "방탄복",
+      "slot": "body",
+      "tier": 2,
+      "damage_taken": 0.6,
+      "infect_mul": 0.5,
+      "gas_immune": false,
+      "color": "2c3540"
+    }
+  },
+  "day_specials": [
+    {
+      "runner": 0,
+      "stinker": 0
+    },
+    {
+      "runner": 2,
+      "stinker": 1
+    },
+    {
+      "runner": 3,
+      "stinker": 1
+    }
+  ],
+  "zombie_drops": {
+    "_note": "복장별 좀비가 죽을 때 chance 확률로 떨어뜨리는 물건 (팀 보급품으로 바로 들어감).",
+    "police": {
+      "chance": 0.5,
+      "items": {
+        "ammo": 2
+      }
+    },
+    "soldier": {
+      "chance": 0.6,
+      "items": {
+        "ammo": 3
+      }
+    },
+    "doctor": {
+      "chance": 0.35,
+      "items": {
+        "med": 1
+      }
+    },
+    "mart": {
+      "chance": 0.35,
+      "items": {
+        "food": 1
+      }
+    },
+    "firefighter": {
+      "chance": 0.3,
+      "items": {
+        "cloth": 1
+      }
+    }
   }
 }

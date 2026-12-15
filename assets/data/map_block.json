@@ -1,5 +1,5 @@
 {
-  "_note": "한 블록 맵 배치(미터). rect = [x, z, 너비, 깊이]. 3D에서 x는 오른쪽, z는 화면 아래쪽(남쪽). 건물은 막힌 덩어리이고 loot_side 쪽 문 앞에서 뒤진다. height = 건물 높이.",
+  "_note": "한 블록 맵 배치(미터). rect = [x, z, 너비, 깊이]. 3D에서 x는 오른쪽, z는 화면 아래쪽(남쪽). 건물은 막힌 덩어리이고 loot_side 쪽 문 앞에서 뒤진다. height = 건물 높이. shelters = 들어갈 수 있는 건물(벽·문·창문·안쪽 뒤지기 자리, spots의 pos는 rect 왼쪽 위 기준 상대 좌표).",
   "size": [
     75.0,
     50.0
@@ -50,34 +50,6 @@
     ]
   },
   "buildings": [
-    {
-      "name": "편의점",
-      "kind": "convenience",
-      "rect": [
-        14.375,
-        10.312,
-        8.75,
-        5.312
-      ],
-      "color": "d9d6cc",
-      "sign_color": "2fa84f",
-      "loot_side": "south",
-      "height": 3.0
-    },
-    {
-      "name": "약국",
-      "kind": "pharmacy",
-      "rect": [
-        53.125,
-        10.625,
-        7.188,
-        5.0
-      ],
-      "color": "e3e0d6",
-      "sign_color": "c8323c",
-      "loot_side": "south",
-      "height": 3.5
-    },
     {
       "name": "아파트 101동",
       "kind": "apartment",
@@ -237,20 +209,6 @@
     {
       "kind": "crack",
       "pos": [
-        18.75,
-        25.0
-      ]
-    },
-    {
-      "kind": "crack",
-      "pos": [
-        59.375,
-        21.875
-      ]
-    },
-    {
-      "kind": "crack",
-      "pos": [
         40.625,
         46.875
       ]
@@ -302,5 +260,227 @@
     ],
     "width": 3.4,
     "sidewalk": 0.2
-  }
+  },
+  "shelters": [
+    {
+      "name": "행복마트",
+      "kind": "mart",
+      "rect": [
+        11.5,
+        6.5,
+        12.0,
+        8.0
+      ],
+      "wall": 0.5,
+      "height": 1.5,
+      "color": "d9d6cc",
+      "sign_color": "2fa84f",
+      "floor": "a29e92",
+      "zombie_outfit": "mart",
+      "openings": [
+        {
+          "id": "door",
+          "label": "마트 정문",
+          "side": "south",
+          "offset": 0.5,
+          "width": 2.25
+        },
+        {
+          "id": "back",
+          "label": "마트 뒷문",
+          "side": "north",
+          "offset": 0.8,
+          "width": 1.875
+        }
+      ],
+      "spots": [
+        {
+          "label": "진열대",
+          "pos": [
+            3.0,
+            4.0
+          ]
+        },
+        {
+          "label": "냉장 코너",
+          "pos": [
+            9.0,
+            2.0
+          ]
+        },
+        {
+          "label": "창고",
+          "pos": [
+            9.5,
+            6.2
+          ]
+        }
+      ]
+    },
+    {
+      "name": "새봄병원",
+      "kind": "hospital",
+      "rect": [
+        52.5,
+        6.5,
+        12.5,
+        8.0
+      ],
+      "wall": 0.5,
+      "height": 1.5,
+      "color": "e8ecee",
+      "sign_color": "c8323c",
+      "floor": "9aa4a6",
+      "zombie_outfit": "doctor",
+      "openings": [
+        {
+          "id": "door",
+          "label": "병원 정문",
+          "side": "south",
+          "offset": 0.4,
+          "width": 2.25
+        },
+        {
+          "id": "east",
+          "label": "병원 동쪽 창",
+          "side": "east",
+          "offset": 0.5,
+          "width": 1.875
+        }
+      ],
+      "spots": [
+        {
+          "label": "약품 보관함",
+          "pos": [
+            2.0,
+            2.0
+          ]
+        },
+        {
+          "label": "처치실",
+          "pos": [
+            6.5,
+            4.5
+          ]
+        },
+        {
+          "label": "응급실",
+          "pos": [
+            10.5,
+            2.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "중앙경찰서",
+      "kind": "police",
+      "rect": [
+        6.5,
+        21.25,
+        14.0,
+        7.5
+      ],
+      "wall": 0.5,
+      "height": 1.5,
+      "color": "c8ccd4",
+      "sign_color": "1e3c8a",
+      "floor": "9ea4ae",
+      "zombie_outfit": "police",
+      "openings": [
+        {
+          "id": "door",
+          "label": "경찰서 정문",
+          "side": "east",
+          "offset": 0.5,
+          "width": 2.25
+        },
+        {
+          "id": "west",
+          "label": "경찰서 서쪽 창",
+          "side": "west",
+          "offset": 0.5,
+          "width": 1.875
+        }
+      ],
+      "spots": [
+        {
+          "label": "무기고",
+          "pos": [
+            2.2,
+            2.0
+          ]
+        },
+        {
+          "label": "사물함",
+          "pos": [
+            7.0,
+            1.6
+          ]
+        },
+        {
+          "label": "증거물 보관실",
+          "pos": [
+            3.0,
+            5.8
+          ]
+        }
+      ]
+    },
+    {
+      "name": "119 소방서",
+      "kind": "fire",
+      "rect": [
+        54.5,
+        21.25,
+        14.0,
+        7.5
+      ],
+      "wall": 0.5,
+      "height": 1.5,
+      "color": "d8c0b0",
+      "sign_color": "c8321e",
+      "floor": "a09890",
+      "zombie_outfit": "firefighter",
+      "openings": [
+        {
+          "id": "door",
+          "label": "차고 문",
+          "side": "west",
+          "offset": 0.5,
+          "width": 2.5
+        },
+        {
+          "id": "north",
+          "label": "소방서 북쪽 창",
+          "side": "north",
+          "offset": 0.75,
+          "width": 1.875
+        }
+      ],
+      "spots": [
+        {
+          "label": "장비 보관대",
+          "pos": [
+            12.0,
+            1.8
+          ]
+        },
+        {
+          "label": "소방차 옆",
+          "pos": [
+            7.0,
+            5.8
+          ]
+        },
+        {
+          "label": "탈의실",
+          "pos": [
+            12.0,
+            5.8
+          ]
+        }
+      ]
+    }
+  ]
 }

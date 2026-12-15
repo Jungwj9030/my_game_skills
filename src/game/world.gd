@@ -1,12 +1,13 @@
 class_name World
 extends Node3D
-## The one-block Seoul map in low-poly 3D: roads, buildings, the safehouse and
-## its boarded openings, street lamps and props.
+## The one-block Seoul map in low-poly 3D: roads, solid buildings, the
+## safehouse and the enterable buildings ([Shelter]s) with their boardable
+## openings, street lamps and props.
 ##
 ## Built at runtime from res://assets/data/map_block.json (metres). Gameplay
 ## runs on the ground plane: a plane point is a Vector2 (x, z), converted with
 ## [method to3] / [method to2]. The routing helpers (how to get in or out of
-## the safehouse) work on plane points, since the map has no navmesh yet.
+## any shelter) work on plane points, since the map has no navmesh yet.
 
 const MAP_PATH := "res://assets/data/map_block.json"
 const LAYER_WALL := 1
@@ -18,9 +19,12 @@ var size := Vector2(75, 50)
 var safehouse_rect := Rect2()
 var safehouse_name := ""
 var wall_thickness := 0.5
-var wall_height := 1.3
+## The safehouse's openings (day goals, traps and the HUD use these).
 var barricades: Array[Barricade] = []
 var loot_spots: Array[LootSpot] = []
+## Every shelter; [member safehouse] is the first.
+var shelters: Array[Shelter] = []
+var safehouse: Shelter
 var building_rects: Array[Rect2] = []
 ## Street lamp plane positions; [Game] hangs a light on each.
 var streetlights: Array[Vector2] = []
@@ -64,17 +68,19 @@ func build(map: Dictionary, balance: Balance, rng: RandomNumberGenerator, font: 
 	safehouse_rect = _rect(sh.get("rect", [0, 0, 10, 10]))
 	safehouse_name = sh.get("name", "")
 	wall_thickness = float(sh.get("wall", 0.5))
-	wall_height = float(sh.get("height", 1.3))
 	_add_bounds()
 	if visuals:
 		_build_ground(map.get("roads", {}))
-	_build_safehouse(sh.get("openings", []), balance, visuals)
+	safehouse = _build_shelter(sh, true, balance, rng, visuals)
+	barricades = safehouse.barricades
 	var wb: Array = sh.get("workbench", [])
 	workbench_pos = Vector2(wb[0], wb[1]) if wb.size() == 2 else safehouse_rect.get_center()
 	if visuals:
 		_build_workbench(workbench_pos)
 	for b in map.get("buildings", []):
 		_build_building(b, balance, rng, visuals)
+	for d in map.get("shelters", []):
+		_build_shelter(d, false, balance, rng, visuals)
 	for l in map.get("streetlights", []):
 		streetlights.append(Vector2(l[0], l[1]))
 		if visuals:
@@ -201,32 +207,48 @@ func _build_ground(roads: Dictionary) -> void:
 		add_child(mi)
 
 
-func _build_safehouse(openings: Array, balance: Balance, visuals: bool) -> void:
-	var r := safehouse_rect
+func _build_shelter(d: Dictionary, is_safehouse: bool, balance: Balance, rng: RandomNumberGenerator,
+		visuals: bool) -> Shelter:
+	var sh := Shelter.new()
+	sh.is_safehouse = is_safehouse
+	sh.name = str(d.get("name", ""))
+	sh.kind = "safehouse" if is_safehouse else str(d.get("kind", "mart"))
+	sh.rect = _rect(d.get("rect", [0, 0, 10, 10]))
+	sh.wall = float(d.get("wall", 0.5))
+	sh.zombie_outfit = str(d.get("zombie_outfit", ""))
+	shelters.append(sh)
+	var r := sh.rect
+	var height := float(d.get("height", 1.3))
+	var wall_col := Color(str(d.get("color", "6a5f52")))
 	if visuals:
-		box(Vector3(r.size.x, 0.1, r.size.y), to3(r.get_center(), 0.05), Color("8e8676"))
+		var floor_col := Color(str(d.get("floor", "8e8676")))
+		box(Vector3(r.size.x, 0.1, r.size.y), to3(r.get_center(), 0.05), floor_col)
 		for i in int(r.size.x):
 			for j in int(r.size.y):
 				if (i + j) % 2 == 0:
-					box(Vector3(1, 0.02, 1), to3(r.position + Vector2(i + 0.5, j + 0.5), 0.11), Color("9c9482"))
-		# Rooftop-style sign on two posts behind the north wall.
+					box(Vector3(1, 0.02, 1), to3(r.position + Vector2(i + 0.5, j + 0.5), 0.11), floor_col.lightened(0.08))
+		# Sign on two posts behind the north wall.
 		var sign_z := r.position.y - 0.4
+		var sign_col := Color(str(d.get("sign_color", "2b4a8a")))
 		box(Vector3(0.15, 2.4, 0.15), to3(Vector2(r.get_center().x - r.size.x * 0.2, sign_z), 1.2), Color("444444"))
 		box(Vector3(0.15, 2.4, 0.15), to3(Vector2(r.get_center().x + r.size.x * 0.2, sign_z), 1.2), Color("444444"))
-		box(Vector3(r.size.x * 0.5, 0.9, 0.12), to3(Vector2(r.get_center().x, sign_z), 2.3), Color("2b4a8a"))
+		box(Vector3(r.size.x * 0.5, 0.9, 0.12), to3(Vector2(r.get_center().x, sign_z), 2.3), sign_col)
 		if _font:
-			_label(safehouse_name, to3(Vector2(r.get_center().x, sign_z + 0.08), 2.3), 72, Color("f0e6c8"))
+			_label(sh.name, to3(Vector2(r.get_center().x, sign_z + 0.08), 2.3), 72, Color("f0e6c8"))
+		if not is_safehouse:
+			_build_interior(sh)
 	var gaps := {"north": [], "south": [], "west": [], "east": []}
-	for o in openings:
+	for o in d.get("openings", []):
 		var side: String = o.get("side", "south")
 		var center := (r.size.x if side in ["north", "south"] else r.size.y) * float(o.get("offset", 0.5))
 		var half := float(o.get("width", 2.0)) * 0.5
 		gaps[side].append(Vector2(center - half, center + half))
 		var b := Barricade.new()
 		add_child(b)
-		b.setup(o.get("id", side), o.get("label", side), _side_segment(side, center - half, center + half), _side_normal(side),
-			BarricadeState.new(balance.f("barricade.hp_per_plank", 60.0), balance.i("barricade.max_planks", 4)), self, visuals)
-		barricades.append(b)
+		b.setup(o.get("id", side), o.get("label", side), _side_segment(r, sh.wall, side, center - half, center + half),
+			_side_normal(side), BarricadeState.new(balance.f("barricade.hp_per_plank", 60.0), balance.i("barricade.max_planks", 4)),
+			self, visuals)
+		sh.barricades.append(b)
 	for side in gaps:
 		var length := r.size.x if side in ["north", "south"] else r.size.y
 		var cursor := 0.0
@@ -234,10 +256,77 @@ func _build_safehouse(openings: Array, balance: Balance, visuals: bool) -> void:
 		list.sort_custom(func(a: Vector2, b: Vector2) -> bool: return a.x < b.x)
 		for g in list:
 			if g.x > cursor:
-				_wall(_side_segment(side, cursor, g.x), wall_height, Color("6a5f52"), visuals)
+				_wall(_side_segment(r, sh.wall, side, cursor, g.x), height, wall_col, visuals)
 			cursor = g.y
 		if cursor < length:
-			_wall(_side_segment(side, cursor, length), wall_height, Color("6a5f52"), visuals)
+			_wall(_side_segment(r, sh.wall, side, cursor, length), height, wall_col, visuals)
+	if not is_safehouse:
+		var rr: Array = balance.get_value("loot.interior_searches", [3, 3])
+		for sd in d.get("spots", []):
+			var a: Array = sd.get("pos", [1, 1])
+			var spot := LootSpot.new()
+			var n := rng.randi_range(int(rr[0]), int(rr[1]))
+			spot.setup(str(sd.get("label", "?")), sh.kind, LootTable.new(balance.dict("loot.tables." + sh.kind), rng),
+				n, balance.i("loot.rolls_per_search", 2))
+			add_child(spot)
+			spot.position = to3(r.position + Vector2(float(a[0]), float(a[1])))
+			loot_spots.append(spot)
+			sh.loot_spots.append(spot)
+	return sh
+
+
+## Furniture that tells each building apart at a glance (visual only, no
+## collision, so it never traps a walker).
+func _build_interior(sh: Shelter) -> void:
+	var r := sh.rect
+	var o := r.position
+	match sh.kind:
+		"mart":
+			for k in 3:
+				var x := o.x + 2.0 + k * 2.4
+				box(Vector3(0.7, 1.2, 4.0), to3(Vector2(x, o.y + 4.0), 0.6), Color("c8c4b8"))
+				for lvl in 3:
+					for c in 5:
+						var col: Color = [Color("e8913a"), Color("d84a4a"), Color("f2d14b"), Color("4aa0d8"), Color("6ab04a")][(c + lvl + k) % 5]
+						box(Vector3(0.75, 0.22, 0.5), to3(Vector2(x, o.y + 2.4 + c * 0.8), 0.3 + lvl * 0.38), col)
+			box(Vector3(3.5, 1.6, 0.7), to3(Vector2(o.x + 9.5, o.y + 0.9), 0.8), Color("dfe8ec"), 0.2)
+			box(Vector3(3.3, 1.3, 0.05), to3(Vector2(o.x + 9.5, o.y + 1.26), 0.85), Color("9ad0e8"), 0.1)
+			box(Vector3(1.6, 0.9, 0.7), to3(Vector2(o.x + 6.0, o.y + 7.0), 0.45), Color("6b6156"))
+			for k in 3:
+				box(Vector3(0.8, 0.8, 0.8), to3(Vector2(o.x + 9.0 + k * 0.9, o.y + 7.0), 0.4), Color("a07a4a"))
+		"hospital":
+			for k in 3:
+				var bp := Vector2(o.x + 9.0 + k * 1.2, o.y + 3.0)
+				box(Vector3(0.9, 0.5, 2.0), to3(bp, 0.4), Color("f4f4f0"))
+				box(Vector3(0.9, 0.15, 0.5), to3(bp + Vector2(0, -0.7), 0.72), Color("bfe0f0"))
+			box(Vector3(2.4, 1.8, 0.5), to3(Vector2(o.x + 2.0, o.y + 0.85), 0.9), Color("d8dde0"))
+			for k in 4:
+				box(Vector3(0.4, 0.25, 0.05), to3(Vector2(o.x + 1.2 + k * 0.55, o.y + 1.12), 1.1), Color("f4f4f0"))
+				box(Vector3(0.18, 0.06, 0.06), to3(Vector2(o.x + 1.2 + k * 0.55, o.y + 1.15), 1.1), Color("d83030"))
+			box(Vector3(1.8, 0.9, 0.8), to3(Vector2(o.x + 6.5, o.y + 5.7), 0.45), Color("9ab0b8"))
+		"police":
+			for k in 5:
+				box(Vector3(0.6, 1.8, 0.5), to3(Vector2(o.x + 5.5 + k * 0.65, o.y + 0.8), 0.9), Color("5a6a7a"), 0.5)
+			box(Vector3(2.4, 1.6, 0.6), to3(Vector2(o.x + 2.2, o.y + 0.8), 0.8), Color("3a3c40"), 0.4)
+			for k in 4:
+				box(Vector3(0.08, 0.9, 0.08), to3(Vector2(o.x + 1.4 + k * 0.5, o.y + 1.15), 1.0), Color("1e1e1e"), 0.3)
+			box(Vector3(2.0, 0.8, 1.0), to3(Vector2(o.x + 9.5, o.y + 4.0), 0.4), Color("6b5a48"))
+			# Holding cell bars.
+			for k in 8:
+				box(Vector3(0.06, 1.4, 0.06), to3(Vector2(o.x + 0.8 + k * 0.4, o.y + 4.6), 0.7), Color("8a8f98"), 0.3)
+		"fire":
+			var tp := Vector2(o.x + 6.0, o.y + 3.2)
+			box(Vector3(5.0, 1.3, 2.0), to3(tp, 0.95), Color("c8281e"), 0.4)
+			box(Vector3(1.6, 1.0, 1.9), to3(tp + Vector2(-2.0, 0), 2.0), Color("c8281e"), 0.4)
+			box(Vector3(0.05, 0.6, 1.7), to3(tp + Vector2(-2.82, 0), 2.0), Color("27313c"), 0.2)
+			box(Vector3(3.0, 0.1, 0.3), to3(tp + Vector2(0.8, 0), 1.75), Color("c0c0c0"), 0.3)
+			box(Vector3(5.05, 0.12, 2.05), to3(tp, 0.65), Color("f2e04a"))
+			for dx in [-1.6, 1.6]:
+				for dz in [-1.0, 1.0]:
+					box(Vector3(0.7, 0.7, 0.25), to3(tp + Vector2(dx, dz), 0.35), Color("151515"))
+			for k in 4:
+				box(Vector3(0.5, 1.6, 0.4), to3(Vector2(o.x + 11.0 + k * 0.6, o.y + 0.7), 0.8), Color("7a6040"))
+				box(Vector3(0.45, 0.5, 0.3), to3(Vector2(o.x + 11.0 + k * 0.6, o.y + 0.8), 1.3), Color("c8a050"))
 
 
 func _build_workbench(p: Vector2) -> void:
@@ -252,9 +341,7 @@ func _build_workbench(p: Vector2) -> void:
 		_label("작업대", to3(p, 1.6), 40, Color("f2d14b"))
 
 
-func _side_segment(side: String, from: float, to: float) -> Rect2:
-	var r := safehouse_rect
-	var w := wall_thickness
+func _side_segment(r: Rect2, w: float, side: String, from: float, to: float) -> Rect2:
 	match side:
 		"north": return Rect2(r.position.x + from, r.position.y, to - from, w)
 		"south": return Rect2(r.position.x + from, r.end.y - w, to - from, w)
@@ -373,8 +460,9 @@ func set_night_lights(on: bool) -> void:
 
 
 func _blocked_for_deco(p: Vector2, margin: float) -> bool:
-	if safehouse_rect.grow(margin).has_point(p):
-		return true
+	for sh in shelters:
+		if sh.rect.grow(margin).has_point(p):
+			return true
 	for r in building_rects:
 		if r.grow(margin).has_point(p):
 			return true
@@ -568,39 +656,123 @@ func _build_prop(p: Dictionary) -> void:
 
 ## True when [param p] is inside the safehouse walls.
 func is_inside(p: Vector2) -> bool:
-	return safehouse_rect.grow(-wall_thickness * 0.5).has_point(p)
+	return safehouse.has_point(p)
 
 
-## Nearest barricade (opening) to [param p].
+## Shelter whose walls contain [param p], or null when outdoors.
+func shelter_at(p: Vector2) -> Shelter:
+	for sh in shelters:
+		if sh.has_point(p):
+			return sh
+	return null
+
+
+## Shelter that owns opening [param b] (null if none).
+func shelter_of(b: Barricade) -> Shelter:
+	for sh in shelters:
+		if sh.owns(b):
+			return sh
+	return null
+
+
+## Every opening of every shelter.
+func all_barricades() -> Array[Barricade]:
+	var out: Array[Barricade] = []
+	for sh in shelters:
+		out.append_array(sh.barricades)
+	return out
+
+
+## Nearest safehouse opening to [param p].
 func nearest_barricade(p: Vector2) -> Barricade:
-	var best: Barricade = null
-	var best_d := INF
-	for b in barricades:
-		var d := p.distance_squared_to(b.center())
-		if d < best_d:
-			best_d = d
-			best = b
-	return best
+	return safehouse.nearest_barricade(p)
 
 
 ## Next plane point to walk toward when going from [param from] to
-## [param to]. Routes through the nearest opening when crossing the
-## safehouse wall; [param via] forces a specific opening.
+## [param to]. Leaving a shelter goes out through its nearest opening;
+## entering one goes in through its nearest opening. [param via] forces a
+## specific opening of the shelter being left or entered.
 func next_waypoint(from: Vector2, to: Vector2, via: Barricade = null) -> Vector2:
-	var in_from := is_inside(from)
-	var in_to := is_inside(to)
-	if in_from == in_to:
+	var sf := shelter_at(from)
+	var st := shelter_at(to)
+	if sf == null:
+		# Standing in (or just outside) a wall gap of a shelter we are not
+		# going into: step clear of it first, or the wall's end snags us.
+		for sh in shelters:
+			if sh != st and sh.rect.grow(0.6).has_point(from):
+				var gap := sh.nearest_barricade(from)
+				if from.distance_to(gap.center()) < 1.6 and from.distance_to(gap.outer_point()) > 0.3:
+					return gap.outer_point()
+	if sf == st:
 		return to
-	var b := via if via != null else nearest_barricade(from)
-	var entry := b.inner_point() if in_from else b.outer_point()
-	var exit := b.outer_point() if in_from else b.inner_point()
+	var leaving := sf != null
+	var sh := sf if leaving else st
+	var b := via if sh.owns(via) else sh.nearest_barricade(from)
+	var entry := b.inner_point() if leaving else b.outer_point()
+	var exit := b.outer_point() if leaving else b.inner_point()
 	# Lined up with the gap: walk straight through. Otherwise line up first.
 	var rel := from - b.center()
 	var lateral := absf(rel.dot(b.normal.orthogonal()))
 	var half := (b.rect.size.x if absf(b.normal.y) > 0.5 else b.rect.size.y) * 0.5
-	if lateral <= half - 0.25:
+	if lateral <= half - 0.25 and absf(rel.dot(b.normal)) < 2.5:
+		# Once through (on the far side of the opening) head for the target.
+		var past := rel.dot(b.normal)
+		if (leaving and past > 0.6) or (not leaving and past < -0.6):
+			return to
 		return exit
 	return entry
+
+
+## True when the straight walk [param from]→[param to] passes through
+## [param r] (sampled every half metre).
+static func segment_hits_rect(from: Vector2, to: Vector2, r: Rect2) -> bool:
+	var n := maxi(int(from.distance_to(to) / 0.5), 1)
+	for k in n + 1:
+		if r.has_point(from.lerp(to, float(k) / n)):
+			return true
+	return false
+
+
+## Walking around solid blocks: when the straight line from [param from] to
+## [param to] would hit a building or a shelter's walls, returns the corner
+## of that block to head for first; otherwise [param to]. Shelters that
+## contain either end are skipped (their openings are handled by
+## [method next_waypoint]).
+func detour(from: Vector2, to: Vector2) -> Vector2:
+	var blocks: Array[Rect2] = building_rects.duplicate()
+	for sh in shelters:
+		if not sh.rect.grow(0.6).has_point(from) and not sh.rect.grow(0.6).has_point(to):
+			blocks.append(sh.rect)
+	var best_hit := INF
+	var hit_rect := Rect2()
+	for r in blocks:
+		var g := r.grow(0.5)
+		if g.has_point(from):
+			continue
+		if segment_hits_rect(from, to, g):
+			var d := from.distance_to(g.get_center())
+			if d < best_hit:
+				best_hit = d
+				hit_rect = g
+	if best_hit == INF:
+		return to
+	var big := hit_rect.grow(0.9)
+	var corners := [big.position, Vector2(big.end.x, big.position.y), big.end, Vector2(big.position.x, big.end.y)]
+	var best := to
+	var best_cost := INF
+	for c: Vector2 in corners:
+		# Skip the corner we are standing on (else we would aim at ourselves).
+		if from.distance_to(c) < 0.6 or segment_hits_rect(from, c, hit_rect):
+			continue
+		var cost := from.distance_to(c) + c.distance_to(to)
+		# A corner that still has the block between it and the target is a
+		# dead end unless nothing better exists.
+		if segment_hits_rect(c, to, hit_rect):
+			cost += 1000.0
+		if cost < best_cost:
+			best_cost = cost
+			best = c
+	return best
 
 
 ## A random open plane point at least [param min_dist] from the safehouse.
@@ -630,10 +802,11 @@ func random_edge_point(rng: RandomNumberGenerator, side: int = -1) -> Vector2:
 	return Vector2(1, 1)
 
 
-## True when [param p] is inside (or right next to) a building or the safehouse.
+## True when [param p] is inside (or right next to) a building or a shelter.
 func is_blocked(p: Vector2) -> bool:
-	if safehouse_rect.grow(1.0).has_point(p):
-		return true
+	for sh in shelters:
+		if sh.rect.grow(1.0).has_point(p):
+			return true
 	for r in building_rects:
 		if r.grow(1.0).has_point(p):
 			return true

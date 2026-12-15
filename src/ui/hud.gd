@@ -154,6 +154,10 @@ func _icon(kind: String, c: Vector2, s: float) -> void:
 			_canvas.draw_rect(Rect2(c - Vector2(h, h), Vector2(s, s)), Color("f4f4f0"))
 			_canvas.draw_rect(Rect2(c - Vector2(h * 0.7, h * 0.22), Vector2(h * 1.4, h * 0.44)), Color("d83030"))
 			_canvas.draw_rect(Rect2(c - Vector2(h * 0.22, h * 0.7), Vector2(h * 0.44, h * 1.4)), Color("d83030"))
+		"antidote":
+			_canvas.draw_rect(Rect2(c - Vector2(h * 0.45, h * 0.6), Vector2(h * 0.9, h * 1.6)), Color("8ad040"))
+			_canvas.draw_rect(Rect2(c - Vector2(h * 0.3, h), Vector2(h * 0.6, h * 0.4)), Color("e8e8e0"))
+			_canvas.draw_rect(Rect2(c - Vector2(h * 0.45, h * 0.05), Vector2(h * 0.9, h * 0.3)), Color("f4f4f0"))
 		"planks":
 			for k in 3:
 				var y := c.y - h * 0.8 + k * h * 0.6
@@ -274,29 +278,37 @@ func _draw_team() -> float:
 		if s.stats.is_downed:
 			var blink := 0.6 + 0.4 * sin(_time * 8.0)
 			_text(r.position + Vector2(46, 19), "쓰러짐!", 14, Color(1, 0.4, 0.4, blink), 180, HORIZONTAL_ALIGNMENT_RIGHT)
-		else:
+		elif not s.stats.infected and s.loadout.body == "":
 			_text(r.position + Vector2(46, 19), s.profession.display_name() + (" · BOT" if s.is_bot else ""), 12,
 				Color(1, 1, 1, 0.6), 180, HORIZONTAL_ALIGNMENT_RIGHT)
 		var hp := s.stats.hp / s.stats.max_hp
 		_bar(Rect2(r.position + Vector2(46, 26), Vector2(180, 9)), hp,
 			Color("d84a4a") if hp > 0.3 else Color(1, 0.25 + 0.2 * sin(_time * 10.0), 0.25), "hp%d" % s.index)
 		_bar(Rect2(r.position + Vector2(46, 38), Vector2(180, 5)), s.stats.hunger / s.stats.max_hunger, Color("e0a040"))
+		var tags: Array[String] = []
+		if s.stats.infected:
+			tags.append("감염")
+		if s.loadout.body != "":
+			tags.append(s.loadout.display_name("body"))
+		if not tags.is_empty() and not s.stats.is_downed:
+			var tc := Color("a8e040") if s.stats.infected else Color(1, 1, 1, 0.7)
+			_text(r.position + Vector2(46, 19), " · ".join(tags), 12, tc, 180, HORIZONTAL_ALIGNMENT_RIGHT)
 		y += 56
 	return y
 
 
 func _draw_bottom_bar(vs: Vector2) -> void:
 	var st := game.stash
-	var r := Rect2(10, vs.y - 92, 560, 82)
+	var r := Rect2(10, vs.y - 92, 600, 82)
 	_panel(r)
 	var x := r.position.x + 22
-	for item: String in ["food", "med", "planks", "ammo", "scrap", "cloth"]:
+	for item: String in TeamStash.ITEMS:
 		_icon(item, Vector2(x, r.position.y + 22), 18)
 		var n := st.count(item)
 		var low: bool = (item == "ammo" and n <= 3) or (item == "food" and n == 0) or (item == "planks" and n == 0)
 		_text(Vector2(x + 14, r.position.y + 29), str(n), 18, Color("ff7a6a") if low else Color.WHITE)
 		_text(Vector2(x - 10, r.position.y + 46), Game.ITEM_NAMES.get(item, item), 11, Color(1, 1, 1, 0.5))
-		x += 70
+		x += 72 if item != "antidote" else 84
 	# Weapon slots.
 	var p := game.player
 	var lo := p.loadout
@@ -314,14 +326,23 @@ func _draw_bottom_bar(vs: Vector2) -> void:
 			label += "  (%d)" % game.stash.count("ammo")
 		_text(sr.position + Vector2(8, 16), label, 13, Color.WHITE if active else Color(1, 1, 1, 0.6))
 		sx += 158
-	_text(Vector2(sx + 4, r.position.y + 70), "F 먹기 · H 약 · Q 핑 · Esc", 12, Color(1, 1, 1, 0.6))
+	if lo.body != "":
+		_text(Vector2(sx + 2, r.position.y + 70), lo.display_name("body"), 13, Color("c8d0a0"))
+		sx += 60
+	_text(Vector2(sx + 4, r.position.y + 70), "F 먹기 · H 약 · R 해독제 · G 밤 계획 · Esc", 12, Color(1, 1, 1, 0.6))
 
 
 func _draw_barricades(vs: Vector2) -> void:
-	var bars := game.world.barricades
-	var r := Rect2(vs.x - 236, 10, 226, 36 + 22 * bars.size())
+	# The openings of the building the player is in (the safehouse otherwise).
+	var sh := game.world.shelter_at(game.player.plane_pos())
+	if sh == null:
+		sh = game.world.safehouse
+	var bars := sh.barricades
+	var r := Rect2(vs.x - 236, 10, 226, 58 + 22 * bars.size())
 	_panel(r)
-	_text(r.position + Vector2(12, 24), "바리케이드", 15, Color("f2d14b"))
+	_text(r.position + Vector2(12, 24), "바리케이드 · " + sh.name, 15, Color("f2d14b"))
+	var plan := "밤 계획(G): " + ("다 같이 내 건물로" if game.team_together else "동료는 행복상가")
+	_text(r.position + Vector2(12, r.size.y - 10), plan, 12, Color(1, 1, 1, 0.6))
 	var by := r.position.y + 48
 	for b in bars:
 		var ratio := b.state.hp / b.state.max_hp()
@@ -395,11 +416,12 @@ func _draw_crosshair() -> void:
 
 func _draw_pause(vs: Vector2) -> void:
 	_canvas.draw_rect(Rect2(Vector2.ZERO, vs), Color(0, 0, 0, 0.6))
-	var r := Rect2(vs.x * 0.5 - 300, vs.y * 0.25, 600, 300)
+	var r := Rect2(vs.x * 0.5 - 300, vs.y * 0.22, 600, 350)
 	_panel(r, Color(0, 0, 0, 0), 0.9)
 	_text(Vector2(r.position.x, r.position.y + 56), "일시정지", 36, Color.WHITE, r.size.x, HORIZONTAL_ALIGNMENT_CENTER)
 	var rows := [["WASD", "이동"], ["클릭", "공격 (마우스로 조준)"], ["E", "길게: 뒤지기 · 판자 막기 · 살리기 · 제작"],
-		["1 / 2", "근접 무기 / 총"], ["F / H", "먹기 / 약"], ["Q", "동료 부르기(핑)"], ["Tab", "작업대 제작법 바꾸기"], ["Esc", "계속하기"]]
+		["1 / 2", "근접 무기 / 총"], ["F / H / R", "먹기 / 약 / 해독제"], ["Q", "동료 부르기(핑)"],
+		["G", "밤 계획: 동료들이 내 건물로 모일지, 행복상가에 있을지"], ["Tab", "작업대 제작법 바꾸기"], ["Esc", "계속하기"]]
 	for k in rows.size():
 		var y := r.position.y + 100 + k * 25
 		var w := _key(Vector2(r.position.x + 90, y), rows[k][0], 13)
