@@ -16,6 +16,9 @@ extends Node3D
 ## [br]`--zoom=X`   camera distance multiplier (close-up screenshots)
 ## [br]`--night-in=KIND`  the (autoplay) player spends nights in building KIND
 ##   (mart, hospital, police, fire); with the night plan "together" the bots follow
+## [br]`--team=N`   team size 1-4 (1 = 솔로, no bots); skips the team screen
+## [br]`--give=ID,ID`  the player starts holding these weapons (+20 of their ammo)
+## [br]`--throw-test`  the player throws a decoy and a molotov at dusk (checks)
 ## [br]`--class=ID`  play as profession ID (nurse, courier, carpenter, reservist)
 ##   and skip the profession screen; demo runs default to nurse
 
@@ -24,13 +27,23 @@ signal ended_run(won: bool)
 const VEST_COLORS := [Color("d9443c"), Color("3d7bd9"), Color("e6c23a"), Color("43b05c")]
 const NAMES := ["나", "민준", "서연", "지훈"]
 const CAM_PITCH := 58.0
-const ITEM_NAMES := {"food": "음식", "med": "약", "antidote": "해독제", "planks": "판자", "ammo": "탄약", "scrap": "고철", "cloth": "천"}
+const ITEM_NAMES := {"food": "음식", "med": "약", "antidote": "해독제", "planks": "판자", "ammo": "탄약",
+	"bolts": "화살", "scrap": "고철", "cloth": "천", "parts": "부품", "fuel": "기름", "molotov": "화염병",
+	"decoy": "폭죽 미끼", "adrenaline": "아드레날린"}
 
 var balance: Balance
 var cycle: DayNightCycle
 var stash: TeamStash
 var goals: DayGoals
 var recipes: RecipeBook
+## Difficulty for the team size (zombie counts, toughness). See [TeamScaling].
+var scaling: TeamScaling
+## The team's noise; a full meter brings a horde. See [NoiseMeter].
+var noise: NoiseMeter
+## True while the team-size screen is up (the game is paused).
+var choosing_team := false
+## Hordes drawn by noise this run (run summary).
+var noise_hordes := 0
 ## Nail traps outside the safehouse.
 var traps: Array[Trap] = []
 ## True while the profession screen is up (the game is paused).
@@ -81,6 +94,7 @@ var _ping_marker: MeshInstance3D
 var _night_windows_on := false
 var _shelter_lights: Array[OmniLight3D] = []
 var _gas_toast := 0.0
+var _threw := false
 
 
 func _ready() -> void:
@@ -95,6 +109,8 @@ func _ready() -> void:
 	cycle = DayNightCycle.from_balance(balance)
 	stash = TeamStash.from_balance(balance)
 	recipes = RecipeBook.from_defs(balance.dict("recipes"))
+	noise = NoiseMeter.from_defs(balance.dict("noise"))
+	scaling = TeamScaling.from_defs(balance.dict("team_scaling"), 4)
 	world = World.new()
 	add_child(world)
 	world.build(World.load_map(), balance, rng, font)
@@ -113,6 +129,28 @@ func _ready() -> void:
 		sfx.play_ui("warning", -4.0)
 		alert(str(balance.get_value("alerts.dusk", "해가 진다!"))))
 	cycle.run_won.connect(func() -> void: _end(true))
+	var demo := _autoplay or _args.has("idle") or _args.has("night") or _args.has("shots")
+	if _args.has("team") or _args.has("class") or demo:
+		_set_team(int(_args.get("team", 4)))
+		if _args.has("class") or demo:
+			_apply_professions(str(_args.get("class", "nurse")))
+			_begin_run()
+		else:
+			choosing_profession = true
+			get_tree().paused = true
+	else:
+		choosing_team = true
+		get_tree().paused = true
+
+
+## Starts the clock: night (with --night) or the first day.
+func _begin_run() -> void:
+	if _args.has("give"):
+		for id in str(_args["give"]).split(","):
+			player.loadout.equip(id)
+			var ammo := player.loadout.ammo_of(player.loadout.slot_of(id))
+			if ammo != "":
+				stash.add(ammo, 20)
 	if _args.has("night"):
 		cycle.night_index = clampi(int(_args["night"]), 1, cycle.nights_to_win)
 		for b in world.barricades:
@@ -122,17 +160,42 @@ func _ready() -> void:
 		cycle.skip_phase()
 	else:
 		_start_day()
-		for _i in balance.i("opening_zombies", 0):
+		for _i in scaling.count(balance.i("opening_zombies", 0)):
 			var b := world.barricades[rng.randi_range(0, world.barricades.size() - 1)]
 			_spawn_zombie("normal", b.outer_point() + b.normal * rng.randf_range(4.0, 7.0), true)
-	var demo := _autoplay or _args.has("idle") or _args.has("night") or _args.has("shots")
-	if _args.has("class") or demo:
-		_apply_professions(str(_args.get("class", "nurse")))
-		if not _args.has("night"):
-			alert(str(balance.get_value("alerts.start", "")))
+		alert(str(balance.get_value("alerts.start", "")))
+
+
+## True while a start screen (team size, profession) is up.
+func in_menu() -> bool:
+	return choosing_team or choosing_profession
+
+
+## Called by the team-size screen: [param n] survivors (1 = 솔로, no bots).
+func choose_team(n: int) -> void:
+	if not choosing_team:
+		return
+	choosing_team = false
+	_set_team(n)
+	sfx.play_ui("click")
+	if _args.has("class"):
+		_apply_professions(str(_args["class"]))
+		get_tree().paused = false
+		_begin_run()
 	else:
 		choosing_profession = true
-		get_tree().paused = true
+
+
+## Keeps the first [param n] survivors (the player and n-1 bots) and sets the
+## difficulty for that team size.
+func _set_team(n: int) -> void:
+	n = clampi(n, 1, survivors.size())
+	while survivors.size() > n:
+		var s: Survivor = survivors.pop_back()
+		s.queue_free()
+	scaling = TeamScaling.from_defs(balance.dict("team_scaling"), n)
+	for item in scaling.start_bonus:
+		stash.add(str(item), int(scaling.start_bonus[item]))
 
 
 ## Called by the profession screen: the player takes [param id], the bots the rest.
@@ -144,7 +207,7 @@ func choose_profession(id: String) -> void:
 	get_tree().paused = false
 	sfx.play_ui("click")
 	sfx.play_ui("revive", -4.0)
-	alert(str(balance.get_value("alerts.start", "")))
+	_begin_run()
 
 
 func _apply_professions(first: String) -> void:
@@ -340,7 +403,7 @@ func _process(delta: float) -> void:
 	sfx.set_loop_volume("rain", -10.0 if night else -16.0, delta)
 	sfx.set_loop_volume("drone", -8.0 if night else (-16.0 if cycle.is_dusk() else -80.0), delta)
 	sfx.set_loop_volume("heartbeat", -2.0 if low else -80.0, delta)
-	var calm := cycle.phase == DayNightCycle.Phase.DAY and not cycle.is_dusk() and not choosing_profession
+	var calm := cycle.phase == DayNightCycle.Phase.DAY and not cycle.is_dusk() and not in_menu()
 	sfx.set_loop_volume("music_day", -20.0 if calm and not ended else -80.0, delta * 0.5)
 	sfx.set_loop_volume("music_night", -13.0 if night and not ended else -80.0, delta * 0.5)
 	if ping_time_left > 0.0:
@@ -378,8 +441,8 @@ func run_summary() -> String:
 		crafted += s.stats.items_crafted
 		if s.stats.infected:
 			sick += 1
-	return "RUN t=%.0f phase=%s night=%d ended=%s won=%s downed=%d infected=%d zombies=%d goals=%d crafted=%d traps=%d stash=%s weapons=%s barricades=%s" % [
-		_run_time, DayNightCycle.Phase.keys()[cycle.phase], cycle.night_index, ended, won, downed, sick, zombies.size(),
+	return "RUN team=%d hordes=%d t=%.0f phase=%s night=%d ended=%s won=%s downed=%d infected=%d zombies=%d goals=%d crafted=%d traps=%d stash=%s weapons=%s barricades=%s" % [
+		survivors.size(), noise_hordes, _run_time, DayNightCycle.Phase.keys()[cycle.phase], cycle.night_index, ended, won, downed, sick, zombies.size(),
 		goals.done_count() if goals else 0, crafted, traps.size(), stash.counts, ",".join(weapons), ", ".join(bars)]
 
 
@@ -387,6 +450,14 @@ func _physics_process(delta: float) -> void:
 	if ended:
 		return
 	cycle.advance(delta)
+	noise.tick(delta)
+	if _args.has("throw-test") and cycle.is_dusk() and not _threw:
+		_threw = true
+		var b := world.barricades[0]
+		stash.add("decoy")
+		stash.add("molotov")
+		throw_item(player, "decoy", b.outer_point() + b.normal * 9.0)
+		throw_item(player, "molotov", b.outer_point() + b.normal * 3.0)
 	ping_time_left = maxf(ping_time_left - delta, 0.0)
 	_gas_toast = maxf(_gas_toast - delta, 0.0)
 	if cycle.phase == DayNightCycle.Phase.NIGHT and _wave:
@@ -406,7 +477,7 @@ func _physics_process(delta: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if choosing_profession:
+	if in_menu():
 		return
 	if event.is_action_pressed("pause") and not ended:
 		get_tree().paused = not get_tree().paused
@@ -483,6 +554,7 @@ func _on_phase_changed(phase: DayNightCycle.Phase, night_index: int) -> void:
 	if phase == DayNightCycle.Phase.NIGHT:
 		var nights: Array = balance.get_value("nights", [])
 		var counts: Dictionary = nights[mini(night_index - 1, nights.size() - 1)] if not nights.is_empty() else {}
+		counts = scaling.counts(counts)
 		_wave = WavePlan.build(counts, cycle.night_seconds, balance.f("night_spawn_fraction", 0.75))
 		_night_elapsed = 0.0
 		_group_side.clear()
@@ -519,7 +591,15 @@ func _start_day() -> void:
 func _start_goals() -> void:
 	var days: Array = balance.get_value("day_goals", [])
 	var defs: Array = days[mini(cycle.night_index - 1, days.size() - 1)] if not days.is_empty() else []
-	goals = DayGoals.from_defs(defs)
+	var scaled: Array = []
+	for d in defs:
+		var goal: Dictionary = (d as Dictionary).duplicate(true)
+		if goal.get("kind", "") == "kill":
+			var before := int(goal.get("count", 1))
+			goal["count"] = scaling.kill_goal(before)
+			goal["text"] = str(goal.get("text", "")).replace(str(before), str(goal["count"]))
+		scaled.append(goal)
+	goals = DayGoals.from_defs(scaled)
 	goals.goal_completed.connect(_on_goal_completed)
 
 
@@ -652,6 +732,11 @@ func craft_blocker(s: Survivor, id: String) -> String:
 		return "함정 놓을 자리 없음"
 	var wid := str(r.get("weapon", ""))
 	if wid != "":
+		if not s.is_bot or s == player:
+			# The player chose it: it goes in their hands whatever its tier.
+			if s.loadout.in_slot(s.loadout.slot_of(wid)) == wid:
+				return "이미 들고 있음"
+			return ""
 		var anyone := false
 		for o in survivors:
 			anyone = anyone or o.loadout.would_upgrade(wid)
@@ -675,14 +760,26 @@ func on_crafted(s: Survivor, id: String) -> void:
 	fx.splinters(World.to3(world.workbench_pos, 1.0), 4)
 	if r.get("trap", false):
 		var b := trap_slot()
+		var kind := str(r["trap"]) if r["trap"] is String else "nail"
+		var before := 0
+		for o in traps:
+			if o.barricade == b:
+				before += 1
 		var t := Trap.new()
 		add_child(t)
-		t.setup(self, b.outer_point() + b.normal * balance.f("traps.distance", 1.6), b)
+		var along := b.normal.orthogonal() * (1.1 if before % 2 == 1 else 0.0)
+		t.setup(self, b.outer_point() + b.normal * (balance.f("traps.distance", 1.6) + before * 1.2) + along, b, kind)
 		traps.append(t)
-		toast("%s: 못 함정을 %s 앞에 깔았다" % [s.display_name, b.label])
+		toast("%s: %s을(를) %s 앞에 깔았다" % [s.display_name, recipes.display_name(id), b.label])
 		return
-	if str(r.get("weapon", "")) != "":
-		_offer_weapon(s, str(r["weapon"]))
+	var wid := str(r.get("weapon", ""))
+	if wid != "":
+		if s == player and not (_autoplay and s.is_bot):
+			s.loadout.equip(wid)
+			sfx.play_ui("pickup", 2.0)
+			toast("%s: %s을(를) 만들어 들었다" % [s.display_name, item_name(wid)])
+		else:
+			_offer_weapon(s, wid)
 		return
 	var parts: Array[String] = []
 	for item in made:
@@ -741,7 +838,7 @@ func _drop_crate() -> void:
 	crate.setup_crate(data)
 	add_child(crate)
 	crate.position = World.to3(p)
-	for k in int(data.get("guard_zombies", 4)):
+	for k in scaling.count(int(data.get("guard_zombies", 4))):
 		_spawn_zombie("normal", p + Vector2.from_angle(rng.randf() * TAU) * rng.randf_range(1.5, 4.0), false)
 	sfx.play_ui("warning", -2.0)
 	alert(str(balance.get_value("alerts.supply", "보급품 투하")))
@@ -764,12 +861,12 @@ func _spawn_wave_zombie(type: String) -> void:
 
 func _spawn_day_zombies() -> void:
 	var counts: Array = balance.get_value("day_zombies", [6])
-	var n := int(counts[mini(cycle.night_index - 1, counts.size() - 1)])
+	var n := scaling.count(int(counts[mini(cycle.night_index - 1, counts.size() - 1)]))
 	var specials: Array = balance.get_value("day_specials", [])
 	if not specials.is_empty():
 		var today: Dictionary = specials[mini(cycle.night_index - 1, specials.size() - 1)]
 		for type in today:
-			for _i in int(today[type]):
+			for _i in scaling.count(int(today[type])):
 				_spawn_zombie(str(type), world.random_open_point(rng, 15.0), false)
 	# Zombies lurking inside the enterable buildings, dressed for the place.
 	var lurk: Array = balance.get_value("loot.building_zombies", [0, 0])
@@ -781,7 +878,8 @@ func _spawn_day_zombies() -> void:
 			occupied = occupied or sh.has_point(s.plane_pos())
 		if occupied:
 			continue
-		for _i in rng.randi_range(int(lurk[0]), int(lurk[1])):
+		var lurkers := rng.randi_range(int(lurk[0]), int(lurk[1]))
+		for _i in (scaling.count(lurkers) if lurkers > 0 else 0):
 			var r := sh.rect.grow(-1.2)
 			var p := Vector2(rng.randf_range(r.position.x, r.end.x), rng.randf_range(r.position.y, r.end.y))
 			_spawn_zombie("normal", p, false, sh.zombie_outfit).lurk_in = sh
@@ -801,6 +899,9 @@ func _spawn_day_zombies() -> void:
 func _spawn_zombie(type: String, pos: Vector2, aggressive: bool, outfit: String = "") -> Zombie:
 	var z := Zombie.new()
 	z.setup(self, type, outfit)
+	z.max_hp *= scaling.hp_mul
+	z.hp = z.max_hp
+	z.damage *= scaling.damage_mul
 	z.position = World.to3(pos)
 	z.aggressive = aggressive
 	z.died.connect(_on_zombie_died)
@@ -828,9 +929,13 @@ func _on_survivor_down(s: Survivor) -> void:
 	sfx.play("down", s.global_position, 2.0)
 	if s == player:
 		fx.shake(0.5)
+	if stash.take("adrenaline"):
+		s.self_revive_in = balance.f("survivor.adrenaline_seconds", 3.0)
+		toast("%s 쓰러짐! 아드레날린 주사를 놓는다..." % s.display_name)
+		return
 	toast("%s 쓰러짐! 가까이 가서 E 길게 눌러 살려라" % s.display_name)
 	for o in survivors:
-		if not o.stats.is_downed:
+		if not o.stats.is_downed or o.self_revive_in > 0.0:
 			return
 	_end(false)
 
@@ -857,22 +962,69 @@ func on_scream(z: Zombie) -> void:
 	for o in zombies:
 		if o != z and o.plane_pos().distance_to(z.plane_pos()) <= r:
 			o.alert(z.target)
-	for _i in int(balance.dict("zombies.screamer").get("scream_spawn", 2)):
+	for _i in scaling.count(int(balance.dict("zombies.screamer").get("scream_spawn", 2))):
 		_spawn_zombie("normal", world.random_edge_point(rng), true).alert(z.target)
 	toast("비명 좀비가 소리를 질렀다! 좀비가 몰려온다")
 
 
-## A gunshot at plane point [param pos]: zombies within earshot come.
-func make_noise(pos: Vector2) -> void:
-	var shooter: Survivor = null
-	for s in survivors:
-		if s.plane_pos().distance_to(pos) < 0.1:
-			shooter = s
-	if shooter == null:
+## A noise at plane point [param pos] (gunshot, chainsaw, firework):
+## wandering zombies within [param radius] hunt [param source] (when given),
+## and [param amount] goes on the noise meter. A full meter brings a horde.
+func make_noise(pos: Vector2, radius: float, amount: float, source: Survivor) -> void:
+	if source:
+		for z in zombies:
+			if z.state == Zombie.State.WANDER and z.plane_pos().distance_to(pos) <= radius:
+				z.alert(source)
+	if noise.add(amount):
+		_noise_horde(pos, source)
+
+
+## A horde that heard the noise at [param pos] comes in from the nearest edge.
+func _noise_horde(pos: Vector2, source: Survivor) -> void:
+	var data := balance.dict("noise")
+	var n := float(data.get("horde_size", 6))
+	if cycle.phase == DayNightCycle.Phase.NIGHT:
+		n *= float(data.get("night_horde_mul", 0.5))
+	var count := scaling.count(roundi(n))
+	var dists := [pos.y, world.size.y - pos.y, pos.x, world.size.x - pos.x]
+	var side := 0
+	for k in 4:
+		if dists[k] < dists[side]:
+			side = k
+	noise_hordes += 1
+	for k in count:
+		var type := "runner" if rng.randf() < float(data.get("horde_runner_ratio", 0.0)) else "normal"
+		var z := _spawn_zombie(type, world.random_edge_point(rng, side), true)
+		if source:
+			z.alert(source)
+	sfx.play("horde", World.to3(pos.lerp(world.size * 0.5, 0.3)), 6.0, 0.05)
+	sfx.play_ui("warning", -4.0)
+	alert(str(balance.get_value("alerts.noise", "소음을 듣고 좀비가 몰려온다!")))
+
+
+## [param s] throws a [param kind] (molotov, decoy) at plane point [param at]
+## if the stash has one. Returns true when thrown.
+func throw_item(s: Survivor, kind: String, at: Vector2) -> bool:
+	if s.stats.is_downed or not stash.take(kind):
+		return false
+	var me := s.plane_pos()
+	var reach := balance.f("throwables.range", 11.0)
+	var to := me + (at - me).limit_length(reach)
+	var t := Throwable.new()
+	add_child(t)
+	t.setup(self, kind, me + s.aim_dir * 0.4, to)
+	sfx.play("swing", s.global_position, -2.0, 0.1)
+	return true
+
+
+## [param s] is standing in fire this frame.
+func on_burned(s: Survivor) -> void:
+	if s != player:
 		return
-	for z in zombies:
-		if z.state == Zombie.State.WANDER and z.plane_pos().distance_to(pos) <= z.sight * 1.6:
-			z.alert(shooter)
+	_hurt_flash = maxf(_hurt_flash, 0.35)
+	if _gas_toast <= 0.0:
+		_gas_toast = 4.0
+		toast("앗 뜨거! 불에서 나와라")
 
 
 ## Sets a ping (Q) at plane point [param pos] that bots walk to for a while.

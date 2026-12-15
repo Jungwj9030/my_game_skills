@@ -190,6 +190,30 @@ func splinters(pos: Vector3, count: int) -> void:
 		_emit(pos, Vector3(cos(a) * 2.5, _rng.randf_range(1.0, 3.5), sin(a) * 2.5), _rng.randf_range(0.5, 0.9), Color("a0703c"))
 
 
+## A lick of flame rising from [param pos] with velocity [param vel].
+func flame(pos: Vector3, vel: Vector3) -> void:
+	for k in 3:
+		var j := Vector3(_rng.randf_range(-0.6, 0.6), _rng.randf_range(0.0, 0.8), _rng.randf_range(-0.6, 0.6))
+		var col := Color("ffb040") if k == 0 else (Color("ff6a20") if k == 1 else Color("3a3430"))
+		_emit(pos, vel + j, _rng.randf_range(0.3, 0.6), col)
+
+
+## A spray of fire along plane [param dir] from [param pos] (화염방사기).
+func flame_jet(pos: Vector3, dir: Vector3, reach: float) -> void:
+	for k in 5:
+		var d := dir.rotated(Vector3.UP, _rng.randf_range(-0.35, 0.35)) * reach * _rng.randf_range(1.2, 2.2)
+		_emit(pos, d + Vector3(0, _rng.randf_range(0.2, 1.2), 0), _rng.randf_range(0.3, 0.5),
+			Color("ffb040") if k % 2 == 0 else Color("ff5a1a"))
+
+
+## Firework sparks (폭죽 미끼).
+func sparks(pos: Vector3) -> void:
+	for k in 10:
+		var a := _rng.randf() * TAU
+		var col := [Color("ff5050"), Color("ffe060"), Color("60c0ff")][k % 3] as Color
+		_emit(pos, Vector3(cos(a) * 2.0, _rng.randf_range(2.0, 5.0), sin(a) * 2.0), _rng.randf_range(0.4, 0.8), col)
+
+
 ## Green sparkles rising around a healed survivor at [param pos].
 func heal_glow(pos: Vector3) -> void:
 	for k in 12:

@@ -3,7 +3,8 @@ extends RefCounted
 ## Turns keyboard and mouse input into survivor intent.
 ##
 ## WASD move · mouse aim · left click attack · hold E interact ·
-## 1/2 weapon · F eat · H med · R antidote · Q ping · Tab next workbench recipe.
+## 1/2 weapon · F eat · H med · R antidote · Q ping · Tab/C next and X previous
+## workbench recipe · T throw a 폭죽 미끼 · V throw a 화염병 (at the mouse).
 
 
 ## Called by [Survivor] every physics frame.
@@ -29,10 +30,19 @@ func update(s: Survivor, _delta: float) -> void:
 			s.game.toast("감염되지 않았다")
 		elif not s.use_antidote():
 			s.game.toast("해독제가 없다! 병원·약국을 뒤지거나 간호사에게 가라")
+	var step := 0
 	if Input.is_action_just_pressed("craft_next"):
+		step = -1 if Input.is_key_pressed(KEY_SHIFT) else 1
+	if Input.is_action_just_pressed("craft_prev"):
+		step = -1
+	if step != 0:
 		var order := s.game.recipes.order
 		if not order.is_empty():
-			s.craft_choice = order[(order.find(s.craft_choice) + 1) % order.size()]
+			s.craft_choice = order[posmod(order.find(s.craft_choice) + step, order.size())]
 			s.game.sfx.play_ui("click")
+	for kind in ["decoy", "molotov"]:
+		if Input.is_action_just_pressed("throw_" + kind) and not s.game.ended:
+			if not s.game.throw_item(s, kind, mouse):
+				s.game.toast("%s이(가) 없다! 작업대에서 만들자" % Game.ITEM_NAMES[kind])
 	if Input.is_action_just_pressed("ping"):
 		s.game.set_ping(mouse)

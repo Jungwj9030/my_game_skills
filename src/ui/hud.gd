@@ -57,7 +57,7 @@ func show_results(_won: bool) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if game == null or not game.choosing_profession:
+	if game == null or not game.in_menu():
 		return
 	var pick := -1
 	if event is InputEventKey and event.pressed and not event.echo:
@@ -68,8 +68,14 @@ func _unhandled_input(event: InputEvent) -> void:
 		for i in _card_rects.size():
 			if _card_rects[i].has_point((event as InputEventMouseButton).position):
 				pick = i
-	if pick >= 0 and pick < Profession.IDS.size():
-		get_viewport().set_input_as_handled()
+	if pick < 0:
+		return
+	get_viewport().set_input_as_handled()
+	if game.choosing_team:
+		if pick < 4:
+			_card_rects.clear()
+			game.choose_team(pick + 1)
+	elif pick < Profession.IDS.size():
 		game.choose_profession(Profession.IDS[pick])
 
 
@@ -82,7 +88,7 @@ func _process(delta: float) -> void:
 		m["t"] = float(m["t"]) - delta
 	_messages = _messages.filter(func(m: Dictionary) -> bool: return float(m["t"]) > 0.0)
 	# The crosshair replaces the OS cursor while playing.
-	var aiming := game != null and not game.choosing_profession and not _paused and not _results \
+	var aiming := game != null and not game.in_menu() and not _paused and not _results \
 			and DisplayServer.get_name() != "headless"
 	var want := Input.MOUSE_MODE_HIDDEN if aiming else Input.MOUSE_MODE_VISIBLE
 	if Input.mouse_mode != want:
@@ -176,6 +182,33 @@ func _icon(kind: String, c: Vector2, s: float) -> void:
 		"cloth":
 			_canvas.draw_rect(Rect2(c - Vector2(h, h * 0.8), Vector2(s, h * 1.6)), Color("8fc0e0"))
 			_canvas.draw_line(c + Vector2(-h, h * 0.2), c + Vector2(h, -h * 0.4), Color("5a8ab0"), 2.0)
+		"bolts":
+			for k in 3:
+				var x := c.x - h * 0.6 + k * h * 0.6
+				_canvas.draw_line(Vector2(x, c.y + h), Vector2(x, c.y - h * 0.6), Color("c8a070"), 2.0)
+				_canvas.draw_colored_polygon(PackedVector2Array([Vector2(x - h * 0.2, c.y - h * 0.5),
+					Vector2(x + h * 0.2, c.y - h * 0.5), Vector2(x, c.y - h)]), Color("c0c4c8"))
+		"parts":
+			_canvas.draw_circle(c, h * 0.8, Color("b8a070"))
+			for k in 8:
+				var d := Vector2.from_angle(k * TAU / 8.0)
+				_canvas.draw_line(c + d * h * 0.6, c + d * h * 1.05, Color("b8a070"), 3.0)
+			_canvas.draw_circle(c, h * 0.3, Color(0.1, 0.1, 0.12))
+		"fuel":
+			_canvas.draw_rect(Rect2(c - Vector2(h * 0.75, h * 0.6), Vector2(h * 1.5, h * 1.6)), Color("c83a2a"))
+			_canvas.draw_rect(Rect2(c + Vector2(h * 0.15, -h), Vector2(h * 0.4, h * 0.45)), Color("e8c040"))
+		"molotov":
+			_canvas.draw_rect(Rect2(c - Vector2(h * 0.45, h * 0.3), Vector2(h * 0.9, h * 1.3)), Color("6a9a4a"))
+			_canvas.draw_rect(Rect2(c - Vector2(h * 0.2, h * 0.8), Vector2(h * 0.4, h * 0.55)), Color("6a9a4a"))
+			_canvas.draw_circle(c - Vector2(0, h * 0.95), h * 0.3, Color("ffb040"))
+		"decoy":
+			_canvas.draw_rect(Rect2(c - Vector2(h * 0.35, h * 0.7), Vector2(h * 0.7, h * 1.6)), Color("d83a2a"))
+			_canvas.draw_line(c - Vector2(0, h * 0.7), c + Vector2(h * 0.4, -h * 1.1), Color("e8e0c0"), 2.0)
+			_canvas.draw_circle(c + Vector2(h * 0.45, -h * 1.1), h * 0.18, Color("ffe060"))
+		"adrenaline":
+			_canvas.draw_line(c + Vector2(-h, h), c + Vector2(h * 0.6, -h * 0.6), Color("e8e8e0"), h * 0.6)
+			_canvas.draw_line(c + Vector2(-h * 0.5, h * 0.5), c + Vector2(h * 0.3, -h * 0.3), Color("e04a8a"), h * 0.35)
+			_canvas.draw_line(c + Vector2(h * 0.6, -h * 0.6), c + Vector2(h, -h), Color("c0c4c8"), 1.5)
 		"nurse":
 			_canvas.draw_circle(c, h, Color("f4f4f0"))
 			_canvas.draw_rect(Rect2(c - Vector2(h * 0.6, h * 0.2), Vector2(h * 1.2, h * 0.4)), Color("d83030"))
@@ -234,7 +267,9 @@ func _draw_hud() -> void:
 		_draw_pause(vs)
 	if _results:
 		_draw_results(vs)
-	if game.choosing_profession:
+	if game.choosing_team:
+		_draw_team_select(vs)
+	elif game.choosing_profession:
 		_draw_profession_select(vs)
 
 
@@ -299,16 +334,19 @@ func _draw_team() -> float:
 
 func _draw_bottom_bar(vs: Vector2) -> void:
 	var st := game.stash
-	var r := Rect2(10, vs.y - 92, 600, 82)
+	var step := 60.0
+	var r := Rect2(10, vs.y - 92, 30 + step * TeamStash.ITEMS.size(), 82)
 	_panel(r)
 	var x := r.position.x + 22
 	for item: String in TeamStash.ITEMS:
-		_icon(item, Vector2(x, r.position.y + 22), 18)
 		var n := st.count(item)
+		var faded := n == 0 and item in ["bolts", "parts", "fuel", "molotov", "decoy", "adrenaline", "antidote"]
+		_icon(item, Vector2(x, r.position.y + 22), 18)
 		var low: bool = (item == "ammo" and n <= 3) or (item == "food" and n == 0) or (item == "planks" and n == 0)
-		_text(Vector2(x + 14, r.position.y + 29), str(n), 18, Color("ff7a6a") if low else Color.WHITE)
-		_text(Vector2(x - 10, r.position.y + 46), Game.ITEM_NAMES.get(item, item), 11, Color(1, 1, 1, 0.5))
-		x += 72 if item != "antidote" else 84
+		_text(Vector2(x + 14, r.position.y + 29), str(n), 18,
+			Color("ff7a6a") if low else (Color(1, 1, 1, 0.45) if faded else Color.WHITE))
+		_text(Vector2(x - 12, r.position.y + 46), Game.ITEM_NAMES.get(item, item), 10, Color(1, 1, 1, 0.5), step - 2)
+		x += step
 	# Weapon slots.
 	var p := game.player
 	var lo := p.loadout
@@ -316,20 +354,29 @@ func _draw_bottom_bar(vs: Vector2) -> void:
 	var sx := r.position.x + 14
 	for sl in slots:
 		var active: bool = p.weapon == sl[0]
-		var sr := Rect2(sx, r.position.y + 54, 150, 22)
+		var sr := Rect2(sx, r.position.y + 54, 176, 22)
 		var sb := StyleBoxFlat.new()
 		sb.bg_color = Color(0.95, 0.8, 0.3, 0.28) if active else Color(1, 1, 1, 0.06)
 		sb.set_corner_radius_all(5)
 		_canvas.draw_style_box(sb, sr)
 		var label: String = "%s %s" % [sl[1], lo.display_name(sl[0])]
-		if sl[0] == "gun":
-			label += "  (%d)" % game.stash.count("ammo")
-		_text(sr.position + Vector2(8, 16), label, 13, Color.WHITE if active else Color(1, 1, 1, 0.6))
-		sx += 158
+		var ammo := lo.ammo_of(sl[0])
+		if ammo != "":
+			label += "  (%s %d)" % [Game.ITEM_NAMES.get(ammo, ammo), game.stash.count(ammo)]
+		_text(sr.position + Vector2(8, 16), label, 13, Color.WHITE if active else Color(1, 1, 1, 0.6), 168)
+		sx += 184
 	if lo.body != "":
 		_text(Vector2(sx + 2, r.position.y + 70), lo.display_name("body"), 13, Color("c8d0a0"))
-		sx += 60
-	_text(Vector2(sx + 4, r.position.y + 70), "F 먹기 · H 약 · R 해독제 · G 밤 계획 · Esc", 12, Color(1, 1, 1, 0.6))
+		sx += 70
+	_text(Vector2(sx + 4, r.position.y + 70), "F 먹기 · H 약 · R 해독제 · T 폭죽 · V 화염병 · G 밤 계획 · Esc", 12, Color(1, 1, 1, 0.6))
+	# Noise meter: fills with gunfire; full brings a horde.
+	var ratio := game.noise.ratio()
+	var nr := Rect2(r.position.x + 58, r.position.y - 20, 220, 10)
+	_text(Vector2(r.position.x + 4, r.position.y - 10), "소음", 13, Color(1, 1, 1, 0.75) if ratio < 0.7 else Color("ff8a6a"))
+	var ncol := Color("8fd07a").lerp(Color("ff5a3a"), ratio)
+	if ratio > 0.8:
+		ncol = ncol.lerp(Color.WHITE, 0.3 + 0.3 * sin(_time * 12.0))
+	_bar(nr, ratio, ncol)
 
 
 func _draw_barricades(vs: Vector2) -> void:
@@ -357,7 +404,7 @@ func _draw_barricades(vs: Vector2) -> void:
 
 func _draw_prompt(vs: Vector2) -> void:
 	var p := game.player
-	if game.ended or game.choosing_profession:
+	if game.ended or game.in_menu():
 		return
 	if p.stats.is_downed:
 		_text(Vector2(0, vs.y * 0.5 + 90), "쓰러졌다! 동료가 살려주기를 기다려라", 20, Color("ff6b6b"), vs.x, HORIZONTAL_ALIGNMENT_CENTER)
@@ -397,7 +444,7 @@ func _draw_messages(vs: Vector2) -> void:
 
 
 func _draw_crosshair() -> void:
-	if game.ended or game.choosing_profession or _paused or game.player.stats.is_downed:
+	if game.ended or game.in_menu() or _paused or game.player.stats.is_downed:
 		return
 	var m := _canvas.get_local_mouse_position()
 	var gun := game.player.weapon == "gun"
@@ -431,7 +478,10 @@ func _draw_pause(vs: Vector2) -> void:
 func _draw_profession_select(vs: Vector2) -> void:
 	_canvas.draw_rect(Rect2(Vector2.ZERO, vs), Color(0, 0, 0, 0.78))
 	_text(Vector2(0, vs.y * 0.18), "누구로 살아남을까?", 34, Color.WHITE, vs.x, HORIZONTAL_ALIGNMENT_CENTER)
-	_text(Vector2(0, vs.y * 0.18 + 36), "나머지 셋은 동료(봇)가 맡는다. 서로 잘하는 일이 다르니 나눠서 하자.", 16,
+	var others := game.survivors.size() - 1
+	var sub := "혼자다. 무엇이든 직접 해야 한다. 내 직업의 장점이 전부다." if others == 0 \
+		else "나머지 %d명은 동료(봇)가 맡는다. 서로 잘하는 일이 다르니 나눠서 하자." % others
+	_text(Vector2(0, vs.y * 0.18 + 36), sub, 16,
 		Color(1, 1, 1, 0.75), vs.x, HORIZONTAL_ALIGNMENT_CENTER)
 	_card_rects.clear()
 	var n := Profession.IDS.size()
@@ -462,18 +512,77 @@ func _draw_profession_select(vs: Vector2) -> void:
 	_text(Vector2(0, y0 + h + 44), "숫자 1~4 또는 클릭으로 고르기", 18, Color(1, 1, 1, 0.8), vs.x, HORIZONTAL_ALIGNMENT_CENTER)
 
 
+## Start screen: how many survivors (1 = 솔로). More people, more zombies.
+func _draw_team_select(vs: Vector2) -> void:
+	_canvas.draw_rect(Rect2(Vector2.ZERO, vs), Color(0, 0, 0, 0.8))
+	_text(Vector2(0, vs.y * 0.16), "몇 명이서 버틸까?", 34, Color.WHITE, vs.x, HORIZONTAL_ALIGNMENT_CENTER)
+	_text(Vector2(0, vs.y * 0.16 + 36), "사람이 많을수록 좀비도 많아지고 단단해진다. 빈자리는 동료 봇이 채운다.", 16,
+		Color(1, 1, 1, 0.75), vs.x, HORIZONTAL_ALIGNMENT_CENTER)
+	_card_rects.clear()
+	var defs := game.balance.dict("team_scaling")
+	var titles := ["혼자 (솔로)", "둘이서", "셋이서", "넷이서"]
+	var notes := [["봇 없이 나 혼자", "쓰러지면 살려줄 사람이 없다"], ["나 + 동료 봇 1명", ""],
+		["나 + 동료 봇 2명", ""], ["나 + 동료 봇 3명", "좀비가 가장 많다"]]
+	var n := 4
+	var w := minf(250.0, (vs.x - 80) / n - 16)
+	var h := 210.0
+	var x0 := vs.x * 0.5 - (w * n + 16 * (n - 1)) * 0.5
+	var y0 := vs.y * 0.16 + 70
+	var mouse := _canvas.get_local_mouse_position()
+	for i in n:
+		var sc := TeamScaling.from_defs(defs, i + 1)
+		var r := Rect2(x0 + i * (w + 16), y0, w, h)
+		_card_rects.append(r)
+		var hover := r.has_point(mouse)
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(0.12, 0.13, 0.16, 0.96) if not hover else Color(0.2, 0.22, 0.28, 0.98)
+		sb.set_corner_radius_all(12)
+		sb.border_color = Color("f2d14b") if hover else Color(1, 1, 1, 0.1)
+		sb.set_border_width_all(2)
+		_canvas.draw_style_box(sb, r)
+		for k in i + 1:
+			var c := r.position + Vector2(w - 26 - k * 22, 34)
+			_canvas.draw_circle(c + Vector2(0, -7), 6, Color(1, 1, 1, 0.8))
+			_canvas.draw_rect(Rect2(c + Vector2(-7, 0), Vector2(14, 14)), Color(1, 1, 1, 0.8))
+		var kw := _key(r.position + Vector2(16, 48), str(i + 1), 16)
+		_text(r.position + Vector2(24 + kw, 48), titles[i], 22, Color("f2d14b"))
+		_text(r.position + Vector2(16, 82), notes[i][0], 14, Color(1, 1, 1, 0.9), w - 28)
+		_text(r.position + Vector2(16, 104), notes[i][1], 14, Color(1, 1, 1, 0.65), w - 28)
+		var y := r.position.y + 136
+		_text(Vector2(r.position.x + 16, y), "좀비 수 ×%.1f" % sc.zombie_mul, 15, Color(1, 0.75, 0.7))
+		_text(Vector2(r.position.x + 16, y + 22), "좀비 체력 ×%.2f · 공격 ×%.2f" % [sc.hp_mul, sc.damage_mul], 14, Color(1, 0.75, 0.7, 0.85))
+		if not sc.start_bonus.is_empty():
+			var parts: Array[String] = []
+			for item in sc.start_bonus:
+				parts.append("%s %d" % [Game.ITEM_NAMES.get(item, item), int(sc.start_bonus[item])])
+			_text(Vector2(r.position.x + 16, y + 44), "시작 보너스: " + ", ".join(parts), 13, Color("9fe08a"), w - 28)
+	_text(Vector2(0, y0 + h + 44), "숫자 1~4 또는 클릭으로 고르기", 18, Color(1, 1, 1, 0.8), vs.x, HORIZONTAL_ALIGNMENT_CENTER)
+
+
 func _draw_workbench(vs: Vector2) -> void:
 	var p := game.player
-	if game.choosing_profession or p.stats.is_downed or game.ended or p.plane_pos().distance_to(game.world.workbench_pos) > 3.2:
+	if game.in_menu() or p.stats.is_downed or game.ended or p.plane_pos().distance_to(game.world.workbench_pos) > 3.2:
 		return
 	var book := game.recipes
-	var w := 340.0
+	var w := 380.0
+	var rows := 12
 	var x := vs.x - w - 14
-	var y := 160.0
-	_panel(Rect2(x, y, w, 40 + 26 * book.order.size()), Color("f2d14b"))
-	_text(Vector2(x + 12, y + 26), "작업대 · Tab/C 고르기 · E 길게 만들기", 15, Color("f2d14b"))
-	var cy := y + 52
-	for id in book.order:
+	var y := 150.0
+	# A window of rows around the selection, with a group header when it changes.
+	var sel_i := maxi(book.order.find(p.craft_choice), 0)
+	var first := clampi(sel_i - rows / 2, 0, maxi(book.order.size() - rows, 0))
+	var shown := book.order.slice(first, first + rows)
+	_panel(Rect2(x, y, w, 114 + 24 * rows + 18 * 4), Color("f2d14b"))
+	_text(Vector2(x + 12, y + 26), "작업대 · Tab/C 다음 · X 이전 · E 길게 만들기", 15, Color("f2d14b"))
+	_text(Vector2(x + 12, y + 26), "%d/%d" % [sel_i + 1, book.order.size()], 13, Color(1, 1, 1, 0.5), w - 24, HORIZONTAL_ALIGNMENT_RIGHT)
+	var cy := y + 50
+	var last_group := ""
+	for id: String in shown:
+		var group := str(book.get_recipe(id).get("group", ""))
+		if group != last_group:
+			last_group = group
+			_text(Vector2(x + 10, cy), "— " + group, 12, Color(0.6, 0.85, 1.0, 0.85))
+			cy += 18
 		var cost := book.cost(id)
 		var parts: Array[String] = []
 		for item in cost:
@@ -482,10 +591,35 @@ func _draw_workbench(vs: Vector2) -> void:
 		var sel := id == p.craft_choice
 		var col := Color(1, 1, 1, 0.95) if ok else Color(1, 1, 1, 0.4)
 		if sel:
-			_canvas.draw_rect(Rect2(x + 4, cy - 19, w - 8, 25), Color(0.95, 0.8, 0.3, 0.25))
+			_canvas.draw_rect(Rect2(x + 4, cy - 17, w - 8, 23), Color(0.95, 0.8, 0.3, 0.25))
 		_text(Vector2(x + 12, cy), ("▶ " if sel else "   ") + book.display_name(id), 15, col)
-		_text(Vector2(x + 12, cy), ", ".join(parts), 14, col, w - 24, HORIZONTAL_ALIGNMENT_RIGHT)
-		cy += 26
+		_text(Vector2(x + 12, cy), ", ".join(parts), 13, col, w - 24, HORIZONTAL_ALIGNMENT_RIGHT)
+		cy += 24
+	# What the selected recipe does.
+	var r := book.get_recipe(p.craft_choice)
+	var lines: Array = [str(r.get("desc", "")), ""]
+	var wid := str(r.get("weapon", ""))
+	if wid != "":
+		lines = _weapon_lines(wid)
+	var why := game.craft_blocker(p, p.craft_choice)
+	_canvas.draw_line(Vector2(x + 10, cy - 8), Vector2(x + w - 10, cy - 8), Color(1, 1, 1, 0.15))
+	_text(Vector2(x + 12, cy + 10), lines[0], 13, Color(1, 1, 1, 0.9), w - 24)
+	_text(Vector2(x + 12, cy + 28), lines[1], 13, Color(1, 1, 1, 0.7), w - 24)
+	if why != "":
+		_text(Vector2(x + 12, cy + 46), why, 13, Color("ff9a8a"), w - 24)
+
+
+## Two-line summary of weapon or armour [param id] for the workbench:
+## name, damage and loudness, then what it is good at.
+func _weapon_lines(id: String) -> Array:
+	var d := game.balance.dict("weapons." + id)
+	if d.is_empty():
+		d = game.balance.dict("armor." + id)
+		return [str(d.get("name", id)) + " (몸에 입는다)", str(d.get("desc", ""))]
+	var noise := float(d.get("noise", 0.0))
+	var loud := "조용함" if noise < 0.5 else ("시끄러움" if noise < 3.0 else "아주 시끄러움")
+	var dmg := int(float(d.get("damage", 0)) * maxi(int(d.get("pellets", 1)), 1))
+	return ["%s · 한 번에 피해 %d · %s" % [d.get("name", id), dmg, loud], str(d.get("desc", ""))]
 
 
 func _draw_goals(at: Vector2) -> void:

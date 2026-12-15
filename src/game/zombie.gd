@@ -66,6 +66,9 @@ var _lunge := 0.0
 var _facing := 0.0
 var _slow_time := 0.0
 var _slow_mul := 1.0
+var _lure_pos := Vector2.ZERO
+var _lure_time := 0.0
+var _burn_fx := 0.0
 
 var _rig: Node3D
 var _body: Humanoid
@@ -316,14 +319,41 @@ func take_hit(amount: float, dir: Vector2) -> bool:
 	if state == State.WANDER:
 		state = State.CHASE
 	if hp <= 0.0:
-		game.fx.corpse(self, World.to3(dir))
-		game.fx.blood(chest, World.to3(dir), 16)
-		game.sfx.play("kill", global_position, 0.0)
-		game.shake_at(global_position, 0.12)
-		died.emit(self)
-		queue_free()
+		_die(dir, chest)
 		return true
 	return false
+
+
+## Fire damage (화염병, 화염방사기): no knockback. Returns true on kill.
+func burn(amount: float) -> bool:
+	if hp <= 0.0:
+		return false
+	hp -= amount
+	_hit_flash = 0.05
+	_burn_fx -= amount
+	if _burn_fx <= 0.0:
+		_burn_fx = 12.0
+		game.fx.flame(global_position + Vector3(0, 1.0 * _scale(), 0), Vector3(0, 2.0, 0))
+	if hp <= 0.0:
+		_die(Vector2.from_angle(game.rng.randf() * TAU), global_position + Vector3(0, 1.1 * _scale(), 0))
+		return true
+	return false
+
+
+## Makes the zombie walk to plane point [param p] for [param seconds] (폭죽
+## 미끼), ignoring survivors that are not right next to it.
+func lure(p: Vector2, seconds: float) -> void:
+	_lure_pos = p
+	_lure_time = maxf(_lure_time, seconds)
+
+
+func _die(dir: Vector2, chest: Vector3) -> void:
+	game.fx.corpse(self, World.to3(dir))
+	game.fx.blood(chest, World.to3(dir), 16)
+	game.sfx.play("kill", global_position, 0.0)
+	game.shake_at(global_position, 0.12)
+	died.emit(self)
+	queue_free()
 
 
 ## Slows movement to [param mul] of normal for [param seconds] (traps).
@@ -348,6 +378,7 @@ func _physics_process(delta: float) -> void:
 	_sidestep = maxf(_sidestep - delta, 0.0)
 	_lunge = maxf(_lunge - delta, 0.0)
 	_slow_time = maxf(_slow_time - delta, 0.0)
+	_lure_time = maxf(_lure_time - delta, 0.0)
 	_wobble += delta * speed * 2.5
 	_groan_cd -= delta
 	if _groan_cd <= 0.0:
@@ -409,14 +440,18 @@ func _physics_process(delta: float) -> void:
 					game.fx.scream_ring(global_position)
 					game.on_scream(self)
 		State.WANDER:
-			if me.distance_to(_wander_to) < 0.8 or _wander_to == Vector2.ZERO:
+			if _lure_time > 0.0:
+				_wander_to = _lure_pos
+				if me.distance_to(_lure_pos) < 1.2:
+					_wander_to = _lure_pos + Vector2.from_angle(game.rng.randf() * TAU) * 1.5
+			elif me.distance_to(_wander_to) < 0.8 or _wander_to == Vector2.ZERO:
 				if lurk_in:
 					var r := lurk_in.rect.grow(-1.0)
 					_wander_to = Vector2(game.rng.randf_range(r.position.x, r.end.x), game.rng.randf_range(r.position.y, r.end.y))
 				else:
 					_wander_to = game.world.random_open_point(game.rng, 0.0)
 			dir = me.direction_to(game.world.next_waypoint(me, _wander_to))
-	var move_speed := speed if state != State.WANDER else speed * 0.5
+	var move_speed := speed if (state != State.WANDER or _lure_time > 0.0) else speed * 0.5
 	if _slow_time > 0.0:
 		move_speed *= _slow_mul
 	if _sidestep > 0.0:
@@ -486,6 +521,16 @@ func _decide() -> void:
 	if target and target.stats.is_downed:
 		target = null
 	var me := plane_pos()
+	if _lure_time > 0.0:
+		# A decoy pulls it away unless a survivor is right in its face.
+		var close := false
+		for s in game.survivors:
+			close = close or (not s.stats.is_downed and me.distance_to(s.plane_pos()) < 2.5)
+		if not close:
+			target = null
+			_via = null
+			state = State.WANDER
+			return
 	var nearest: Survivor = null
 	var best := INF
 	for s in game.survivors:
