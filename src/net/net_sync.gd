@@ -188,6 +188,8 @@ func _slow_state() -> Dictionary:
 			bodies.append([b.body_id, snappedf(b.position.x, 0.01), snappedf(b.position.z, 0.01), b.label, snappedf(b.life, 0.1)])
 	out["bodies"] = bodies
 	out["coop"] = game.coop.net_slow()
+	out["posts"] = game.posts.net_slow()
+	out["warn"] = [game.horde_warn_at.x, game.horde_warn_at.y, game.horde_warn_left] if game.horde_warn_at != Vector2.INF else []
 	for key in ["crate", "event_crate"]:
 		var c: SupplyCrate = game.get(key)
 		if c and is_instance_valid(c):
@@ -292,6 +294,10 @@ func apply_slow(d: Dictionary) -> void:
 	_mirror_stranded(d.get("stranded", []))
 	_mirror_bodies(d.get("bodies", []))
 	game.coop.net_apply_slow(d.get("coop", {}), _by_id)
+	game.posts.net_apply_slow(d.get("posts", {}))
+	var w: Array = d.get("warn", [])
+	game.horde_warn_at = Vector2(float(w[0]), float(w[1])) if w.size() == 3 else Vector2.INF
+	game.horde_warn_left = float(w[2]) if w.size() == 3 else 0.0
 
 
 ## Friend: the searchable zombie bodies the host has (by id); ones gone from

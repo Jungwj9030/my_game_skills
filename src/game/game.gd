@@ -127,6 +127,12 @@ var ping_by: Survivor = null
 var ping_heard := 0xF
 ## Carrying, shutters, wall climbing, turning and radios ([CoopDirector]).
 var coop: CoopDirector
+## 밤 자리 (night posts): who holds which door, the roof, the generator.
+var posts: PostDirector
+## Where the lookout saw the next horde coming (plane point) and seconds left
+## to show it; Vector2.INF when nothing is called.
+var horde_warn_at := Vector2.INF
+var horde_warn_left := 0.0
 ## Ping wheel state for the HUD (middle mouse held).
 var ping_wheel_open := false
 var ping_wheel_center := Vector2.ZERO
@@ -355,6 +361,7 @@ func _ready() -> void:
 	_setup_environment()
 	_spawn_survivors()
 	coop = CoopDirector.new(self)
+	posts = PostDirector.new(self)
 	_setup_view()
 	cycle.phase_changed.connect(_on_phase_changed)
 	cycle.dusk_started.connect(func(_n: int) -> void:
@@ -968,7 +975,7 @@ func _mix_music(night: bool, delta: float) -> void:
 
 ## One-line state summary for smoke runs.
 func run_summary() -> String:
-	return _run_summary() + " fear=%s coop=%s" % [JSON.stringify(fear_stats), JSON.stringify(coop.stats)]
+	return _run_summary() + " fear=%s coop=%s posts=%s" % [JSON.stringify(fear_stats), JSON.stringify(coop.stats), JSON.stringify(posts.stats)]
 
 
 func _run_summary() -> String:
@@ -1023,6 +1030,8 @@ func _physics_process(delta: float) -> void:
 		throw_item(player, "molotov", b.outer_point() + b.normal * 3.0)
 	ping_time_left = maxf(ping_time_left - delta, 0.0)
 	coop.tick(delta)
+	posts.tick(delta)
+	_tick_watch(delta)
 	_tick_heal_call(delta)
 	_gas_toast = maxf(_gas_toast - delta, 0.0)
 	if cycle.phase == DayNightCycle.Phase.NIGHT and _wave:
@@ -1714,14 +1723,57 @@ func _drop_crate() -> void:
 	alert(str(balance.get_value("alerts.supply", "보급품 투하")))
 
 
+## 지붕 망보기: with someone up the ladder, the next horde's side is picked
+## and called "night_posts.watch.warn_seconds" before it arrives.
+func _tick_watch(delta: float) -> void:
+	horde_warn_left = maxf(horde_warn_left - delta, 0.0)
+	if horde_warn_left <= 0.0:
+		horde_warn_at = Vector2.INF
+	if _wave == null or _wave.entries.is_empty() or cycle.phase != DayNightCycle.Phase.NIGHT or not posts.watch_held():
+		return
+	var size := maxi(balance.i("night_group_size", 6), 1)
+	if _spawned_this_night % size != 0:
+		return
+	var group := _spawned_this_night / size
+	var due := float(_wave.entries[0]["time"]) - _night_elapsed
+	var warn := balance.f("night_posts.watch.warn_seconds", 12.0)
+	if _group_side.has(group) or due > warn:
+		return
+	var side := posts.horde_side(rng.randi_range(0, 3))
+	_group_side[group] = side
+	posts.stats["warned"] += 1
+	posts.on_warned(side)
+	var who := survivors[posts.board.holder("watch")].display_name
+	horde_warn_at = _side_door(side)
+	horde_warn_left = due + 6.0
+	sfx.play_ui("warning", -4.0)
+	var when := "바로 지금" if due < 1.0 else "%d초 뒤" % int(ceil(due))
+	alert("망보기 %s: %s에서 무리가 온다! (%s)" % [who, NightPosts.SIDE_NAMES[side], when])
+
+
+## Plane point to mark for a horde from [param side]: that side's opening of
+## the night shelter, or the shelter wall on that side.
+func _side_door(side: int) -> Vector2:
+	var sh := posts.shelter if posts.shelter else world.safehouse
+	for b in sh.barricades:
+		if PostDirector.side_of(b.normal) == side:
+			return b.center()
+	var c := sh.center()
+	var half := sh.rect.size * 0.5
+	return c + [Vector2(0, -half.y), Vector2(0, half.y), Vector2(-half.x, 0), Vector2(half.x, 0)][side]
+
+
 ## Night zombies arrive in hordes of "night_group_size", each from one side.
 func _spawn_wave_zombie(type: String) -> void:
 	var group := _spawned_this_night / maxi(balance.i("night_group_size", 6), 1)
 	_spawned_this_night += 1
 	if not _group_side.has(group):
-		_group_side[group] = rng.randi_range(0, 3)
-		var names := ["북쪽", "남쪽", "서쪽", "동쪽"]
-		toast("%s에서 무리가 몰려온다!" % names[_group_side[group]])
+		_group_side[group] = posts.horde_side(rng.randi_range(0, 3))
+		if posts.active() and not posts.watch_held():
+			posts.stats["blind"] += 1
+			toast("어딘가에서 무리가 몰려온다! 지붕에서 망보는 사람이 없다")
+		else:
+			toast("%s에서 무리가 몰려온다!" % NightPosts.SIDE_NAMES[_group_side[group]])
 		var side_pos := [Vector2(world.size.x * 0.5, 0), Vector2(world.size.x * 0.5, world.size.y),
 			Vector2(0, world.size.y * 0.5), Vector2(world.size.x, world.size.y * 0.5)]
 		var toward: Vector2 = (side_pos[_group_side[group]] as Vector2).lerp(player.plane_pos(), 0.6)
@@ -2273,6 +2325,8 @@ func set_ping(pos: Vector2, kind: String = "auto", by: Survivor = null) -> void:
 		ping_time_left = 0.0
 		ping_kind = "free"
 		_bot_reply(by, str(p["reply"]))
+		return
+	if kind in ["hold", "here"] and posts.order_at(pos, by, coop.reach_mask(by)):
 		return
 	ping_kind = kind
 	ping_by = by
