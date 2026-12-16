@@ -6,11 +6,16 @@ extends RefCounted
 ##   them down. Downed survivors bleed out ([SurvivorStats], "coop"
 ##   numbers): a building stops the clock, so carrying someone inside buys
 ##   time to revive them.
-## - 셔터 (shutter): a [ShutterStore] only rises with two people holding E.
-## - 담 넘기 (boost): U by a building wall. If a teammate already boosts
-##   there you climb over; if a bot is near it comes to boost you; otherwise
-##   you crouch and boost (a teammate, or the nearest bot, climbs over). The
-##   last one is always left on the near side.
+## - 잠긴 건물 (locked building): some buildings have steel shutters
+##   ([ShutterGate]) down over every doorway, with untouched supplies inside.
+##   Two ways in, both needing the team: lift a shutter together from
+##   outside (loud), or boost someone over the wall who then unlatches it
+##   from inside alone (quiet).
+## - 담 넘기 (boost): U by a building wall. From outside it takes two: if a
+##   teammate already boosts there you climb over; if a bot is near it comes
+##   to boost you; otherwise you crouch and boost (a teammate, or the nearest
+##   bot, climbs over). From inside you climb out alone (shelves, boxes).
+##   Zombies never climb.
 ## - 변이 (turning): infection left too long turns a survivor into a strong
 ##   zombie with their name over it; the team has to put it down.
 ## - 무전기 (radio, [Radio]): calls reach teammates out of shouting range
@@ -21,7 +26,7 @@ extends RefCounted
 var game: Game
 var defs: Dictionary
 var radio_defs: Dictionary
-var shutters: Array[ShutterStore] = []
+var gates: Array[ShutterGate] = []
 ## Survivor waiting for a bot to come and boost them, and that bot.
 var boost_for: Survivor = null
 var boost_helper: Survivor = null
@@ -36,16 +41,17 @@ var _warned: Dictionary = {}
 ## Counts this run, for the RUN line ([method Game.run_summary]).
 var stats := {"carries": 0, "climbs": 0, "shutters": 0, "bled_out": 0, "turned": 0, "radio_cut": 0}
 var _radio_acc := 0.0
+var _gate_acc := 0.0
 
 
 func _init(p_game: Game) -> void:
 	game = p_game
 	defs = game.balance.dict("coop")
 	radio_defs = game.balance.dict("radio")
-	shutters = game.world.shutters
-	for sh in shutters:
-		sh.opened.connect(_on_shutter_opened.bind(sh))
-		sh.set_font(game.font)
+	gates = game.world.gates
+	for gt in gates:
+		gt.opened.connect(_on_gate_opened.bind(gt))
+		gt.set_font(game.font)
 
 
 # --- Rules used by Survivor --------------------------------------------------
@@ -187,6 +193,10 @@ func on_coop_key(s: Survivor) -> void:
 	if booster:
 		_start_climb(s, booster)
 		return
+	if game.world.shelter_at(s.plane_pos()) != null:
+		# Inside: climb out alone off the shelves.
+		_start_climb(s, null)
+		return
 	var bot := _free_bot_near(s, float(game.balance.get_value("bots.boost_help_radius", 16.0)))
 	if bot:
 		s.want_climb = true
@@ -246,7 +256,8 @@ func _start_climb(s: Survivor, booster: Survivor) -> void:
 	if land == Vector2.INF:
 		s.want_climb = false
 		return
-	booster.boosting = false
+	if booster:
+		booster.boosting = false
 	if boost_for == s:
 		boost_for = null
 		boost_helper = null
@@ -298,6 +309,7 @@ func _free_bot_near(s: Survivor, r: float) -> Survivor:
 # --- Every frame (host) -------------------------------------------------------
 
 func tick(delta: float) -> void:
+	_tick_gates(delta)
 	_tick_requests()
 	_tick_turn_warnings()
 	_radio_acc += delta
@@ -390,18 +402,66 @@ func on_searched(s: Survivor) -> void:
 		game.personal(s, "toast", ["건전지를 찾아 무전기에 끼웠다 (+%d%%)" % int(got)])
 
 
-# --- Shutters -----------------------------------------------------------------
+# --- Locked buildings -------------------------------------------------------------
 
-func _on_shutter_opened(by: Survivor, sh: ShutterStore) -> void:
+## True while every doorway of [param sh] is shut (no way in but the wall).
+func sealed(sh: Shelter) -> bool:
+	if sh == null:
+		return false
+	var any := false
+	for gt in gates:
+		if gt.shelter == sh:
+			any = true
+			if not gt.locked:
+				return false
+	return any
+
+
+## A shut gate of [param sh] (nearest to [param p]), or null.
+func gate_of(sh: Shelter, p: Vector2) -> ShutterGate:
+	var best: ShutterGate = null
+	for gt in gates:
+		if gt.shelter == sh and gt.locked and (best == null or gt.plane_pos().distance_to(p) < best.plane_pos().distance_to(p)):
+			best = gt
+	return best
+
+
+## Zombies piled against a shut gate claw it open ("gate_zombie_dps" each).
+func _tick_gates(delta: float) -> void:
+	_gate_acc += delta
+	if _gate_acc < 0.5:
+		return
+	var dt := _gate_acc
+	_gate_acc = 0.0
+	var r := float(defs.get("gate_zombie_reach", 1.6))
+	for gt in gates:
+		if not gt.locked:
+			continue
+		var n := 0
+		for z in game.zombies:
+			if is_instance_valid(z) and z.aggressive and z.plane_pos().distance_to(gt.plane_pos()) <= r:
+				n += 1
+		if n > 0 and gt.damage(float(defs.get("gate_zombie_dps", 6.0)) * n * dt):
+			game.alert("좀비들이 %s의 셔터를 뜯어냈다!" % gt.shelter.name)
+		elif n > 0 and game.rng.randf() < 0.3:
+			game.sfx.play("hammer", gt.global_position + World.to3(gt.plane_pos(), 1.0), -2.0, 0.4)
+
+
+func _on_gate_opened(by: Survivor, from_inside: bool, gt: ShutterGate) -> void:
 	stats["shutters"] += 1
-	game.sfx.play("hammer", sh.global_position, 6.0, 0.3)
-	game.shake_at(sh.global_position, 0.2)
-	game.make_noise(sh.plane_pos(), float(defs.get("shutter_noise_radius", 16.0)), float(defs.get("shutter_noise", 0.45)), by)
-	game.toast("셔터가 올라갔다! %s 안을 뒤질 수 있다. 소리가 컸다…" % sh.label)
-	if by and game.rng.randf() < float(defs.get("shutter_weapon_chance", 0.0)):
-		var pool: Array = game.balance.get_value("loot.weapon_pools." + sh.kind, [])
-		if not pool.is_empty():
-			game.offer_weapon(by, str(pool[game.rng.randi_range(0, pool.size() - 1)]), "supply")
+	var at := World.to3(gt.plane_pos(), 1.0)
+	if by == null:
+		return
+	if from_inside:
+		# Unlatched from inside: a quiet clack.
+		game.sfx.play("click", at, 0.0)
+		game.make_noise(gt.plane_pos(), float(defs.get("unlatch_noise_radius", 4.0)), 0.0, by)
+		game.toast("%s이(가) 안에서 %s 셔터 걸쇠를 풀었다. 조용히 들어오자" % [by.display_name, gt.shelter.name])
+		return
+	game.sfx.play("hammer", at, 6.0, 0.3)
+	game.shake_at(at, 0.2)
+	game.make_noise(gt.plane_pos(), float(defs.get("shutter_noise_radius", 16.0)), float(defs.get("shutter_noise", 0.45)), by)
+	game.toast("%s 셔터가 올라갔다! 아무도 안 뒤진 곳이다. 소리가 컸다…" % gt.shelter.name)
 
 
 # --- Death and turning --------------------------------------------------------
@@ -459,8 +519,8 @@ static func tag_turned(z: Zombie, s: Survivor, font: Font) -> void:
 ## Host: shutters and turned teammates for the slow snapshot.
 func net_slow() -> Dictionary:
 	var sh: Array = []
-	for s in shutters:
-		sh.append([1 if s.locked else 0, snappedf(s.progress, 0.01), s.holders()])
+	for gt in gates:
+		sh.append([1 if gt.locked else 0, snappedf(gt.progress, 0.01), gt.holders()])
 	var tz: Array = []
 	for z in turned:
 		if is_instance_valid(z):
@@ -471,9 +531,9 @@ func net_slow() -> Dictionary:
 ## Friend: applies [method net_slow].
 func net_apply_slow(d: Dictionary, by_id: Dictionary) -> void:
 	var sh: Array = d.get("shut", [])
-	for k in mini(sh.size(), shutters.size()):
+	for k in mini(sh.size(), gates.size()):
 		var e: Array = sh[k]
-		shutters[k].net_set(int(e[0]) == 1, float(e[1]), int(e[2]))
+		gates[k].net_set(int(e[0]) == 1, float(e[1]), int(e[2]))
 	for e: Array in d.get("turned", []):
 		var z := by_id.get(int(e[0])) as Zombie
 		var k := int(e[1])
