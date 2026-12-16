@@ -17,7 +17,9 @@ extends RefCounted
 ##    치료해줘: the bot picked by [method Game.set_ping] brings a med.
 ## 5. Day: claim a loot spot (outside or inside a building) and search it.
 ##    Dusk/night: go to the night shelter ([method Game.night_shelter_for]),
-##    board up its most damaged opening, then guard an opening.
+##    board up its most damaged opening, then hold the night post
+##    ([PostDirector]) it was given: a door, the roof ladder or the
+##    generator (a person can send it to another with the call wheel).
 ## The team's crafter (the bot that crafts fastest, usually the 목수) also
 ## makes things at the workbench late in the day and at night
 ## (see [method pick_recipe]); the 간호사 uses a med when a nearby teammate is hurt.
@@ -272,6 +274,11 @@ func _decide(s: Survivor) -> void:
 	if worst:
 		_goal = worst.inner_point()
 		_interact = worst.rect.grow(g.balance.f("survivor.interact_range", 48.0) * 0.8).has_point(s.plane_pos())
+		return
+	# 밤 자리: stand on the post this bot was given ([PostDirector]).
+	var post := g.posts.target_for(s)
+	if post != Vector2.INF:
+		_goal = post
 		return
 	if _guard == null or not _home.owns(_guard):
 		_guard = _home.barricades[s.index % _home.barricades.size()]
