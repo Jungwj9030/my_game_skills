@@ -176,19 +176,21 @@ func actor_mat(col: Color, rough: float = 0.85) -> StandardMaterial3D:
 	return m
 
 
-## Shared tileable grime (light speckle and stains, 0.78–1.0 brightness).
+## Shared tileable grime (light speckle and stains, 0.83–1.0 brightness).
 static func grime_texture() -> NoiseTexture2D:
 	if _grime:
 		return _grime
 	var n := FastNoiseLite.new()
 	n.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
-	n.frequency = 0.012
+	# Finer and fainter than before: large dark clouds read as a dirty
+	# overlay on the screen rather than as wear on the surface.
+	n.frequency = 0.018
 	n.fractal_octaves = 5
-	n.fractal_gain = 0.6
+	n.fractal_gain = 0.55
 	var ramp := Gradient.new()
-	ramp.set_color(0, Color(0.8, 0.79, 0.78))
+	ramp.set_color(0, Color(0.84, 0.83, 0.81))
 	ramp.set_color(1, Color(1.0, 1.0, 1.0))
-	ramp.add_point(0.45, Color(0.95, 0.95, 0.95))
+	ramp.add_point(0.45, Color(0.955, 0.955, 0.95))
 	_grime = NoiseTexture2D.new()
 	_grime.width = 256
 	_grime.height = 256

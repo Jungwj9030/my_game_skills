@@ -18,14 +18,16 @@ const PATH := "user://settings.json"
 const QUALITIES := ["low", "medium", "high"]
 const QUALITY_NAMES := {"low": "낮음", "medium": "보통", "high": "높음"}
 ## What each graphics level turns on. flashlight_shadows: "none", "mine"
-## (only my own flashlight casts shadows) or "all".
+## (only my own flashlight casts shadows) or "all". aa: "fxaa" or "smaa" edge
+## smoothing; bounce: light bouncing off walls and ground (SSIL);
+## contact_shadows: crisp shadows where feet and props touch the ground.
 const PRESETS := {
 	"low": {"ssao": false, "mist": false, "smoke": false, "glow": false, "moon_shadows": false,
-		"flashlight_shadows": "none", "shadow_size": 2048},
+		"flashlight_shadows": "none", "shadow_size": 2048, "aa": "fxaa", "bounce": false, "contact_shadows": false},
 	"medium": {"ssao": false, "mist": true, "smoke": true, "glow": true, "moon_shadows": true,
-		"flashlight_shadows": "mine", "shadow_size": 4096},
+		"flashlight_shadows": "mine", "shadow_size": 4096, "aa": "smaa", "bounce": false, "contact_shadows": true},
 	"high": {"ssao": true, "mist": true, "smoke": true, "glow": true, "moon_shadows": true,
-		"flashlight_shadows": "all", "shadow_size": 4096},
+		"flashlight_shadows": "all", "shadow_size": 4096, "aa": "smaa", "bounce": true, "contact_shadows": true},
 }
 ## Frame-rate caps offered in the menu (0 = no cap).
 const FPS_CAPS := [0, 30, 60, 120, 144]

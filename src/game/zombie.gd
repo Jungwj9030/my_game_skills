@@ -777,11 +777,19 @@ func _animate() -> void:
 	_stagger = maxf(_stagger - dt * 3.0, 0.0)
 	# Off screen nobody sees the limbs swing: pose them only now and then
 	# (a crowded night has dozens of zombies outside the view).
-	if not visible or not _on_screen():
+	var seen := visible and _on_screen()
+	if not seen:
 		_offscreen_ticks += 1
 		if _offscreen_ticks < OFFSCREEN_POSE_EVERY:
 			return
 	_offscreen_ticks = 0
+	_animate_pose(dt)
+	# Ease into the new pose on screen (spotting you, a hit, a lunge); off
+	# screen just take it.
+	_body.settle(dt, game.balance.f("look.pose_blend_rate", 18.0) if seen else 0.0)
+
+
+func _animate_pose(dt: float) -> void:
 	var v := _net_vel if game.net_puppet else get_real_velocity()
 	var amount := clampf(Vector2(v.x, v.z).length() / maxf(speed, 0.1), 0.25, 1.0)
 	_body.pose_walk(_wobble + _phase_off, amount, _wobble)

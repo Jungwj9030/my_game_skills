@@ -1,5 +1,9 @@
 {
   "_note": "모든 게임 수치. 시간 단위는 초, 거리 단위는 미터(3D 1칸 = 1m). 플레이 후 여기만 고치면 됩니다.",
+  "look": {
+    "_note": "화면 느낌. pose_blend_rate: 자세가 바뀔 때 몸이 따라오는 빠르기(초당, 클수록 딱딱, 0이면 즉시)",
+    "pose_blend_rate": 18.0
+  },
   "cycle": {
     "day_seconds": 130.0,
     "dusk_warning_seconds": 30.0,

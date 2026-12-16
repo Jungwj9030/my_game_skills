@@ -408,7 +408,26 @@ func set_flashlight(on: bool) -> void:
 	_beam.visible = on
 
 
-static var _beam_mat: StandardMaterial3D
+static var _beam_mat: ShaderMaterial
+
+## Flashlight haze: brightest down the middle of the cone and fading to
+## nothing at its sides, so the beam reads as light in the air instead of a
+## see-through plastic cone with hard edges. Clear at the lamp (no glare blob
+## on the holder) and fading out far.
+const BEAM_SHADER := """
+shader_type spatial;
+render_mode unshaded, blend_add, cull_disabled, depth_draw_never, fog_disabled, shadows_disabled;
+uniform vec3 tint : source_color = vec3(1.0, 0.93, 0.75);
+uniform float strength = 0.085;
+void fragment() {
+	float v = UV.y;
+	float along = smoothstep(0.0, 0.3, v) * (1.0 - smoothstep(0.3, 1.0, v));
+	float facing = abs(dot(normalize(NORMAL), normalize(VIEW)));
+	float side = facing * facing * facing;
+	ALBEDO = tint;
+	ALPHA = along * side * strength;
+}
+"""
 
 
 func _make_beam() -> MeshInstance3D:
@@ -417,30 +436,15 @@ func _make_beam() -> MeshInstance3D:
 	cm.top_radius = 0.06
 	cm.bottom_radius = tan(deg_to_rad(22.0)) * length
 	cm.height = length
-	cm.radial_segments = 12
+	cm.radial_segments = 16
 	cm.rings = 1
 	cm.cap_top = false
 	cm.cap_bottom = false
 	if _beam_mat == null:
-		_beam_mat = StandardMaterial3D.new()
-		_beam_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		_beam_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		_beam_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-		_beam_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-		_beam_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-		_beam_mat.disable_fog = true
-		var g := Gradient.new()
-		# Clear at the lamp (no glare blob on the holder) and fading out far.
-		g.set_color(0, Color(1.0, 0.93, 0.75, 0.0))
-		g.set_color(1, Color(1.0, 0.93, 0.75, 0.0))
-		g.add_point(0.3, Color(1.0, 0.93, 0.75, 0.07))
-		var gt := GradientTexture2D.new()
-		gt.gradient = g
-		gt.fill_from = Vector2(0, 0)
-		gt.fill_to = Vector2(0, 1)
-		gt.width = 4
-		gt.height = 64
-		_beam_mat.albedo_texture = gt
+		var sh := Shader.new()
+		sh.code = BEAM_SHADER
+		_beam_mat = ShaderMaterial.new()
+		_beam_mat.shader = sh
 	var mi := MeshInstance3D.new()
 	mi.mesh = cm
 	mi.material_override = _beam_mat
@@ -601,7 +605,16 @@ func _tick_swing(delta: float) -> void:
 			_swing_t = -1.0
 
 
+## Poses the body for this frame, then eases it in from the last pose. A
+## swing is left crisp (its timeline is the hit's timing).
 func _animate() -> void:
+	_animate_pose()
+	var dt := get_physics_process_delta_time()
+	var crisp := _swing_t >= 0.0 or _roll_t > 0.0
+	_body.settle(dt, 0.0 if crisp else game.balance.f("look.pose_blend_rate", 18.0))
+
+
+func _animate_pose() -> void:
 	if loadout.melee != _shown_melee:
 		_shown_melee = loadout.melee
 		_melee_mesh.mesh = WeaponModels.mesh(loadout.melee)

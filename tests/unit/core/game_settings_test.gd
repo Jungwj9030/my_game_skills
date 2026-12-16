@@ -94,3 +94,11 @@ func test_every_preset_has_the_same_keys() -> void:
 	var keys: Array = GameSettings.PRESETS["high"].keys()
 	for q in GameSettings.QUALITIES:
 		assert_array((GameSettings.PRESETS[q] as Dictionary).keys()).contains_exactly_in_any_order(keys)
+
+
+func test_presets_edge_smoothing_is_a_known_kind() -> void:
+	for q in GameSettings.QUALITIES:
+		assert_array(["fxaa", "smaa"]).contains([str(GameSettings.PRESETS[q]["aa"])])
+	# The slow-PC level keeps the costly extras off.
+	assert_bool(bool(GameSettings.PRESETS["low"]["bounce"])).is_false()
+	assert_bool(bool(GameSettings.PRESETS["low"]["contact_shadows"])).is_false()
