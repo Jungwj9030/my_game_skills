@@ -41,6 +41,8 @@ var _guard: Barricade = null
 var _home: Shelter = null
 ## Walk quietly (Ctrl) toward the goal (following someone sneaking).
 var _quiet := false
+## True while running to tear a zombie off a held teammate.
+var _rescue := false
 var _rng: RandomNumberGenerator
 
 
@@ -82,9 +84,10 @@ func update(s: Survivor, delta: float) -> void:
 		elif _may_shoot(s) and to.length() <= s.weapon_stat("range", "gun", 15.0) * 0.7:
 			s.set_weapon("gun")
 			s.want_attack = true
-		elif _may_leave_to_fight(g, s):
+		elif _rescue or _may_leave_to_fight(g, s):
 			s.set_weapon("melee")
 			s.move_dir = to.normalized()
+			s.want_sprint = _rescue and to.length() > 3.0
 		return
 	if _interact:
 		return
@@ -104,6 +107,7 @@ func _decide(s: Survivor) -> void:
 	_interact = false
 	_fight = null
 	_quiet = false
+	_rescue = false
 	_pick_light(s)
 	# 1. Revive.
 	var downed := _nearest_downed(s)
@@ -136,6 +140,12 @@ func _decide(s: Survivor) -> void:
 			var near := _nearest_zombie(s)
 			if near == null or near.plane_pos().distance_to(s.plane_pos()) > 2.2:
 				return
+	# 2c. A teammate held by a zombie: run in and hit it off them.
+	var held := _nearest_grabbed(s)
+	if held:
+		_fight = held.grabbed_by
+		_rescue = true
+		return
 	# 3. Fight.
 	var order := _order(g)
 	var z := _nearest_zombie(s)
@@ -453,6 +463,20 @@ func _nearest_downed(s: Survivor) -> Survivor:
 			if d < best_d:
 				best_d = d
 				best = o
+	return best
+
+
+## The closest teammate (within "bots.rescue_radius") a zombie is holding.
+func _nearest_grabbed(s: Survivor) -> Survivor:
+	var best: Survivor = null
+	var best_d := s.game.balance.f("bots.rescue_radius", 12.0)
+	for o in s.game.survivors:
+		if o == s or o.grabbed_by == null or not is_instance_valid(o.grabbed_by):
+			continue
+		var d := s.plane_pos().distance_to(o.plane_pos())
+		if d < best_d:
+			best_d = d
+			best = o
 	return best
 
 

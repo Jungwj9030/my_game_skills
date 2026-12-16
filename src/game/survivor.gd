@@ -146,6 +146,14 @@ var level := 0
 var _net_to := Vector3.ZERO
 var _net_vel := Vector3.ZERO
 var _net_ratio := 0.0
+## The zombie holding this survivor (붙잡힘), or null. See [method Game.start_grab].
+var grabbed_by: Zombie = null
+## The hold's struggle bar and bites while [member grabbed_by] is set.
+var grab: GrabHold = null
+## Seconds before another zombie may grab this survivor again.
+var grab_immune := 0.0
+## Friend: the hold's struggle bar from the host (-1 = not held).
+var net_grab := -1.0
 
 
 ## Configures the survivor. Call before adding to the tree.
@@ -458,6 +466,7 @@ func _physics_process(delta: float) -> void:
 	_fire_flash = maxf(_fire_flash - delta, 0.0)
 	_roll_cd = maxf(_roll_cd - delta, 0.0)
 	_dodge_toast = maxf(_dodge_toast - delta, 0.0)
+	grab_immune = maxf(grab_immune - delta, 0.0)
 	if _bubble_t > 0.0:
 		_bubble_t -= delta
 		_bubble.visible = _bubble_t > 0.0
@@ -485,6 +494,9 @@ func _physics_process(delta: float) -> void:
 		return
 	if controller:
 		controller.call("update", self, delta)
+	if grabbed_by and _tick_grabbed(delta):
+		_animate()
+		return
 	if _roll_t > 0.0:
 		_roll_t = maxf(_roll_t - delta, 0.0)
 		want_roll = false
@@ -547,6 +559,39 @@ func _physics_process(delta: float) -> void:
 	if want_attack and _cooldown <= 0.0 and not interacting and not sprinting:
 		_attack()
 	_animate()
+
+
+## True while a zombie holds this survivor (here or, online, on the host).
+func is_grabbed() -> bool:
+	return grabbed_by != null if not game.net_puppet else net_grab >= 0.0
+
+
+## Held by a zombie: no moving, swinging or rolling. Space (the roll key)
+## struggles; bots struggle by themselves. Returns false when the hold is
+## already gone.
+func _tick_grabbed(delta: float) -> bool:
+	if not is_instance_valid(grabbed_by) or grabbed_by.grabbing != self or grab == null:
+		grabbed_by = null
+		grab = null
+		return false
+	velocity = Vector3.ZERO
+	_clear_interact()
+	_atk_windup = 0.0
+	_swing_t = -1.0
+	_roll_t = 0.0
+	motion = "still"
+	if want_roll:
+		want_roll = false
+		game.sfx.play("struggle", global_position, -6.0 if is_bot else 0.0, 0.2)
+		if grab.struggle():
+			game.end_grab(self, "struggle")
+			return true
+	var r := grab.tick(delta, is_bot)
+	if r["bite"]:
+		game.on_grab_bite(self, grabbed_by)
+	if r["free"] and grabbed_by:
+		game.end_grab(self, "struggle")
+	return true
 
 
 func _tick_swing(delta: float) -> void:
@@ -666,6 +711,15 @@ func _animate() -> void:
 		_pose_swing()
 	else:
 		_pose_ready()
+	if is_grabbed():
+		# Held: leaning back away from it, twisting, arms shoving at it.
+		var jerk := sin(_anim_t * 31.0)
+		_body.spine.rotation.x -= 0.35
+		_body.spine.rotation.y += jerk * 0.25
+		_body.head.rotation.x -= 0.25
+		_body.arm_l.rotation = Vector3(-1.25 + jerk * 0.3, 0.3, -0.1)
+		_body.arm_r.rotation = Vector3(-1.25 - jerk * 0.3, -0.3, 0.1)
+		_rig.rotation.z = jerk * 0.08
 	if _flinch > 0.0:
 		# Knocked by a hit: the body bends away from where it came from, the
 		# head snaps, arms jolt up.
@@ -1320,7 +1374,7 @@ func _on_hit(killed: bool) -> void:
 
 const NET_KINDS := ["", "revive", "rescue", "repair", "search", "craft", "treat"]
 ## Numbers in [method net_state].
-const NET_STRIDE := 20
+const NET_STRIDE := 21
 ## Swing styles by number in [method net_state].
 const NET_SWINGS := ["sweep", "heavy_sweep", "thrust", "overhead", "saw"]
 
@@ -1329,13 +1383,15 @@ const NET_SWINGS := ["sweep", "heavy_sweep", "thrust", "overhead", "saw"]
 ## all numbers so the snapshot packs into a float array.
 func net_state() -> Array:
 	var flags := (1 if stats.is_downed else 0) | (2 if stats.infected else 0) | (4 if sprinting else 0) \
-		| (8 if walking else 0) | (16 if stamina.winded else 0) | (32 if stealth.spotted else 0) | (64 if flashlight_on else 0)
+		| (8 if walking else 0) | (16 if stamina.winded else 0) | (32 if stealth.spotted else 0) | (64 if flashlight_on else 0) \
+		| (128 if grabbed_by else 0)
 	return [snappedf(global_position.x, 0.01), snappedf(global_position.z, 0.01), snappedf(aim_dir.x, 0.01),
 		snappedf(aim_dir.y, 0.01), 1 if weapon == "gun" else 0, flags, snappedf(stats.hp, 0.1), snappedf(stats.hunger, 0.1),
 		snappedf(stats.revive_progress, 0.01), snappedf(stamina.value, 0.1), snappedf(stealth.level, 0.01),
 		snappedf(_roll_t, 0.01), snappedf(_roll_dir.x, 0.01), snappedf(_roll_dir.y, 0.01), _swing_count % 1000,
 		snappedf(_recoil, 0.01), NET_KINDS.find(_interact_kind), snappedf(interact_ratio(), 0.01), snappedf(self_revive_in, 0.1),
-		maxi(NET_SWINGS.find(_swing_style), 0) | (8 if _swing_tired else 0) | (16 if _swing_side < 0.0 else 0)]
+		maxi(NET_SWINGS.find(_swing_style), 0) | (8 if _swing_tired else 0) | (16 if _swing_side < 0.0 else 0),
+		snappedf(grab.progress, 0.01) if grabbed_by and grab else -1.0]
 
 
 ## Host: slow-changing state (gear, records) sent a few times a second.
@@ -1393,6 +1449,7 @@ func net_apply(d: Array) -> void:
 	_interact_kind = NET_KINDS[clampi(int(d[16]), 0, NET_KINDS.size() - 1)]
 	_net_ratio = float(d[17])
 	self_revive_in = float(d[18])
+	net_grab = float(d[20]) if d.size() > 20 and int(d[5]) & 128 != 0 else -1.0
 
 
 ## Friend: takes [method net_slow].
@@ -1417,7 +1474,7 @@ func net_apply_slow(d: Array) -> void:
 func net_predict(action: String, args: Array) -> void:
 	match action:
 		"roll":
-			if _roll_cd <= 0.0 and not stats.is_downed and stamina.roll():
+			if _roll_cd <= 0.0 and not stats.is_downed and net_grab < 0.0 and stamina.roll():
 				_roll_dir = move_dir.normalized() if move_dir.length() > 0.1 else aim_dir.normalized()
 				_roll_t = float(_mv.get("roll_seconds", 0.42))
 				_roll_cd = _roll_t + float(_mv.get("roll_cooldown", 0.25))
@@ -1452,7 +1509,7 @@ func _net_tick(delta: float) -> void:
 		if _roll_t > 0.0:
 			_roll_t = maxf(_roll_t - delta, 0.0)
 			mv = _roll_dir * float(_mv.get("roll_distance", 3.6)) / maxf(float(_mv.get("roll_seconds", 0.4)), 0.05)
-		elif not stats.is_downed and not (want_interact and _interact_kind != ""):
+		elif not stats.is_downed and net_grab < 0.0 and not (want_interact and _interact_kind != ""):
 			mv = move_dir.limit_length(1.0) * _speed * stats.speed_multiplier()
 			if want_sprint and move_dir.length() > 0.1 and stamina.value > 1.0 and not stamina.winded:
 				mv *= float(_mv.get("sprint_mul", 1.5))

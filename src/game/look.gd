@@ -12,12 +12,13 @@ extends Node3D
 ## Usage: `look.setup(world, preset)`, `look.update(k, dusk, fog_mul, focus)`.
 
 ## Day → dusk → night palette (sRGB). "amb" = sky-light energy.
-const DAY := {"top": Color("8a98aa"), "horizon": Color("cbc4b4"), "ground": Color("5a5248"),
-	"sun": Color("ffe4c0"), "fog": Color("8a909a"), "bg": Color("8a909a")}
+## Overcast and ashen: a city that burned for weeks, not a sunny street.
+const DAY := {"top": Color("727c86"), "horizon": Color("a29f95"), "ground": Color("4a463f"),
+	"sun": Color("e9dcc6"), "fog": Color("7a7f80"), "bg": Color("7a7f80")}
 const DUSK := {"top": Color("4a4a72"), "horizon": Color("e08a56"), "ground": Color("3a2c26"),
 	"sun": Color("ff8040"), "fog": Color("a07060"), "bg": Color("b07a5a")}
-const NIGHT := {"top": Color("16223c"), "horizon": Color("26324c"), "ground": Color("08090c"),
-	"sun": Color("6a80c0"), "fog": Color("0d1422"), "bg": Color("070a12")}
+const NIGHT := {"top": Color("10182a"), "horizon": Color("1c2536"), "ground": Color("060708"),
+	"sun": Color("6276b0"), "fog": Color("0a0f18"), "bg": Color("05070c")}
 
 ## Lightning just struck (Game plays the thunder).
 signal flashed
@@ -40,6 +41,9 @@ var _t := 0.0
 var storm := false
 ## Set by [Game]: 0 … 1, how close hunting zombies are (darkens the edges).
 var threat := 0.0
+## Set by [Game]: 0 … 1, the local player's fear ([FearMeter]): colour drains
+## and contrast hardens as it rises.
+var fear := 0.0
 var _bolt := 0.0
 var _bolt_in := 9.0
 var _rng := RandomNumberGenerator.new()
@@ -144,24 +148,25 @@ func update(k: float, dusk: float, fog_mul: float, indoor: bool, focus: Vector3,
 	var pal := _palette(k, dusk)
 	sun.rotation_degrees = Vector3(lerpf(-52.0, -12.0, k), -35.0, 0)
 	sun.light_color = pal["sun"] if k < 0.9 else DAY["sun"]
-	sun.light_energy = lerpf(1.45, 0.0, k) + dusk * 0.35
+	sun.light_energy = lerpf(1.2, 0.0, k) + dusk * 0.35
 	sun.shadow_enabled = sun.light_energy > 0.05
 	moon.light_energy = lerpf(0.0, 0.34, k)
 	moon.shadow_enabled = k > 0.6 and bool(preset.get("moon_shadows", true))
 	# Night is dark where no lamp reaches: low sky light, so flashlights,
 	# street lamps and fires carry the scene.
-	env.ambient_light_energy = lerpf(0.55, 0.2, k)
+	env.ambient_light_energy = lerpf(0.5, 0.15, k)
 	env.background_color = pal["bg"]
 	env.fog_light_color = pal["fog"]
 	var haze := Look.haze(fog_mul)
-	env.fog_density = lerpf(0.003, 0.012, k) * haze
+	env.fog_density = lerpf(0.0055, 0.015, k) * haze
 	# Night mist that lamp and flashlight beams show up in (Forward+ only).
 	var mist := clampf((k - 0.4) / 0.6, 0.0, 1.0) * clampf(haze, 0.6, 1.1)
 	env.volumetric_fog_enabled = mist > 0.01 and not low
 	env.volumetric_fog_density = 0.012 * mist
-	env.adjustment_saturation = lerpf(1.05, 0.62, k)
-	env.adjustment_contrast = lerpf(1.06, 1.16, k)
-	env.tonemap_exposure = lerpf(1.12, 1.25, k)
+	var desat := 1.0 - 0.35 * fear
+	env.adjustment_saturation = lerpf(0.8, 0.55, k) * desat
+	env.adjustment_contrast = lerpf(1.1, 1.18, k) + 0.08 * fear
+	env.tonemap_exposure = lerpf(1.08, 1.18, k)
 	Humanoid.set_eye_glow(clampf((k - 0.3) / 0.5, 0.0, 1.0))
 	_lightning(k, delta)
 	if indoor:
@@ -223,14 +228,15 @@ func _apply_sky(k: float, dusk: float) -> void:
 	_sky_mat.ground_bottom_color = pal["ground"]
 
 
-## Gentle split-tone: cool lifted shadows, warm highlights (per channel).
+## Bleak split-tone: sickly green-teal shadows, dull mids, faded yellowed
+## highlights (per channel) — survival-horror film stock.
 func _grade_lut() -> GradientTexture1D:
 	var g := Gradient.new()
-	g.set_color(0, Color(0.015, 0.03, 0.05))
+	g.set_color(0, Color(0.01, 0.025, 0.025))
 	g.set_offset(1, 1.0)
-	g.set_color(1, Color(1.0, 0.98, 0.93))
-	g.add_point(0.25, Color(0.21, 0.24, 0.27))
-	g.add_point(0.6, Color(0.62, 0.61, 0.58))
+	g.set_color(1, Color(0.97, 0.95, 0.88))
+	g.add_point(0.25, Color(0.18, 0.22, 0.21))
+	g.add_point(0.6, Color(0.58, 0.59, 0.54))
 	var t := GradientTexture1D.new()
 	t.gradient = g
 	t.width = 256

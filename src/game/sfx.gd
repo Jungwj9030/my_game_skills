@@ -196,6 +196,13 @@ func set_loop_volume(loop_name: String, volume_db: float, delta: float) -> void:
 		lp.volume_db = move_toward(lp.volume_db, volume_db, 40.0 * delta)
 
 
+## Sets loop [param loop_name]'s playback speed (the heartbeat quickens with fear).
+func set_loop_pitch(loop_name: String, pitch: float) -> void:
+	var lp: AudioStreamPlayer = _loops.get(loop_name)
+	if lp:
+		lp.pitch_scale = clampf(pitch, 0.3, 3.0)
+
+
 # --- Synthesis -------------------------------------------------------------
 
 func _build_all() -> void:
@@ -248,6 +255,10 @@ func _build_all() -> void:
 	_streams["groan2"] = _make(1.1, func(t: float, _i: int) -> float:
 		var f := 120.0 - 30.0 * t + 8.0 * sin(TAU * 7.0 * t)
 		return (_saw(f * t) * 0.7 + _noise() * 0.15) * _env(t, 0.2, 1.1) * 0.45, 0.1)
+	_streams["groan_2"] = _make(1.3, func(t: float, _i: int) -> float:
+		var f := 70.0 + 18.0 * sin(TAU * 3.0 * t) + 10.0 * sin(TAU * 17.0 * t)
+		var gurgle := 0.55 + 0.45 * sin(TAU * 29.0 * t + sin(TAU * 7.0 * t) * 3.0)
+		return (_saw(f * t) * 0.7 + _noise() * 0.25) * gurgle * _env(t, 0.25, 1.3) * 0.5, 0.1)
 	_streams["scream"] = _make(1.2, func(t: float, _i: int) -> float:
 		var f := 620.0 + 260.0 * t + 40.0 * sin(TAU * 9.0 * t)
 		return (_saw(f * t) * 0.6 + _noise() * 0.4) * _env(t, 0.05, 1.2) * 0.7, 0.45)
@@ -289,8 +300,13 @@ func _build_all() -> void:
 		return sin(TAU * f * t) * _env(fmod(t, 0.4), 0.01, 0.38) * 0.3, 1.0)
 	_streams["rain"] = _make_loop(2.0, func(_t: float, _i: int) -> float:
 		return _noise() * 0.35, 0.18)
+	# Dread bed: a low beating minor second, a tritone above it breathing in
+	# and out, and a dark rumble of noise (every partial fits the 4 s loop).
 	_streams["drone"] = _make_loop(4.0, func(t: float, _i: int) -> float:
-		return (sin(TAU * 55.0 * t) + sin(TAU * 58.25 * t) * 0.8 + sin(TAU * 82.5 * t) * 0.3) * 0.25, 1.0)
+		var swell := 0.6 + 0.4 * sin(TAU * 0.25 * t)
+		var low := sin(TAU * 55.0 * t) + sin(TAU * 58.25 * t) * 0.8
+		var tri := sin(TAU * 77.75 * t) * 0.35 * swell
+		return (low * 0.24 + tri * 0.3 + _noise() * 0.12) * 0.9, 0.35)
 	_streams["heartbeat"] = _make_loop(0.8, func(t: float, _i: int) -> float:
 		var a := _env(t, 0.005, 0.12) + _env(t - 0.22, 0.005, 0.12) * 0.7
 		return sin(TAU * 52.0 * t) * a * 0.9, 1.0)
@@ -305,6 +321,7 @@ func _build_all() -> void:
 		var hiss := _noise() * 0.4 * (0.6 + 0.4 * sin(TAU * 13.0 * t))
 		return (hiss + sin(TAU * 1250.0 * t) * 0.15 * _env(t, 0.0, 0.08)) * _env(t, 0.02, 0.9), 0.6)
 	_build_extra()
+	_build_fear()
 	_load_overrides()
 
 
@@ -360,6 +377,80 @@ func _build_extra() -> void:
 		return sin(TAU * f * t) * _env(fmod(t, 0.12), 0.002, 0.2) * 0.4, 1.0)
 	_streams["click"] = _make(0.05, func(t: float, _i: int) -> float:
 		return sin(TAU * 1400.0 * t) * _env(t, 0.001, 0.04) * 0.35, 1.0)
+
+
+## Zombie fear: the crouch hiss before a lunge, the dive, the grab and bites,
+## a ragged breath close by, the snarl of a zombie that just saw you, the
+## shriek of one rising from a body, two horror stings, and far-off sounds of
+## a dying city (a scream, an air-raid siren, a crash, a dog, a wail).
+func _build_fear() -> void:
+	_streams["hiss"] = _make(0.5, func(t: float, _i: int) -> float:
+		var rasp := _noise() * (0.7 + 0.3 * sin(TAU * 31.0 * t))
+		return rasp * _env(t, 0.06, 0.5) * 0.7, 0.55)
+	_streams["lunge"] = _make(0.55, func(t: float, _i: int) -> float:
+		var f := 260.0 - 140.0 * t / 0.55 + 25.0 * sin(TAU * 11.0 * t)
+		return clampf((_saw(f * t) * 0.8 + _noise() * 0.5) * _env(t, 0.02, 0.55), -1.0, 1.0), 0.3)
+	_streams["snarl"] = _make(0.8, func(t: float, _i: int) -> float:
+		var f := 95.0 + 30.0 * sin(TAU * 4.0 * t) + 60.0 * _env(t, 0.1, 0.8)
+		var growl := _saw(f * t) * (0.6 + 0.4 * sin(TAU * 23.0 * t))
+		return clampf((growl + _noise() * 0.35) * _env(t, 0.05, 0.8) * 0.85, -1.0, 1.0), 0.22)
+	_streams["breath"] = _make(0.9, func(t: float, _i: int) -> float:
+		var ins := _env(t, 0.25, 0.4)
+		var outs := _env(t - 0.42, 0.08, 0.46)
+		var rattle := 0.6 + 0.4 * sin(TAU * 38.0 * t)
+		return _noise() * (ins * 0.35 + outs * 0.6) * rattle, 0.2)
+	_streams["grab"] = _make(0.7, func(t: float, _i: int) -> float:
+		var thump := sin(TAU * lerpf(110.0, 45.0, t / 0.3) * t) * _env(t, 0.002, 0.3)
+		var roar := (_saw((140.0 + 40.0 * sin(TAU * 9.0 * t)) * t) * 0.6 + _noise() * 0.5) * _env(t - 0.05, 0.05, 0.65)
+		return clampf(thump * 0.9 + roar * 0.8, -1.0, 1.0), 0.3)
+	_streams["bite"] = _make(0.35, func(t: float, _i: int) -> float:
+		var crunch := _noise() * _env(t, 0.001, 0.08) * 1.1
+		var wet := _noise() * _env(t - 0.06, 0.01, 0.25) * (0.5 + 0.5 * sin(TAU * 60.0 * t)) * 0.6
+		var body := sin(TAU * lerpf(160.0, 60.0, t / 0.35) * t) * _env(t, 0.002, 0.2) * 0.5
+		return clampf(crunch + wet + body, -1.0, 1.0), 0.5)
+	_streams["shove"] = _make(0.3, func(t: float, _i: int) -> float:
+		return (sin(TAU * lerpf(150.0, 60.0, t / 0.3) * t) * 0.8 + _noise() * 0.4) * _env(t, 0.003, 0.3), 0.35)
+	_streams["struggle"] = _make(0.18, func(t: float, _i: int) -> float:
+		var grunt := _saw(lerpf(210.0, 170.0, t / 0.18) * t) * 0.5 + _noise() * 0.3
+		return grunt * _env(t, 0.01, 0.18) * 0.7, 0.3)
+	_streams["shriek"] = _make(1.0, func(t: float, _i: int) -> float:
+		var f := 900.0 - 300.0 * t + 70.0 * sin(TAU * 13.0 * t)
+		var f2 := f * 1.06
+		return clampf((_saw(f * t) * 0.45 + _saw(f2 * t) * 0.35 + _noise() * 0.45) * _env(t, 0.01, 1.0) * 0.85, -1.0, 1.0), 0.5)
+	# Stings: a stabbed cluster of close dissonant tones, then a low boom.
+	_streams["sting_ambush"] = _make(1.8, func(t: float, _i: int) -> float:
+		var cl := 0.0
+		for f in [622.0, 659.0, 698.0, 932.0]:
+			cl += _saw(f * t) * 0.18
+		var boom := sin(TAU * lerpf(70.0, 30.0, minf(t / 1.2, 1.0)) * t) * _env(t, 0.004, 1.6)
+		return clampf(cl * _env(t, 0.003, 1.1) + boom * 0.8 + _noise() * _env(t, 0.001, 0.1) * 0.6, -1.0, 1.0), 0.6)
+	_streams["sting_grab"] = _make(1.2, func(t: float, _i: int) -> float:
+		var cl := 0.0
+		for f in [233.0, 247.0, 349.0]:
+			cl += _saw(f * t * (1.0 + 0.04 * t)) * 0.22
+		var boom := sin(TAU * lerpf(60.0, 28.0, minf(t, 1.0)) * t) * _env(t, 0.003, 1.1)
+		return clampf(cl * _env(t, 0.002, 0.9) + boom * 0.9, -1.0, 1.0), 0.5)
+	# Far away (heavily low-passed: distance swallows the top).
+	_streams["far_scream"] = _make(2.0, func(t: float, _i: int) -> float:
+		var f := 700.0 + 120.0 * sin(TAU * 0.8 * t) - 160.0 * t
+		return (_saw(f * t) * 0.5 + _noise() * 0.3) * _env(t, 0.15, 2.0) * 0.6, 0.12)
+	_streams["far_siren"] = _make(6.0, func(t: float, _i: int) -> float:
+		# 민방위 사이렌: a slow rise and fall.
+		# Pitch 410 - 80·cos(2πt/6) Hz; its phase is the integral of that.
+		var ph := 410.0 * t - 80.0 * 6.0 / TAU * sin(TAU * t / 6.0)
+		return (sin(TAU * ph) * 0.6 + sin(TAU * ph * 2.0) * 0.2) * _env(t, 1.0, 6.0) * 0.5, 0.25)
+	_streams["far_bang"] = _make(2.4, func(t: float, _i: int) -> float:
+		var crash := _noise() * _env(t, 0.002, 0.5)
+		var metal := (sin(TAU * 410.0 * t) * 0.3 + sin(TAU * 587.0 * t) * 0.2) * _env(t, 0.002, 1.6)
+		var rumble := sin(TAU * 42.0 * t) * _env(t, 0.01, 2.4) * 0.6
+		return clampf(crash * 0.7 + metal + rumble, -1.0, 1.0), 0.15)
+	_streams["far_dog"] = _make(1.6, func(t: float, _i: int) -> float:
+		var k := fmod(t, 0.5)
+		var f := 520.0 - 220.0 * k / 0.5
+		return (_saw(f * t) * 0.5 + _noise() * 0.2) * _env(k, 0.01, 0.22) * (1.0 if t < 1.5 else 0.0) * 0.6, 0.15)
+	_streams["far_wail"] = _make(3.0, func(t: float, _i: int) -> float:
+		var f := 300.0 + 60.0 * sin(TAU * 0.5 * t) + 6.0 * sin(TAU * 6.0 * t)
+		return (sin(TAU * f * t) * 0.5 + _saw(f * 0.5 * t) * 0.2) * _env(t, 0.6, 3.0) * 0.55, 0.2)
 
 
 ## A file at res://assets/audio/sfx/<name>.wav|ogg (or music/<name>.ogg for
