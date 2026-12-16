@@ -12,13 +12,15 @@ extends Node3D
 ## Usage: `look.setup(world, preset)`, `look.update(k, dusk, fog_mul, focus)`.
 
 ## Day → dusk → night palette (sRGB). "amb" = sky-light energy.
-## Overcast and ashen: a city that burned for weeks, not a sunny street.
-const DAY := {"top": Color("727c86"), "horizon": Color("a29f95"), "ground": Color("4a463f"),
-	"sun": Color("e9dcc6"), "fog": Color("7a7f80"), "bg": Color("7a7f80")}
+## Overcast and ashen: a city that burned for weeks, not a sunny street —
+## but a real overcast: cool sky light from above, warm-grey bounce from the
+## ground, a pale warm sun breaking through, not one flat green-grey.
+const DAY := {"top": Color("6c7b8c"), "horizon": Color("a8a69c"), "ground": Color("5a5148"),
+	"sun": Color("f2dcbc"), "fog": Color("8a8d8c"), "bg": Color("8a8d8c")}
 const DUSK := {"top": Color("4a4a72"), "horizon": Color("e08a56"), "ground": Color("3a2c26"),
 	"sun": Color("ff8040"), "fog": Color("a07060"), "bg": Color("b07a5a")}
-const NIGHT := {"top": Color("10182a"), "horizon": Color("1c2536"), "ground": Color("060708"),
-	"sun": Color("6276b0"), "fog": Color("0a0f18"), "bg": Color("05070c")}
+const NIGHT := {"top": Color("142036"), "horizon": Color("1e2a3e"), "ground": Color("08090b"),
+	"sun": Color("7088c0"), "fog": Color("0b111b"), "bg": Color("05070c")}
 
 ## Lightning just struck (Game plays the thunder).
 signal flashed
@@ -72,15 +74,23 @@ func setup(world: World, p_preset: Dictionary) -> void:
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	env.tonemap_mode = Environment.TONE_MAPPER_AGX
 	env.tonemap_exposure = 1.05
-	env.tonemap_agx_contrast = 1.5
+	env.tonemap_agx_contrast = 1.35
 	env.fog_enabled = true
 	env.fog_density = 0.004
 	env.fog_sky_affect = 0.0
 	env.ssao_enabled = bool(preset.get("ssao", true))
-	env.ssao_radius = 1.4
-	env.ssao_intensity = 2.6
-	env.ssao_power = 1.6
-	env.ssao_detail = 0.6
+	# Soft contact darkening where walls meet the ground and in corners; a
+	# heavy setting draws dark halos round everything, which reads as fake.
+	env.ssao_radius = 1.1
+	env.ssao_intensity = 1.7
+	env.ssao_power = 1.25
+	env.ssao_detail = 0.5
+	env.ssao_light_affect = 0.15
+	# Light bouncing off the street and walls (warm road onto a wall's foot,
+	# a red sign tinting the pavement), "high" only.
+	env.ssil_radius = 4.0
+	env.ssil_intensity = 0.7
+	env.ssil_normal_rejection = 1.0
 	env.glow_enabled = true
 	env.glow_intensity = 0.55
 	env.glow_bloom = 0.02
@@ -103,7 +113,8 @@ func setup(world: World, p_preset: Dictionary) -> void:
 	add_child(we)
 	sun = DirectionalLight3D.new()
 	sun.shadow_enabled = true
-	sun.shadow_blur = 1.4
+	# Overcast light: soft-edged shadows that still anchor things to the ground.
+	sun.shadow_blur = 2.2
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	sun.directional_shadow_max_distance = 60.0
 	sun.light_angular_distance = 0.8
@@ -114,7 +125,7 @@ func setup(world: World, p_preset: Dictionary) -> void:
 	# get a cold rim on top and throw long shadows toward the viewer, so they
 	# read as silhouettes against the street.
 	moon.rotation_degrees = Vector3(-34, 168, 0)
-	moon.shadow_blur = 1.2
+	moon.shadow_blur = 1.6
 	moon.directional_shadow_max_distance = 50.0
 	moon.light_volumetric_fog_energy = 0.4
 	add_child(moon)
@@ -131,6 +142,10 @@ func apply_preset(p: Dictionary) -> void:
 	preset = p
 	low = not bool(p.get("mist", true))
 	env.ssao_enabled = bool(p.get("ssao", true))
+	env.ssil_enabled = bool(p.get("bounce", false))
+	var contact := bool(p.get("contact_shadows", false))
+	sun.shadow_contact_shadows_allow = contact
+	moon.shadow_contact_shadows_allow = contact
 	env.glow_enabled = bool(p.get("glow", true))
 	if _ash:
 		_ash.amount = 220 if not low else 90
@@ -146,26 +161,28 @@ func apply_preset(p: Dictionary) -> void:
 func update(k: float, dusk: float, fog_mul: float, indoor: bool, focus: Vector3, delta: float) -> void:
 	_t += delta
 	var pal := _palette(k, dusk)
-	sun.rotation_degrees = Vector3(lerpf(-52.0, -12.0, k), -35.0, 0)
+	# A lower sun throws longer shadows, so buildings and people stand on
+	# the street instead of floating on it.
+	sun.rotation_degrees = Vector3(lerpf(-44.0, -12.0, k), -35.0, 0)
 	sun.light_color = pal["sun"] if k < 0.9 else DAY["sun"]
-	sun.light_energy = lerpf(1.2, 0.0, k) + dusk * 0.35
+	sun.light_energy = lerpf(1.35, 0.0, k) + dusk * 0.35
 	sun.shadow_enabled = sun.light_energy > 0.05
-	moon.light_energy = lerpf(0.0, 0.34, k)
+	moon.light_energy = lerpf(0.0, 0.42, k)
 	moon.shadow_enabled = k > 0.6 and bool(preset.get("moon_shadows", true))
 	# Night is dark where no lamp reaches: low sky light, so flashlights,
 	# street lamps and fires carry the scene.
-	env.ambient_light_energy = lerpf(0.5, 0.15, k)
+	env.ambient_light_energy = lerpf(0.46, 0.18, k)
 	env.background_color = pal["bg"]
 	env.fog_light_color = pal["fog"]
 	var haze := Look.haze(fog_mul)
-	env.fog_density = lerpf(0.0055, 0.015, k) * haze
+	env.fog_density = lerpf(0.0038, 0.014, k) * haze
 	# Night mist that lamp and flashlight beams show up in (Forward+ only).
 	var mist := clampf((k - 0.4) / 0.6, 0.0, 1.0) * clampf(haze, 0.6, 1.1)
 	env.volumetric_fog_enabled = mist > 0.01 and not low
 	env.volumetric_fog_density = 0.012 * mist
 	var desat := 1.0 - 0.35 * fear
-	env.adjustment_saturation = lerpf(0.8, 0.55, k) * desat
-	env.adjustment_contrast = lerpf(1.1, 1.18, k) + 0.08 * fear
+	env.adjustment_saturation = lerpf(0.9, 0.62, k) * desat
+	env.adjustment_contrast = lerpf(1.04, 1.12, k) + 0.08 * fear
 	env.tonemap_exposure = lerpf(1.08, 1.18, k)
 	Humanoid.set_eye_glow(clampf((k - 0.3) / 0.5, 0.0, 1.0))
 	_lightning(k, delta)
@@ -228,15 +245,16 @@ func _apply_sky(k: float, dusk: float) -> void:
 	_sky_mat.ground_bottom_color = pal["ground"]
 
 
-## Bleak split-tone: sickly green-teal shadows, dull mids, faded yellowed
-## highlights (per channel) — survival-horror film stock.
+## Gentle film split-tone: cool slate shadows, neutral mids, slightly warm
+## faded highlights. Close to neutral on purpose: a strong green cast made
+## skin, wood and brick all the same sickly grey.
 func _grade_lut() -> GradientTexture1D:
 	var g := Gradient.new()
-	g.set_color(0, Color(0.01, 0.025, 0.025))
+	g.set_color(0, Color(0.012, 0.018, 0.026))
 	g.set_offset(1, 1.0)
-	g.set_color(1, Color(0.97, 0.95, 0.88))
-	g.add_point(0.25, Color(0.18, 0.22, 0.21))
-	g.add_point(0.6, Color(0.58, 0.59, 0.54))
+	g.set_color(1, Color(0.98, 0.96, 0.92))
+	g.add_point(0.25, Color(0.215, 0.235, 0.245))
+	g.add_point(0.6, Color(0.6, 0.6, 0.585))
 	var t := GradientTexture1D.new()
 	t.gradient = g
 	t.width = 256

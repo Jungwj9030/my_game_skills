@@ -1119,6 +1119,10 @@ func apply_settings() -> void:
 	if look:
 		look.apply_preset(p)
 	RenderingServer.directional_shadow_atlas_set_size(int(p.get("shadow_size", 4096)), true)
+	# Smooth the stair-stepped edges of roofs, poles and wires (FXAA is the
+	# cheap one for slow PCs, SMAA keeps the low-poly edges crisp).
+	get_viewport().screen_space_aa = Viewport.SCREEN_SPACE_AA_SMAA if str(p.get("aa", "smaa")) == "smaa" \
+		else Viewport.SCREEN_SPACE_AA_FXAA
 	var fl := str(p.get("flashlight_shadows", "all"))
 	for s in survivors:
 		s.set_flashlight_shadow(fl == "all" or (fl == "mine" and s == player))

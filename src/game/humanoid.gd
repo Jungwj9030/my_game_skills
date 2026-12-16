@@ -282,6 +282,31 @@ static func _merge_coloured(parts: Array) -> ArrayMesh:
 
 # --- Posing -----------------------------------------------------------------
 
+var _settled: Array[Quaternion] = []
+
+
+## Eases every joint from where it was last frame toward the pose just set,
+## so switching from one pose to another (start searching, stop running,
+## a zombie spotting you, a hit landing) blends over a few frames instead
+## of snapping. Call after posing, once per frame. [param rate] is how fast
+## (per second) the pose catches up; 0 snaps (and remembers the pose).
+## Cyclic motion (walking) is barely changed: it is already smooth.
+func settle(dt: float, rate: float) -> void:
+	var joints: Array[Node3D] = [hips, spine, head, arm_l, arm_r, fore_l, fore_r, leg_l, leg_r, shin_l, shin_r]
+	var snap := rate <= 0.0 or dt <= 0.0 or _settled.size() != joints.size()
+	var w := 1.0 - exp(-rate * dt)
+	if _settled.size() != joints.size():
+		_settled.resize(joints.size())
+	for i in joints.size():
+		var j := joints[i]
+		var target := j.quaternion
+		if snap:
+			_settled[i] = target
+			continue
+		var q := _settled[i].slerp(target, w)
+		j.quaternion = q
+		_settled[i] = q
+
 ## Sets a walk-cycle pose. [param phase] advances with distance walked;
 ## [param amount] 0..1 blends from standing (with breathing) to a full stride.
 ## [param t] is a running time for idle motion.
