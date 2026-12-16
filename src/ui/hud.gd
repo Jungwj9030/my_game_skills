@@ -415,8 +415,13 @@ func _draw_hud() -> void:
 	var vs := _canvas.get_viewport_rect().size
 	_draw_clock(vs)
 	var y := _draw_team()
-	y = _draw_now(Vector2(10, y + 8), vs)
-	_draw_goals(Vector2(10, y + 6))
+	if game.settings.show_goals:
+		y = _draw_now(Vector2(10, y + 8), vs)
+		_draw_goals(Vector2(10, y + 6))
+	elif not game.in_menu() and not game.ended:
+		# Hidden: one quiet line saying how to bring them back.
+		var kw := _key(Vector2(14, y + 22), game.key_label("toggle_goals"), 13)
+		_text(Vector2(22 + kw, y + 22), "목표 보기", 13, Color(1, 1, 1, 0.55))
 	_draw_bottom_bar(vs)
 	_draw_workbench(vs)
 	_draw_crate_arrow(vs)

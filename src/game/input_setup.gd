@@ -21,6 +21,7 @@ const KEYS := {
 	"call_wheel": [KEY_Z],
 	"flashlight": [KEY_L],
 	"coop": [KEY_U],
+	"toggle_goals": [KEY_M],
 	"craft_next": [KEY_C],
 	"inventory": [KEY_TAB, KEY_I],
 	"trade_yes": [KEY_Y],

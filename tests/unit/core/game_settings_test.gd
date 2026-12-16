@@ -102,3 +102,10 @@ func test_presets_edge_smoothing_is_a_known_kind() -> void:
 	# The slow-PC level keeps the costly extras off.
 	assert_bool(bool(GameSettings.PRESETS["low"]["bounce"])).is_false()
 	assert_bool(bool(GameSettings.PRESETS["low"]["contact_shadows"])).is_false()
+
+
+func test_show_goals_round_trips_and_defaults_on() -> void:
+	assert_bool(GameSettings.new().show_goals).is_true()
+	var s := GameSettings.new()
+	s.show_goals = false
+	assert_bool(GameSettings.from_dict(s.to_dict()).show_goals).is_false()

@@ -1058,6 +1058,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if in_menu():
 		return
+	if event.is_action_pressed("toggle_goals"):
+		# M: hide or show the mission panels (지금 할 일·오늘의 목표); remembered.
+		settings.show_goals = not settings.show_goals
+		settings.save_file()
+		sfx.play_ui("click")
+		return
 	var inc := supplies.incoming
 	if not inc.is_empty() and float(inc["t"]) > 0.0 and (event.is_action_pressed("trade_yes") or event.is_action_pressed("trade_no")):
 		# A teammate's offer is up: Y accepts, N refuses (before N's other use).
