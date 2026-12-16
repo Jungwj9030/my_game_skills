@@ -59,3 +59,38 @@ func test_gunshot_chunk_spots_once() -> void:
 	m.reset()
 	assert_bool(m.spotted).is_false()
 	assert_float(m.level).is_equal(0.0)
+
+
+func _lm() -> StealthMeter:
+	return StealthMeter.from_defs({"still_drain_per_second": 0.5, "move_fill_per_second": 0.2,
+		"light_fill_mul": 1.5, "light_drain_mul": 0.5, "lit_fill_per_second": 0.3})
+
+
+func test_flashlight_on_fills_faster_while_moving() -> void:
+	var dark := _lm()
+	var lit := _lm()
+	dark.tick(2.0, "move")
+	lit.tick(2.0, "move", 0, 1.0, true)
+	assert_float(dark.level).is_equal_approx(0.4, 0.001)
+	assert_float(lit.level).is_equal_approx(0.6, 0.001)
+
+
+func test_flashlight_on_drains_slower_when_still() -> void:
+	var dark := _lm()
+	var lit := _lm()
+	dark.level = 0.8
+	lit.level = 0.8
+	dark.tick(1.0, "still")
+	lit.tick(1.0, "still", 0, 1.0, true)
+	assert_float(dark.level).is_equal_approx(0.3, 0.001)
+	assert_float(lit.level).is_equal_approx(0.55, 0.001)
+
+
+func test_zombies_in_the_beam_fill_even_standing_still() -> void:
+	var m := _lm()
+	m.tick(2.0, "still", 0, 1.0, true, 2)
+	assert_float(m.level).is_equal_approx(1.0, 0.001)
+	assert_bool(m.spotted).is_true()
+	var off := _lm()
+	off.tick(2.0, "still", 0, 1.0, false, 2)
+	assert_float(off.level).is_equal(0.0)

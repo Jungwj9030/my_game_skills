@@ -5,7 +5,7 @@ extends CharacterBody3D
 ## Each zombie also wears an outfit (회사원, 학생, 환자, 경찰, 소방관, 아주머니...)
 ## and is male or female, so a crowd never looks cloned. Zombies spawned in a
 ## building wear its theme (police in the 경찰서) and lurk inside until they
-## see someone; some outfits drop supplies ("zombie_drops").
+## see someone; their bodies carry belongings by outfit ("zombie_loot", [ZombieLoot]).
 ## The stinker (악취 좀비) hurts every survivor within "gas_radius" each
 ## second, so it is best shot from range (a 소방복 ignores the gas).
 ##

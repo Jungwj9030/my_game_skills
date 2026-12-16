@@ -44,6 +44,9 @@ static var _grime: NoiseTexture2D
 var theme := "city"
 ## True for an underground map (no rain, no sky).
 var indoor := false
+## "입구" tags over every doorway (see [method _build_entrance]).
+var entrance_tags: Array[Label3D] = []
+var _entrance_mat: StandardMaterial3D
 var _decor: WorldDecor
 
 
@@ -356,6 +359,8 @@ func _build_shelter(d: Dictionary, is_safehouse: bool, balance: Balance, rng: Ra
 			_side_normal(side), BarricadeState.new(balance.f("barricade.hp_per_plank", 60.0), balance.i("barricade.max_planks", 4)),
 			self, visuals)
 		sh.barricades.append(b)
+		if visuals:
+			_build_entrance(b, height, balance, "입구" if not is_safehouse else ("정문" if b.id == "door" else ""))
 	for side in gaps:
 		var length := r.size.x if side in ["north", "south"] else r.size.y
 		var cursor := 0.0
@@ -380,6 +385,45 @@ func _build_shelter(d: Dictionary, is_safehouse: bool, balance: Balance, rng: Ra
 			loot_spots.append(spot)
 			sh.loot_spots.append(spot)
 	return sh
+
+
+## Marks opening [param b] as a way in (입구): a glowing chevron on the
+## pavement outside pointing in, and a [param text] tag above the doorway that
+## shows through the roof ([InteriorCover]), so every enterable building
+## says where its door is, day or night.
+func _build_entrance(b: Barricade, wall_h: float, balance: Balance, text: String) -> void:
+	var col := Color(str(balance.get_value("interior.entrance_color", "7dff8a")))
+	if _entrance_mat == null:
+		_entrance_mat = StandardMaterial3D.new()
+		_entrance_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_entrance_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_entrance_mat.albedo_color = Color(col, 0.55)
+	var inward := -b.normal
+	var wide := b.rect.size.x if absf(b.normal.y) > 0.5 else b.rect.size.y
+	var at := b.center() + b.normal * 1.25
+	for k in 2:
+		var tip := at + inward * (0.35 + k * 0.45)
+		for side in [-1.0, 1.0]:
+			var arm := MeshInstance3D.new()
+			var bm := BoxMesh.new()
+			bm.size = Vector3(0.12, 0.02, minf(wide * 0.38, 0.75))
+			arm.mesh = bm
+			arm.material_override = _entrance_mat
+			arm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			# Each arm leans back from the tip, making a ">" that points in.
+			var dir := inward.rotated(side * 2.4)
+			arm.position = to3(tip + dir * bm.size.z * 0.5, 0.04)
+			arm.rotation.y = atan2(dir.x, dir.y)
+			add_child(arm)
+	if text == "":
+		return
+	var tag := _label(text, to3(b.center() + b.normal * 0.2, wall_h + 0.55), 56, col)
+	tag.outline_size = 14
+	tag.outline_modulate = Color(0.02, 0.06, 0.02, 0.85)
+	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	tag.no_depth_test = true
+	tag.render_priority = 2
+	entrance_tags.append(tag)
 
 
 ## Furniture that tells each building apart at a glance (visual only, no

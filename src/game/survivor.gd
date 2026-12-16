@@ -46,6 +46,9 @@ var walking := false
 var motion := "still"
 ## Night "내 소음" meter: when it fills, nearby zombies notice this survivor.
 var stealth: StealthMeter
+## The player's choice: the flashlight lights up at night (and indoors) only
+## while this is on. Off, you see less but are much harder to notice.
+var flashlight_on := true
 ## What hurt this survivor last ("normal", "runner", "boss", "gas", "fire" ...)
 ## and when (seconds, real clock), for the "왜 쓰러졌나" report.
 var last_hurt_by := ""
@@ -121,6 +124,7 @@ var self_revive_in := 0.0
 ## Fractional ammo used by weapons that fire many times per item (전기톱, 화염방사기).
 var _ammo_credit := {}
 var _fire_flash := 0.0
+var _light_predicted_at := -10000
 var _mv: Dictionary = {}
 var _roll_t := 0.0
 var _roll_cd := 0.0
@@ -327,8 +331,11 @@ func interact_label() -> String:
 		"revive": return "E 길게: %s 살리기" % (t["node"] as Survivor).display_name
 		"rescue": return "E 길게: 생존자 구하기"
 		"repair": return "E 길게: %s 판자 막기 (판자 %d개)" % [(t["node"] as Barricade).label, game.stash.count("planks")]
+		"treat": return "E 길게: %s 치료하기 (약 %d개)" % [(t["node"] as Survivor).display_name, game.stash.count("med")]
 		"search":
 			var spot := t["node"] as LootSpot
+			if spot is BodyLoot:
+				return "E 길게: %s 몸 뒤지기" % spot.label
 			if spot is SupplyCrate:
 				return "E 길게: %s 열기" % spot.label
 			return "E 길게: %s 뒤지기 (남은 %d번)" % [spot.label, spot.searches_left]
@@ -350,14 +357,26 @@ func interact_ratio() -> float:
 		"rescue": return (_interact_target as Stranded).progress / (_interact_target as Stranded).hold_seconds
 		"repair": return _interact_progress / _repair_seconds()
 		"search": return _interact_progress / _search_seconds(_interact_target as LootSpot)
+		"treat": return _interact_progress / _treat_seconds()
 		"craft": return _interact_progress / _craft_seconds()
 	return 0.0
 
 
 func _search_seconds(spot: LootSpot) -> float:
+	if spot is BodyLoot:
+		return profession.task_seconds(game.balance.f("zombie_loot.search_seconds", 1.1), "search_speed")
 	if spot is SupplyCrate:
 		return game.balance.f("supply_drop.search_seconds", 2.5)
 	return profession.task_seconds(game.balance.f("survivor.search_seconds", 1.6), "search_speed")
+
+
+func _treat_seconds() -> float:
+	return game.balance.f("calls.treat_seconds", 1.4)
+
+
+## True while holding interact over something to search (a spot or a body).
+func is_searching() -> bool:
+	return _interact_kind == "search"
 
 
 func _repair_seconds() -> float:
@@ -747,6 +766,10 @@ func _find_interact_target() -> Dictionary:
 	for s in game.survivors:
 		if s != self and s.stats.is_downed and me.distance_squared_to(s.plane_pos()) <= r2 * 1.3:
 			return {"kind": "revive", "node": s}
+	for s in game.survivors:
+		if s != self and game.wants_heal(s) and game.stash.count("med") > 0 \
+				and me.distance_squared_to(s.plane_pos()) <= r2 * 1.3:
+			return {"kind": "treat", "node": s}
 	var st := game.stranded
 	if st and is_instance_valid(st) and st.waiting() and me.distance_to(st.plane_pos()) <= _interact_range + 0.4:
 		return {"kind": "rescue", "node": st}
@@ -822,6 +845,12 @@ func _handle_interact(delta: float) -> bool:
 			if _interact_progress >= _search_seconds(spot):
 				_interact_progress = 0.0
 				game.on_searched(self, spot)
+		"treat":
+			_interact_progress += delta
+			if _interact_progress >= _treat_seconds():
+				_interact_progress = 0.0
+				treat(_interact_target as Survivor)
+				_clear_interact()
 		"craft":
 			var why := game.craft_blocker(self, craft_choice)
 			if why != "":
@@ -907,6 +936,24 @@ func use_med() -> bool:
 			game.toast("%s(간호사)가 %d명을 함께 치료했다" % [display_name, others.size()])
 		return true
 	return false
+
+
+## Treats teammate [param o] with one med from the stash (치료해줘): heals
+## them like a med of mine would (a nurse's also cures infection).
+## Returns true if a med was used.
+func treat(o: Survivor) -> bool:
+	if stats.is_downed or o == null or o.stats.is_downed:
+		return false
+	var needs := o.stats.hp < o.stats.max_hp - 5.0 or (o.stats.infected and cures_with_med())
+	if not needs or not game.stash.take("med"):
+		return false
+	o.stats.heal(game.balance.f("survivor.med_heal", 50.0) * profession.mul("med_heal"))
+	if cures_with_med() and o.stats.cure():
+		game.toast("%s(간호사)가 %s의 감염을 치료했다" % [display_name, o.display_name])
+	game.fx.heal_glow(o.global_position)
+	game.sfx.play("revive", o.global_position, -6.0)
+	game.on_treated(self, o)
+	return true
 
 
 ## Takes one antidote (해독제) from the stash if infected. Returns true if used.
@@ -1248,7 +1295,7 @@ func _on_hit(killed: bool) -> void:
 
 # --- Online (see NetSync) ----------------------------------------------------
 
-const NET_KINDS := ["", "revive", "rescue", "repair", "search", "craft"]
+const NET_KINDS := ["", "revive", "rescue", "repair", "search", "craft", "treat"]
 ## Numbers in [method net_state].
 const NET_STRIDE := 20
 ## Swing styles by number in [method net_state].
@@ -1259,7 +1306,7 @@ const NET_SWINGS := ["sweep", "heavy_sweep", "thrust", "overhead", "saw"]
 ## all numbers so the snapshot packs into a float array.
 func net_state() -> Array:
 	var flags := (1 if stats.is_downed else 0) | (2 if stats.infected else 0) | (4 if sprinting else 0) \
-		| (8 if walking else 0) | (16 if stamina.winded else 0) | (32 if stealth.spotted else 0)
+		| (8 if walking else 0) | (16 if stamina.winded else 0) | (32 if stealth.spotted else 0) | (64 if flashlight_on else 0)
 	return [snappedf(global_position.x, 0.01), snappedf(global_position.z, 0.01), snappedf(aim_dir.x, 0.01),
 		snappedf(aim_dir.y, 0.01), 1 if weapon == "gun" else 0, flags, snappedf(stats.hp, 0.1), snappedf(stats.hunger, 0.1),
 		snappedf(stats.revive_progress, 0.01), snappedf(stamina.value, 0.1), snappedf(stealth.level, 0.01),
@@ -1295,6 +1342,8 @@ func net_apply(d: Array) -> void:
 	walking = flags & 8 != 0
 	stamina.winded = flags & 16 != 0
 	stealth.spotted = flags & 32 != 0
+	if not mine or Time.get_ticks_msec() - _light_predicted_at > 600:
+		flashlight_on = flags & 64 != 0
 	var hp := float(d[6])
 	if hp < stats.hp - 0.5 and not stats.is_downed:
 		flinch()
@@ -1353,6 +1402,9 @@ func net_predict(action: String, args: Array) -> void:
 			set_weapon(str(args[0]))
 		"craft":
 			craft_choice = str(args[0])
+		"flashlight":
+			flashlight_on = not flashlight_on
+			_light_predicted_at = Time.get_ticks_msec()
 
 
 ## Friend: the frame for a survivor in the host's world. My own survivor
