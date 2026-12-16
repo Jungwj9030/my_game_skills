@@ -1272,7 +1272,7 @@
     "entrance_note": "건물 입구 표시(초록 화살표·'입구' 글씨). 문이 막혀 있으면 판자 수가 함께 보인다."
   },
   "combat": {
-    "_note": "타격감·근접 휘두르기. swing: 휘두르기 한 번의 시간(초) — windup(뒤로 젖힘, 이 끝에 맞는다) → strike(휘두름) → follow(끝까지 따라감) → recover(자세 복귀). 무게(무기 피해 heavy_damage 이상)면 heavy_* 값. 무기에 windup을 따로 줄 수 있다. 지친 휘두르기는 windup·recover가 tired_slow배. step_speed: 휘두르는 순간(strike) 앞으로 내딛는 속도(m/s). 0이면 몸만 앞으로 기울고 실제로는 안 움직인다 — 1.8로 해봤더니 좀비 코앞으로 파고들어 봇 팀이 첫날 전멸했다. hit_stun_seconds: 맞은 좀비가 잠깐 멈칫하는 시간(힘 1 기준; 힘 = 피해/force_per_damage, 최소 force_min 최대 force_max). stun_mul: 종류별 배율(덩치 작게, 보스 0). knockback: 맞으면 밀려나는 속도(m/s, 힘 1 기준). kill_fly: 죽을 때 시체가 밀려가는 거리(m, 힘 1 기준). hitstop: 근접 명중 정지(초) normal/heavy/kill — 온라인은 정지 대신 화면 펀치. punch: 카메라가 잠깐 당겨지는 비율.",
+    "_note": "타격감·근접 휘두르기. swing: 휘두르기 한 번의 시간(초) — windup(뒤로 젖힘, 이 끝에 맞는다) → strike(휘두름) → follow(끝까지 따라감) → recover(자세 복귀). 무게(무기 피해 heavy_damage 이상)면 heavy_* 값. 무기에 windup을 따로 줄 수 있다. 지친 휘두르기는 휘두르기 전체가 tired_slow배 느리다. step_speed: 휘두르는 순간(strike) 앞으로 내딛는 속도(m/s). 0이면 몸만 앞으로 기울고 실제로는 안 움직인다 — 1.8로 해봤더니 좀비 코앞으로 파고들어 봇 팀이 첫날 전멸했다. hit_stun_seconds: 맞은 좀비가 잠깐 멈칫하는 시간(힘 1 기준; 힘 = 피해/force_per_damage, 최소 force_min 최대 force_max). stun_mul: 종류별 배율(덩치 작게, 보스 0). knockback: 맞으면 밀려나는 속도(m/s, 힘 1 기준). kill_fly: 죽을 때 시체가 밀려가는 거리(m, 힘 1 기준). hitstop: 근접 명중 정지(초) normal/heavy/kill — 온라인은 정지 대신 화면 펀치. punch: 카메라가 잠깐 당겨지는 비율.",
     "swing": {
       "windup": 0.08,
       "strike": 0.07,
@@ -1283,7 +1283,7 @@
       "heavy_follow": 0.18,
       "heavy_recover": 0.26,
       "overshoot": 0.2,
-      "tired_slow": 1.35
+      "tired_slow": 1.7
     },
     "heavy_damage": 70.0,
     "step_speed": 0.0,
@@ -1314,7 +1314,7 @@
     }
   },
   "movement": {
-    "_note": "달리기(Shift)·구르기(Space). 기력(stamina)은 달리면 초당 sprint_drain_per_second씩, 구르면 roll_cost만큼 줄고, 안 쓰고 stamina_regen_delay초 지나면 초당 stamina_regen_per_second씩 찬다. 0이 되면 지쳐서 winded_until(최대치 비율)까지 찰 때까지 못 달리고 못 구른다. 구르는 동안 roll_invuln_seconds 동안은 맞지 않는다. 달리는 중엔 공격 못 함. 근접 공격은 한 번에 무기의 stamina(없으면 melee_stamina_cost)만큼, 총은 gun_stamina_cost만큼 든다. 모자라거나 지친 상태면 공격은 나가지만 '지친 휘두르기'(피해 tired_damage_mul배, 다음 공격까지 tired_cooldown_mul배)가 되고, 이때는 기력을 쓰지도 회복을 막지도 않는다.",
+    "_note": "달리기(Shift)·구르기(Space). 기력(stamina)은 달리면 초당 sprint_drain_per_second씩, 구르면 roll_cost만큼 줄고, 안 쓰고 stamina_regen_delay초 지나면 초당 stamina_regen_per_second씩 찬다. 0이 되면 지쳐서 winded_until(최대치 비율)까지 찰 때까지 못 달리고 못 구른다. 구르는 동안 roll_invuln_seconds 동안은 맞지 않는다. 달리는 중엔 공격 못 함. 근접 공격은 한 번에 무기의 stamina(없으면 melee_stamina_cost)만큼, 총은 gun_stamina_cost만큼 든다. 모자라거나 지친 상태면 공격은 나가지만 '지친 휘두르기'(피해 tired_damage_mul배, 다음 공격까지 tired_cooldown_mul배, 동작도 combat.swing.tired_slow배 느림)가 되고, 내 머리 위에 tired_label이 작게 뜬다. 이때는 기력을 쓰지도 회복을 막지도 않는다.",
     "sprint_mul": 1.55,
     "stamina_max": 100.0,
     "sprint_drain_per_second": 24.0,
@@ -1330,7 +1330,8 @@
     "melee_stamina_cost": 8.0,
     "gun_stamina_cost": 0.0,
     "tired_damage_mul": 0.7,
-    "tired_cooldown_mul": 1.5
+    "tired_cooldown_mul": 1.7,
+    "tired_label": "기력 부족"
   },
   "boss": {
     "_note": "보스 좀비 '거인'. 각 지역 마지막 밤 spawn_night_progress 지점에 나온다. 한 명만 노린다(어그로). 앞에서 때리면 피해 front_damage배·어그로 front_threat배, 뒤에서(등 뒤 back_arc_degrees 안) 때리면 피해 back_damage배·어그로 back_threat배. aggro_seconds마다 어그로가 가장 큰 사람으로 표적을 바꾸고, aggro_warn_seconds 전에 다음 표적을 미리 알려준다. 가까우면 내려찍기(slam: 빨간 원, windup초 뒤 radius 안 모두 피해 — 굴러서 피하기), 멀면 돌진(charge). 체력 rage_at 이하면 분노(빨라짐).",
