@@ -164,6 +164,16 @@ func play(sound: String, pos: Vector3, volume_db: float = 0.0, pitch_jitter: flo
 	p.play()
 
 
+## Plays [param sound] at [param pos] on this computer only (never sent to
+## friends): for effects every player's game makes by itself, like a body
+## hitting the ground.
+func play_local(sound: String, pos: Vector3, volume_db: float = 0.0, pitch_jitter: float = 0.08) -> void:
+	var rs := relay
+	relay = Callable()
+	play(sound, pos, volume_db, pitch_jitter)
+	relay = rs
+
+
 ## Plays [param sound] without position (UI, stingers).
 func play_ui(sound: String, volume_db: float = 0.0) -> void:
 	if relay.is_valid() and sound != "click":
@@ -191,6 +201,35 @@ func set_loop_volume(loop_name: String, volume_db: float, delta: float) -> void:
 func _build_all() -> void:
 	_streams["swing"] = _make(0.16, func(t: float, _i: int) -> float:
 		return _noise() * _env(t, 0.03, 0.16) * 0.5, 0.25)
+	# Swing whooshes: band-passed noise that rises then falls (two variants
+	# so repeats differ), a deeper slower one for heavy weapons.
+	for v in 2:
+		var top := 2.2 if v == 0 else 1.8
+		_streams["whoosh" if v == 0 else "whoosh_2"] = _make(0.2, func(t: float, _i: int) -> float:
+			var k := t / 0.2
+			var amp := sin(clampf(k, 0.0, 1.0) * PI)
+			return _noise() * amp * amp * 0.55 * (0.7 + 0.3 * sin(TAU * (top * 40.0) * t)), 0.18 + 0.1 * v)
+	_streams["whoosh_heavy"] = _make(0.32, func(t: float, _i: int) -> float:
+		var k := t / 0.32
+		var amp := sin(clampf(k, 0.0, 1.0) * PI)
+		return (_noise() * 0.6 + sin(TAU * 70.0 * t) * 0.3) * amp * amp * 0.7, 0.09)
+	# Flesh: a short wet slap (noise burst with a falling low body).
+	for v in 3:
+		var f0 := 180.0 + v * 35.0
+		_streams["flesh" if v == 0 else "flesh_%d" % (v + 1)] = _make(0.14, func(t: float, _i: int) -> float:
+			var body := sin(TAU * lerpf(f0, 60.0, t / 0.14) * t) * _env(t, 0.001, 0.12)
+			var wet := _noise() * _env(t, 0.001, 0.05) * (0.6 + 0.4 * sin(TAU * 330.0 * t))
+			return clampf(body * 0.7 + wet * 0.8, -1.0, 1.0), 0.45)
+	# Crack: a dry snap for heavy blows and kills (bone).
+	_streams["crack"] = _make(0.12, func(t: float, _i: int) -> float:
+		var snap := _noise() * _env(t, 0.0005, 0.03)
+		var knock := sin(TAU * 900.0 * t) * _env(t, 0.0005, 0.05) * 0.4
+		return clampf(snap * 1.2 + knock, -1.0, 1.0), 0.8)
+	# A body hitting the ground.
+	_streams["bodyfall"] = _make(0.3, func(t: float, _i: int) -> float:
+		var thump := sin(TAU * lerpf(85.0, 40.0, t / 0.3) * t) * _env(t, 0.004, 0.28)
+		var scuff := _noise() * _env(t, 0.002, 0.12) * 0.35
+		return clampf(thump + scuff, -1.0, 1.0), 0.25)
 	_streams["hit"] = _make(0.16, func(t: float, _i: int) -> float:
 		var f := lerpf(140.0, 50.0, t / 0.16)
 		return (sin(TAU * f * t) * 0.9 + _noise() * 0.35 * _env(t, 0.002, 0.04)) * _env(t, 0.002, 0.16), 0.5)

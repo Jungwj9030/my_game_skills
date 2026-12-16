@@ -292,7 +292,8 @@ func pose_walk(phase: float, amount: float, t: float) -> void:
 	leg_r.rotation = Vector3(s * 0.6 * amount, 0, 0)
 	shin_l.rotation = Vector3((0.1 + maxf(c, 0.0) * 0.9) * amount, 0, 0)
 	shin_r.rotation = Vector3((0.1 + maxf(-c, 0.0) * 0.9) * amount, 0, 0)
-	hips.position.y = _hip_y - 0.03 * amount + absf(s) * 0.05 * amount
+	hips.position = Vector3(0.0, _hip_y - 0.03 * amount + absf(s) * 0.05 * amount, 0.0)
+	hips.rotation = Vector3.ZERO
 	var breathe := sin(t * 2.2) * 0.02 * (1.0 - amount)
 	spine.rotation = Vector3(hunch + 0.08 * amount + breathe, s * 0.12 * amount, 0)
 	head.rotation = Vector3(-hunch * 0.6, -s * 0.08 * amount, 0)
@@ -300,3 +301,47 @@ func pose_walk(phase: float, amount: float, t: float) -> void:
 	arm_r.rotation = Vector3(-s * 0.55 * amount, 0, 0.08)
 	fore_l.rotation = Vector3(-0.25 - maxf(s, 0.0) * 0.4 * amount, 0, 0)
 	fore_r.rotation = Vector3(-0.25 - maxf(-s, 0.0) * 0.4 * amount, 0, 0)
+
+
+## Survivor locomotion on top of [method pose_walk]: the hips turn toward
+## where the legs are going while the chest stays on the aim, the body leans
+## into the movement and sideways into a strafe, the weight shifts from foot
+## to foot, running pumps the arms with bent elbows, and standing still the
+## body sways and glances around.
+## [param local] is the movement in the body's own frame (x right, y
+## forward), as a fraction of full speed; [param run] 0..1 blends in running.
+## Example: `body.pose_move(walk_phase, 0.8, t, Vector2(0.6, 0.6), 0.0)`
+## walks diagonally forward-right.
+func pose_move(phase: float, amount: float, t: float, local: Vector2, run: float) -> void:
+	var dir := local.normalized() if local.length() > 0.05 else Vector2(0, 1)
+	var back := dir.y < -0.35
+	# Walking backwards plays the stride in reverse instead of moonwalking.
+	pose_walk(-phase if back else phase, amount * (1.0 + 0.25 * run), t)
+	var s := sin(phase)
+	var turn := 0.0
+	if amount > 0.05:
+		var a := atan2(-dir.x, -dir.y) if back else atan2(dir.x, dir.y)
+		turn = clampf(a, -1.1, 1.1) * 0.7 * amount
+	hips.rotation.y = turn
+	hips.rotation.z = s * 0.06 * amount
+	hips.position.x = s * 0.03 * amount
+	spine.rotation.y -= turn
+	spine.rotation.x += (0.07 * dir.y * amount) + 0.3 * run
+	spine.rotation.z = -dir.x * 0.12 * amount - s * 0.04 * amount
+	head.rotation.x -= 0.2 * run
+	if run > 0.01:
+		# Sprint: elbows bent, arms pumping hard.
+		arm_l.rotation.x = lerpf(arm_l.rotation.x, s * 1.0 * amount - 0.2, run)
+		arm_r.rotation.x = lerpf(arm_r.rotation.x, -s * 1.0 * amount - 0.2, run)
+		fore_l.rotation.x = lerpf(fore_l.rotation.x, -1.4, run)
+		fore_r.rotation.x = lerpf(fore_r.rotation.x, -1.4, run)
+	var idle := 1.0 - clampf(amount * 2.0, 0.0, 1.0)
+	if idle > 0.0:
+		# Standing: weight sways between the feet, eyes wander.
+		hips.rotation.z += sin(t * 0.9) * 0.03 * idle
+		spine.rotation.z += -sin(t * 0.9) * 0.025 * idle
+		head.rotation.y += sin(t * 0.37) * 0.25 * idle
+		leg_l.rotation.z = -0.04 * idle
+		leg_r.rotation.z = 0.04 * idle
+		shin_l.rotation.x += maxf(sin(t * 0.9), 0.0) * 0.12 * idle
+		shin_r.rotation.x += maxf(-sin(t * 0.9), 0.0) * 0.12 * idle
