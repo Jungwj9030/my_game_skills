@@ -566,7 +566,16 @@
       "attack_cooldown": 1.0,
       "sight": 8.125,
       "radius": 0.344,
-      "color": "6f8f66"
+      "color": "6f8f66",
+      "lunge": {
+        "min_range": 1.2,
+        "max_range": 3.2,
+        "windup": 0.45,
+        "dash": 0.3,
+        "speed_mul": 3.4,
+        "cooldown": 4.0,
+        "grab_chance": 0.55
+      }
     },
     "runner": {
       "hp": 45.0,
@@ -576,7 +585,16 @@
       "attack_cooldown": 0.7,
       "sight": 10.625,
       "radius": 0.312,
-      "color": "9aa36a"
+      "color": "9aa36a",
+      "lunge": {
+        "min_range": 1.6,
+        "max_range": 4.4,
+        "windup": 0.32,
+        "dash": 0.3,
+        "speed_mul": 2.0,
+        "cooldown": 3.2,
+        "grab_chance": 0.3
+      }
     },
     "brute": {
       "hp": 260.0,
@@ -612,7 +630,8 @@
       "color": "8f9a48",
       "gas_radius": 2.6,
       "gas_dps": 7.0
-    }
+    },
+    "_lunge_note": "lunge(덮치기): 표적이 min_range~max_range m 안에 들어오면 windup초 웅크리며 쉭 소리(이때 구르면 피함) → dash초 동안 속도×speed_mul로 몸을 던짐 → cooldown초 쉼. 닿으면 일반 공격 피해 + grab_chance 확률로 붙잡음(grab). 맞으면 웅크림이 끊김. 이 블록이 없는 종류(덩치·비명·악취)는 덮치지 않는다."
   },
   "day_zombies": [
     6,
@@ -2177,7 +2196,10 @@
       "fire": "내 화염병 불에도 탄다. 불길에서 나오자",
       "breach": "바리케이드가 뚫렸다! 판자가 있으면 그 앞에서 E로 다시 대고, 없으면 뚫린 곳에서 들어오는 좀비를 같이 막자",
       "body": "좀비 몸에 노란 고리가 있으면 소지품이 있다. E를 길게 눌러 뒤지자. 군인·경찰은 탄약, 의사는 약, 마트 직원은 음식",
-      "calls": "휠(또는 Z)을 길게 누르면 동료를 부를 수 있다: 이리 와줘·치료해줘·기다려·따라와·저쪽으로 가자"
+      "calls": "휠(또는 Z)을 길게 누르면 동료를 부를 수 있다: 이리 와줘·치료해줘·기다려·따라와·저쪽으로 가자",
+      "grab": "붙잡혔다! Space를 빠르게 연타해 뿌리치자. 동료가 그 좀비를 때려도 풀린다. 좀비가 웅크리며 쉭 소리를 내면 덮치기 직전, 그때 Space로 구르면 피한다",
+      "lunge": "좀비가 웅크리며 쉭 소리를 내면 덮친다! 바로 Space로 옆으로 구르자",
+      "ambush": "어두운 건물 안엔 시체를 뜯는 좀비가 웅크려 있을 수 있다. Ctrl로 천천히 걸으면 더 가까이 가도 안 깬다"
     },
     "meet_note": "처음 보는 좀비(도감 codex.zombies)를 meet_radius 안에서 처음 만나면 이름·특징·대처법 카드를 한 번 띄운다(tips_seen에 meet_종류로 기록).",
     "meet_radius": 13.0,
@@ -2546,5 +2568,71 @@
         }
       }
     }
+  },
+  "grab": {
+    "_note": "붙잡힘: 덮친 좀비가 사람을 잡으면 움직이지도 휘두르지도 구르지도 못한다. Space 연타로 struggle_per_press씩 차고 초당 struggle_decay_per_second씩 빠지는 막대를 끝까지 채우거나, 동료가 그 좀비를 때리면 풀린다. 잡혀 있는 동안 first_bite초 뒤부터 bite_interval초마다 좀비 피해×bite_damage_mul로 문다(감염 확률 그대로). 풀리면 좀비는 escape_push m/s로 밀려나 escape_stun초 비틀거리고, 사람은 regrab_immunity초 동안 다시 안 잡힌다. 봇은 초당 bot_presses_per_second번 몸부림친다. max_seconds는 안전장치.",
+    "struggle_per_press": 0.14,
+    "struggle_decay_per_second": 0.3,
+    "first_bite": 0.45,
+    "bite_interval": 0.9,
+    "bite_damage_mul": 0.6,
+    "max_seconds": 7.0,
+    "bot_presses_per_second": 4.5,
+    "escape_stun": 0.9,
+    "escape_push": 4.0,
+    "regrab_immunity": 2.0,
+    "call_text": "붙잡혔어! 떼어줘!"
+  },
+  "pursuit": {
+    "_note": "쫓는 좀비가 더 끈질기게. 표적과 burst_radius m 안이면 속도×burst_mul(마지막 몇 걸음 달려듦). 낮에 시야×day_lose_mul보다 멀어져야 놓친다. 처음 사람을 본 좀비는 으르렁거려 spot_alert_radius m 안 어슬렁대던 좀비도 같은 사람을 쫓게 한다(한 마리당 spot_alert_cooldown초에 한 번).",
+    "burst_radius": 4.0,
+    "burst_mul": 1.22,
+    "day_lose_mul": 3.5,
+    "spot_alert_radius": 5.5,
+    "spot_alert_cooldown": 8.0
+  },
+  "ambush": {
+    "_note": "지붕 있는 건물 안 좀비 중 ratio만큼은 바닥에 웅크려 시체를 뜯고 있다(소리 없음, 눈 안 빛남). 사람이 wake_radius m(걸으면 wake_radius_walk m) 안에 오거나 맞거나 큰 소리가 나면 벌떡 일어나 비명과 함께 바로 덮친다. extra_per_building = 건물마다 따로 더 숨어 있는 수 [최소, 최대].",
+    "ratio": 0.6,
+    "wake_radius": 3.2,
+    "wake_radius_walk": 1.9,
+    "extra_per_building": [
+      0,
+      1
+    ]
+  },
+  "fear": {
+    "_note": "공포(화면·소리만, 규칙엔 영향 없음). 나를 쫓는 좀비가 radius m 안에서 가까울수록 커지고(가중치 합이 full_at이면 최대), 붙잡히면 최대. 밤엔 night_floor, 체력이 low_hp_ratio 아래면 low_hp_floor 이상. 오를 땐 초당 rise_per_second, 내릴 땐 fall_per_second. 심장 소리 heartbeat_db_min~max, 가까이 쫓는 좀비는 breath_radius m 안에서 breath_every초마다 거친 숨.",
+    "radius": 9.0,
+    "full_at": 2.2,
+    "night_floor": 0.15,
+    "low_hp_floor": 0.45,
+    "low_hp_ratio": 0.35,
+    "rise_per_second": 3.0,
+    "fall_per_second": 0.35,
+    "heartbeat_db_min": -30.0,
+    "heartbeat_db_max": -1.0,
+    "breath_radius": 6.0,
+    "breath_every": 1.7,
+    "desaturate": 0.35
+  },
+  "ambience": {
+    "_note": "멀리서 들리는 소리(분위기). min_seconds~max_seconds마다 화면 밖 distance m쯤에서 sounds 중 하나. 밤엔 night_mul배로 자주.",
+    "min_seconds": 14.0,
+    "max_seconds": 34.0,
+    "night_mul": 0.6,
+    "distance": 30.0,
+    "sounds": [
+      "far_scream",
+      "far_siren",
+      "far_bang",
+      "far_dog",
+      "far_wail"
+    ]
+  },
+  "character_name": {
+    "_note": "새 캐릭터 이름(직접 입력, 한글 IME 됨). 글자 수 min_length~max_length, 온라인에서도 이 이름으로 보임.",
+    "min_length": 1,
+    "max_length": 8
   }
 }

@@ -222,7 +222,7 @@ func _hello(info: Dictionary) -> void:
 	if seat < 0:
 		_refuse.rpc_id(id, "방이 가득 찼다 (최대 4명)")
 		return
-	friends[id] = {"seat": seat, "name": str(info.get("name", "친구")).left(12), "job": str(info.get("job", "nurse")),
+	friends[id] = {"seat": seat, "name": _friend_name(info), "job": str(info.get("job", "nurse")),
 		"xp": int(info.get("xp", 0)), "level": int(info.get("level", 1)), "blueprints": info.get("blueprints", [])}
 	_seat.rpc_id(id, seat)
 	_refresh_seats()
@@ -332,3 +332,9 @@ func _action(action: String, args: Array) -> void:
 	var id := multiplayer.get_remote_sender_id()
 	if g and friends.has(id):
 		g.net_on_action(int(friends[id]["seat"]), action, args)
+
+
+## A friend's name as they typed it, made safe ([CharacterName]); "친구" if empty.
+static func _friend_name(info: Dictionary) -> String:
+	var n := CharacterName.clean(str(info.get("name", "")), 12)
+	return n if n != "" else "친구"

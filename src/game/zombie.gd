@@ -18,6 +18,14 @@ extends CharacterBody3D
 ## [br]Transitions: WANDER→CHASE on sight/noise/scream or at night;
 ## CHASE→BREACH at a boarded opening; BREACH→CHASE when it breaks;
 ## CHASE→WANDER when the target is lost in daylight.
+## [br]Fear (PR "좀비를 무섭게"): normal zombies and runners lunge ([ZombieLunge]:
+## a crouch and a hiss, then a dive — roll through it) and a lunge that lands
+## may grab ([method Game.start_grab], [GrabHold]) until the survivor
+## struggles free or a teammate hits this zombie. A zombie that first sees
+## someone snarls and pulls in the wanderers around it ("pursuit"), and closes
+## the last few metres faster. Some zombies in roofed buildings lie
+## [member dormant] over a body and rise screaming when someone comes close
+## ("ambush").
 ## Type stats come from game_balance.json "zombies" (metres).
 
 signal died(zombie: Zombie)
@@ -112,6 +120,18 @@ var _lost_t := 0.0
 var _was_on_player := false
 ## Online: id shared by host and friends ([NetSync]); -1 offline.
 var net_id := -1
+## Lying over a body in a building, silent, until someone comes close ("ambush").
+var dormant := false
+## The survivor this zombie is holding ([method Game.start_grab]), or null.
+var grabbing: Survivor = null
+var _lunger: ZombieLunge
+var _lunge_dir := Vector2.ZERO
+var _lunge_hit := false
+var _spot_cd := 0.0
+var _breath_cd := 0.0
+var _rise := 0.0
+## Online pose shown on friends' screens: 0 none, 1 crouch, 2 dive, 3 grab, 4 dormant.
+var _net_pose := 0
 ## Online: seeds the look so host and friends dress it the same; -1 = game rng.
 var look_seed := -1
 ## The outfit asked for at spawn ("" = random), sent to friends.
@@ -154,6 +174,10 @@ func setup(p_game: Game, p_type: String, p_outfit: String = "") -> void:
 	_sidestep_sign = 1.0 if game.rng.randf() < 0.5 else -1.0
 	_groan_cd = game.rng.randf_range(1.0, 8.0)
 	_wobble = game.rng.randf() * TAU
+	_lunger = ZombieLunge.from_defs(_data.get("lunge"))
+	if _lunger:
+		_lunger.hold_off(game.rng.randf_range(0.6, 2.4))
+	_breath_cd = game.rng.randf_range(0.5, 2.0)
 	_build_model()
 
 
@@ -375,6 +399,13 @@ func take_hit(amount: float, dir: Vector2, _by: Survivor = null, force: float = 
 		return false
 	if _by:
 		last_hit_by = _by
+	if dormant:
+		wake(_by)
+	if grabbing:
+		# A teammate's blow tears it off the one it holds.
+		game.end_grab(grabbing, "helped", _by)
+	if _lunger and _lunger.phase == ZombieLunge.Phase.WINDUP:
+		_lunger.cancel()
 	var c := game.balance.dict("combat")
 	var heavy := force >= 1.75
 	game.sfx.play("hit", global_position, -2.0)
@@ -439,6 +470,8 @@ func lure(p: Vector2, seconds: float) -> void:
 ## further by heavy blows).
 func _die(dir: Vector2, chest: Vector3) -> void:
 	death_dir = dir
+	if grabbing:
+		game.end_grab(grabbing, "helped", last_hit_by)
 	game.fx.corpse(self, World.to3(dir))
 	game.fx.blood(chest, World.to3(dir.normalized()), 16)
 	game.sfx.play("kill", global_position, 0.0)
@@ -455,9 +488,56 @@ func slow(mul: float, seconds: float) -> void:
 
 ## Makes the zombie hunt [param s] (noise, scream).
 func alert(s: Survivor) -> void:
+	if dormant:
+		wake(s)
+		return
 	if s and not s.stats.is_downed:
 		target = s
 		state = State.CHASE
+
+
+## Thrown off by someone breaking its hold: pushed along [param dir] at
+## [param push] m/s and staggering for [param stun] seconds; no lunge for a while.
+func shove(dir: Vector2, push: float, stun: float) -> void:
+	_knock = dir * push
+	_stun = maxf(_stun, stun)
+	_attack_cd = maxf(_attack_cd, stun)
+	_stagger = 1.0
+	_hit_force = 1.5
+	_set_hit_dir(dir)
+	if _lunger:
+		_lunger.cancel()
+
+
+## Lays this zombie down over a body (silent, eyes dark) until someone comes
+## close, it is hit or a loud noise wakes it.
+func make_dormant() -> void:
+	dormant = true
+	_groan_cd = 9999.0
+
+
+## Rises from a [member dormant] crouch with a shriek and goes for [param s]
+## (or the nearest survivor), lunging at once.
+func wake(s: Survivor = null) -> void:
+	if not dormant:
+		return
+	dormant = false
+	_groan_cd = game.rng.randf_range(4.0, 9.0)
+	_rise = 0.5
+	if s == null or s.stats.is_downed:
+		var best := INF
+		for o in game.survivors:
+			var d := plane_pos().distance_to(o.plane_pos())
+			if not o.stats.is_downed and d < best:
+				best = d
+				s = o
+	if s:
+		target = s
+		state = State.CHASE
+		_face(plane_pos().direction_to(s.plane_pos()))
+	if _lunger:
+		_lunger.phase = ZombieLunge.Phase.READY
+	game.on_ambush(self, s)
 
 
 func _physics_process(delta: float) -> void:
@@ -474,6 +554,24 @@ func _physics_process(delta: float) -> void:
 	_lunge = maxf(_lunge - delta, 0.0)
 	_slow_time = maxf(_slow_time - delta, 0.0)
 	_lure_time = maxf(_lure_time - delta, 0.0)
+	_spot_cd = maxf(_spot_cd - delta, 0.0)
+	_rise = maxf(_rise - delta, 0.0)
+	if dormant:
+		_tick_dormant()
+		_animate()
+		return
+	if grabbing:
+		_tick_grab()
+		_animate()
+		return
+	if _lunger:
+		var entered := _lunger.tick(delta)
+		if entered == ZombieLunge.Phase.DASH:
+			_lunge_hit = false
+			if target:
+				_lunge_dir = plane_pos().direction_to(target.plane_pos())
+			game.sfx.play("lunge", global_position, 3.0, 0.12)
+	_breathe(delta)
 	_wobble += delta * speed * 2.5
 	_groan_cd -= delta
 	if _groan_cd <= 0.0:
@@ -521,7 +619,25 @@ func _physics_process(delta: float) -> void:
 		State.CHASE:
 			if target:
 				var dist := me.distance_to(target.plane_pos())
-				if dist <= radius + 0.55 and not target.stats.is_downed:
+				if _lunger and _lunger.phase == ZombieLunge.Phase.WINDUP:
+					# The tell: crouched, eyes on the target, about to dive.
+					_face(me.direction_to(target.plane_pos()))
+					_lunge_dir = me.direction_to(target.plane_pos())
+				elif _lunger and _lunger.phase == ZombieLunge.Phase.DASH:
+					dir = _lunge_dir
+					if not _lunge_hit and dist <= radius + 0.6:
+						_lunge_hit = true
+						_lunger.cancel()
+						_land_lunge()
+				elif _lunger and _stun <= 0.0 and _via == null and target.grabbed_by == null \
+						and not target.stats.is_downed and _lunger.can_start(dist):
+					_lunger.start()
+					game.fear_stats["lunges"] += 1
+					_face(me.direction_to(target.plane_pos()))
+					game.sfx.play("hiss", global_position, 0.0, 0.1)
+					if target == game.player:
+						game.show_tip("lunge")
+				elif dist <= radius + 0.55 and not target.stats.is_downed:
 					_face(me.direction_to(target.plane_pos()))
 					if _attack_cd <= 0.0:
 						_attack_cd = attack_cooldown
@@ -549,11 +665,21 @@ func _physics_process(delta: float) -> void:
 			dir = me.direction_to(game.world.next_waypoint(me, _wander_to))
 	var move_speed := speed if (state != State.WANDER or _lure_time > 0.0) else speed * 0.5
 	move_speed *= _phase_mul("speed")
+	if state == State.CHASE and target and _via == null \
+			and me.distance_to(target.plane_pos()) <= game.balance.f("pursuit.burst_radius", 4.0):
+		# The last few steps: it lurches in faster.
+		move_speed *= game.balance.f("pursuit.burst_mul", 1.2)
+	if _lunger and _lunger.phase == ZombieLunge.Phase.DASH:
+		move_speed = speed * _phase_mul("speed") * _lunger.speed_mul
+	elif _lunger and _lunger.phase == ZombieLunge.Phase.WINDUP:
+		move_speed = 0.0
 	if _slow_time > 0.0:
 		move_speed *= _slow_mul
 	if _stun > 0.0:
 		move_speed *= 0.15
-	if _sidestep > 0.0:
+		if _lunger and _lunger.phase == ZombieLunge.Phase.DASH:
+			_lunger.cancel()
+	if _sidestep > 0.0 and not (_lunger and _lunger.phase == ZombieLunge.Phase.DASH):
 		dir = (dir + dir.orthogonal() * _sidestep_sign * 1.5).normalized()
 	var v := dir * move_speed + _knock
 	velocity = Vector3(v.x, 0.0, v.y)
@@ -565,6 +691,80 @@ func _physics_process(delta: float) -> void:
 	if dir != Vector2.ZERO:
 		_face(dir)
 	_animate()
+
+
+## A lunge reached its target: a blow, and maybe a grab (unless rolled through).
+func _land_lunge() -> void:
+	if target == null or target.stats.is_downed:
+		return
+	var me := plane_pos()
+	var to := me.direction_to(target.plane_pos())
+	_attack_cd = attack_cooldown
+	_lunge = 0.25
+	if target.is_dodging():
+		target.take_zombie_hit(0.0, to, type)
+		return
+	target.take_zombie_hit(damage * _phase_mul("damage"), to, type)
+	if not target.stats.is_downed and game.rng.randf() < _lunger.grab_chance:
+		game.start_grab(self, target)
+
+
+## Holding someone: stands on them, faces them; [Survivor] runs the hold.
+func _tick_grab() -> void:
+	if not is_instance_valid(grabbing) or grabbing.grabbed_by != self or grabbing.stats.is_downed:
+		grabbing = null
+		return
+	var to := grabbing.plane_pos() - plane_pos()
+	_face(to)
+	var want := grabbing.plane_pos() - to.normalized() * (radius + 0.42)
+	var v := (want - plane_pos()) * 8.0
+	velocity = Vector3(v.x, 0.0, v.y)
+	move_and_slide()
+	global_position.y = 0.0
+
+
+## Lying over a body: wakes when someone comes close (closer when walking).
+func _tick_dormant() -> void:
+	velocity = Vector3.ZERO
+	var near := game.balance.f("ambush.wake_radius", 3.2)
+	var quiet := game.balance.f("ambush.wake_radius_walk", 1.9)
+	for s in game.survivors:
+		if s.stats.is_downed:
+			continue
+		var d := plane_pos().distance_to(s.plane_pos())
+		if d <= (quiet if s.walking else near):
+			wake(s)
+			return
+
+
+## First sight of someone by day: a snarl that pulls in the wanderers near it.
+func _spotted(s: Survivor) -> void:
+	if s == null or _spot_cd > 0.0 or type == "boss":
+		return
+	var cd := game.balance.f("pursuit.spot_alert_cooldown", 8.0)
+	_spot_cd = cd
+	game.sfx.play("snarl", global_position, 2.0, 0.15)
+	var r := game.balance.f("pursuit.spot_alert_radius", 5.5)
+	for o in game.zombies:
+		if o != self and o.state == State.WANDER and not o.dormant and o.type != "boss" \
+				and o.plane_pos().distance_to(plane_pos()) <= r:
+			o._spot_cd = cd
+			o.alert(s)
+
+
+## Hunting zombies close to the local player breathe raggedly now and then.
+func _breathe(delta: float) -> void:
+	_breath_cd -= delta
+	if _breath_cd > 0.0:
+		return
+	var every := game.balance.f("fear.breath_every", 1.7)
+	_breath_cd = every * game.rng.randf_range(0.8, 1.4)
+	if state == State.WANDER or game.player == null:
+		return
+	var d := plane_pos().distance_to(game.player.plane_pos())
+	var r := game.balance.f("fear.breath_radius", 6.0)
+	if d <= r:
+		game.sfx.play_local("breath", global_position + Vector3(0, 1.5, 0), lerpf(2.0, -8.0, d / r), 0.15)
 
 
 func _face(d: Vector2) -> void:
@@ -633,6 +833,7 @@ func _animate() -> void:
 			var arm := _arm_r if _swipe_right else _arm_l
 			var side := 1.0 if _swipe_right else -1.0
 			arm.rotation = Vector3(lerpf(-2.7, -0.9, slam), lerpf(0.6, -0.5, slam) * side, 0)
+	_pose_fear()
 	if type == "screamer" and _scream_cd > float(_data.get("scream_cooldown", 9.0)) - 1.0:
 		_body.head.rotation.x = -0.6
 		_arm_l.rotation = Vector3(-2.4, 0, -0.5)
@@ -646,6 +847,74 @@ func _animate() -> void:
 	if _hp_bar.visible:
 		_hp_bar.scale.x = maxf(hp / max_hp, 0.02)
 	_update_mark(dt)
+
+
+## Crouch before a lunge, the dive itself, the grab, and lying over a body.
+func _pose_fear() -> void:
+	var t := Time.get_ticks_msec() * 0.001 + _phase_off
+	var pose := _net_pose if game.net_puppet else _fear_pose()
+	var crouch := 0.0
+	if pose == 4:
+		crouch = 1.0
+	elif _rise > 0.0:
+		crouch = _rise / 0.5
+	if crouch > 0.0:
+		# Kneeling over a body, tearing at it.
+		var k := ease(crouch, 0.6)
+		_body.hips.position.y -= 0.52 * k
+		_body.leg_l.rotation.x = lerpf(_body.leg_l.rotation.x, -1.45, k)
+		_body.leg_r.rotation.x = lerpf(_body.leg_r.rotation.x, -1.3, k)
+		_body.shin_l.rotation.x = lerpf(_body.shin_l.rotation.x, 2.35, k)
+		_body.shin_r.rotation.x = lerpf(_body.shin_r.rotation.x, 2.2, k)
+		_body.spine.rotation.x += 0.95 * k
+		_body.head.rotation.x += (0.35 + 0.14 * sin(t * 9.0)) * k
+		_arm_l.rotation = _arm_l.rotation.lerp(Vector3(-0.55 + 0.25 * sin(t * 9.0), 0, -0.2), k)
+		_arm_r.rotation = _arm_r.rotation.lerp(Vector3(-0.7 - 0.25 * sin(t * 9.0 + 1.0), 0, 0.2), k)
+		_rig.rotation.z *= 1.0 - k
+		return
+	match pose:
+		1:
+			# The tell: drops low, arms flung back like claws, trembling.
+			var k := ease(_lunger.windup_ratio() if _lunger and not game.net_puppet else 0.8, 0.5)
+			var shake := sin(t * 47.0) * 0.05 * k
+			_body.hips.position.y -= 0.22 * k
+			_body.spine.rotation.x += 0.55 * k + shake
+			_body.leg_l.rotation.x -= 0.55 * k
+			_body.leg_r.rotation.x -= 0.35 * k
+			_body.shin_l.rotation.x += 0.9 * k
+			_body.shin_r.rotation.x += 0.8 * k
+			_body.head.rotation.x -= 0.5 * k
+			_arm_l.rotation = Vector3(lerpf(_arm_l.rotation.x, -2.3, k), 0, -0.7 * k)
+			_arm_r.rotation = Vector3(lerpf(_arm_r.rotation.x, -2.3, k), 0, 0.7 * k)
+		2:
+			# The dive: flat out, arms first.
+			_body.spine.rotation.x += 0.75
+			_body.head.rotation.x -= 0.6
+			_body.leg_l.rotation.x = 0.7
+			_body.leg_r.rotation.x = -0.4
+			_arm_l.rotation = Vector3(-PI / 2 - 0.15, 0, 0.15)
+			_arm_r.rotation = Vector3(-PI / 2 - 0.15, 0, -0.15)
+		3:
+			# Holding on and biting.
+			_body.spine.rotation.x += 0.45
+			_body.head.rotation.x += 0.35 + 0.25 * maxf(sin(t * 13.0), 0.0)
+			_arm_l.rotation = Vector3(-1.4 + 0.12 * sin(t * 21.0), 0.35, -0.1)
+			_arm_r.rotation = Vector3(-1.4 + 0.12 * cos(t * 19.0), -0.35, 0.1)
+			_body.fore_l.rotation.x = -0.9
+			_body.fore_r.rotation.x = -0.9
+			_rig.rotation.z = sin(t * 23.0) * 0.06
+
+
+func _fear_pose() -> int:
+	if dormant:
+		return 4
+	if grabbing:
+		return 3
+	if _lunger and _lunger.phase == ZombieLunge.Phase.WINDUP:
+		return 1
+	if _lunger and _lunger.phase == ZombieLunge.Phase.DASH:
+		return 2
+	return 0
 
 
 ## True when this zombie is (about) inside the camera's view.
@@ -674,9 +943,12 @@ func _update_mark(dt: float) -> void:
 	_mark.visible = on_player or _lost_t > 0.0
 	if not _mark.visible:
 		return
-	_mark.text = "!" if on_player else "?"
+	var crouching := (_net_pose if game.net_puppet else _fear_pose()) == 1
+	_mark.text = ("!!" if crouching else "!") if on_player else "?"
 	_mark.modulate = Color("ff3b2f") if on_player else Color("ffd24a")
 	var k := 1.0 + 0.9 * sin(_mark_pop / 0.45 * PI) if _mark_pop > 0.0 else 1.0
+	if crouching:
+		k = 1.5 + 0.3 * sin(Time.get_ticks_msec() * 0.04)
 	_mark.scale = Vector3.ONE * k
 
 
@@ -739,12 +1011,14 @@ func _decide() -> void:
 			_via = null
 			state = State.WANDER
 			return
-	elif not aggressive and state == State.CHASE and td > sight * 2.5:
+	elif not aggressive and state == State.CHASE and td > sight * game.balance.f("pursuit.day_lose_mul", 2.5):
 		target = null
 		state = State.WANDER
 		return
 	if state == State.WANDER:
 		state = State.CHASE
+		if not game.is_night() and _lure_time <= 0.0:
+			_spotted(target)
 	lurk_in = null
 	var st := game.world.shelter_at(target.plane_pos())
 	var sm := game.world.shelter_at(me)
@@ -834,7 +1108,7 @@ func net_state() -> Array:
 	var seat := target.index if target and is_instance_valid(target) else -1
 	return [net_id, snappedf(global_position.x, 0.01), snappedf(global_position.z, 0.01), snappedf(_facing, 0.01),
 		int(state), snappedf(hp / maxf(max_hp, 0.01), 0.001), snappedf(_lunge, 0.01), seat, 1 if _swipe_right else 0,
-		snappedf(_hit_angle, 0.01) + (100.0 if _hit_force >= 1.75 else 0.0)]
+		snappedf(_hit_angle, 0.01) + (100.0 if _hit_force >= 1.75 else 0.0), _fear_pose()]
 
 
 ## Friend: takes the host's state from [method net_state].
@@ -858,6 +1132,11 @@ func net_apply(d: Array) -> void:
 	var seat := int(d[7])
 	target = game.survivors[seat] if seat >= 0 and seat < game.survivors.size() else null
 	_swipe_right = int(d[8]) == 1
+	if d.size() > 10:
+		var pose := int(d[10])
+		if _net_pose == 4 and pose != 4:
+			_rise = 0.5
+		_net_pose = pose
 
 
 ## Friend: moves toward the host's position and animates (no thinking).
@@ -869,4 +1148,7 @@ func net_tick(delta: float) -> void:
 	_net_vel = (global_position - before) / maxf(delta, 0.001)
 	_wobble += delta * speed * 2.5 * (game.zombie_phase_mul("speed") if type != "boss" else 1.0)
 	_facing = lerp_angle(_facing, _net_facing, clampf(delta * 15.0, 0.0, 1.0))
+	_rise = maxf(_rise - delta, 0.0)
+	if _net_pose != 4:
+		_breathe(delta)
 	_animate()

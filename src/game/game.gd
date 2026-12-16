@@ -171,6 +171,15 @@ var roster: CharacterRoster
 var choosing_character := false
 ## True when the profession screen makes a new character.
 var making_character := false
+## True while the name screen is up (after picking the new character's job,
+## or renaming a saved one). See [method confirm_name].
+var naming_character := false
+## Job picked for the character being named.
+var naming_job := ""
+## Index of the saved character being renamed, or -1 for a new one.
+var renaming := -1
+## Why the typed name was refused ("" when fine), shown on the name screen.
+var name_problem := ""
 ## Teammate jobs: "balanced", "same" or "random".
 var team_mix := "balanced"
 ## What the run earned the character (results screen).
@@ -208,6 +217,12 @@ var _listener: AudioListener3D
 var _vignette: TextureRect
 var _hurt: TextureRect
 var _hurt_flash := 0.0
+## How scared the local player should feel (heartbeat, edges, colour). Look only.
+var fear: FearMeter
+var _amb_rng := RandomNumberGenerator.new()
+var _amb_in := 10.0
+## This run: grabs, grabs broken by struggling, by a teammate, and ambushes.
+var fear_stats := {"grabs": 0, "struggled": 0, "helped": 0, "ambushes": 0, "lunges": 0}
 var _group_side: Dictionary = {}
 var _spawned_this_night := 0
 var _crate_dropped := false
@@ -456,7 +471,7 @@ func _begin_run() -> void:
 
 ## True while a start screen (character, job, team size) is up.
 func in_menu() -> bool:
-	return choosing_team or choosing_profession or choosing_character or in_lobby
+	return choosing_team or choosing_profession or choosing_character or naming_character or in_lobby
 
 
 ## A throwaway character for demo runs (`--class`, `--level`); never saved.
@@ -540,18 +555,91 @@ func _set_team(n: int) -> void:
 
 
 ## Called by the job screen when making a new character: it gets job
-## [param id] and a name, is saved, and the team screen comes up.
+## [param id], then the name screen comes up ([method confirm_name]).
 func choose_profession(id: String) -> void:
 	if not choosing_profession:
 		return
 	choosing_profession = false
-	making_character = false
-	profile = roster.add(_new_name(), id)
-	if profile == null:
-		profile = _demo_profile(id)
-	SaveStore.save_roster(roster)
+	naming_job = id
+	renaming = -1
+	name_problem = ""
+	naming_character = true
 	sfx.play_ui("click")
+
+
+## Name suggested on the name screen (a random free one from
+## "character_names", or the character's own name when renaming).
+func suggested_name() -> String:
+	if renaming >= 0 and renaming < roster.characters.size():
+		return roster.characters[renaming].name
+	return _new_name()
+
+
+## Starts renaming saved character [param index] (character screen, R).
+func rename_character(index: int) -> void:
+	if not choosing_character or index < 0 or index >= roster.characters.size():
+		return
+	choosing_character = false
+	renaming = index
+	name_problem = ""
+	naming_character = true
+	sfx.play_ui("click")
+
+
+## Names taken by other characters on this computer.
+func _taken_names() -> Array:
+	var out := []
+	for i in roster.characters.size():
+		if i != renaming:
+			out.append(roster.characters[i].name)
+	return out
+
+
+## Called by the name screen with what the player typed. A bad name (empty,
+## too long, already used — [CharacterName]) stays on the screen with
+## [member name_problem]; a good one makes (or renames) the character and
+## moves on. Returns true when accepted.
+func confirm_name(typed: String) -> bool:
+	if not naming_character:
+		return false
+	var defs := balance.dict("character_name")
+	var lo := int(defs.get("min_length", 1))
+	var hi := int(defs.get("max_length", 8))
+	name_problem = CharacterName.problem(typed, _taken_names(), lo, hi)
+	if name_problem != "":
+		sfx.play_ui("empty", -6.0)
+		return false
+	var clean := CharacterName.clean(typed, hi)
+	naming_character = false
+	sfx.play_ui("click")
+	if renaming >= 0:
+		roster.characters[renaming].name = clean
+		renaming = -1
+		SaveStore.save_roster(roster)
+		choosing_character = true
+		return true
+	making_character = false
+	profile = roster.add(clean, naming_job)
+	if profile == null:
+		profile = _demo_profile(naming_job)
+		profile.name = clean
+	SaveStore.save_roster(roster)
 	choosing_team = true
+	return true
+
+
+## Leaves the name screen: back to the job cards (new) or the character list.
+func cancel_name() -> void:
+	if not naming_character:
+		return
+	naming_character = false
+	name_problem = ""
+	if renaming >= 0:
+		renaming = -1
+		choosing_character = true
+	else:
+		choosing_profession = true
+	sfx.play_ui("click")
 
 
 func _new_name() -> String:
@@ -806,8 +894,11 @@ func _process(delta: float) -> void:
 	_hurt.modulate.a = maxf(_hurt_flash, (0.35 + 0.15 * sin(_run_time * 6.0)) if low else 0.0)
 	var night := cycle.phase == DayNightCycle.Phase.NIGHT
 	sfx.set_loop_volume("rain", (-10.0 if night else -16.0) if _rain.emitting else -80.0, delta)
-	sfx.set_loop_volume("drone", -8.0 if night else (-16.0 if cycle.is_dusk() else -80.0), delta)
-	sfx.set_loop_volume("heartbeat", -2.0 if low else -80.0, delta)
+	# A low dread bed under everything; it swells at dusk and at night.
+	sfx.set_loop_volume("drone", -6.0 if night else (-12.0 if cycle.is_dusk() else -22.0), delta)
+	_tick_dread(delta)
+	if player.is_grabbed():
+		_hurt.modulate.a = maxf(_hurt.modulate.a, 0.45 + 0.2 * sin(_run_time * 14.0))
 	sfx.set_loop_volume("generator", _generator_volume(), delta)
 	_mix_music(night, delta)
 	if ping_time_left > 0.0:
@@ -860,6 +951,10 @@ func _mix_music(night: bool, delta: float) -> void:
 
 ## One-line state summary for smoke runs.
 func run_summary() -> String:
+	return _run_summary() + " fear=%s" % JSON.stringify(fear_stats)
+
+
+func _run_summary() -> String:
 	var downed := 0
 	for s in survivors:
 		if s.stats.is_downed:
@@ -997,7 +1092,7 @@ class _PausedKeys extends Node:
 func _settings_key(event: InputEvent) -> bool:
 	if not (event is InputEventKey and event.pressed and not event.echo):
 		return false
-	if (event as InputEventKey).physical_keycode != KEY_O or settings_open:
+	if (event as InputEventKey).physical_keycode != KEY_O or settings_open or naming_character:
 		return false
 	if not (get_tree().paused or in_menu() or (net and not in_lobby)):
 		return false
@@ -1093,7 +1188,8 @@ func _update_lighting() -> void:
 	# At night the edges close in, more so while something hunts nearby.
 	var threat := _night_threat() if k > 0.5 else 0.0
 	look.threat = lerpf(look.threat, threat, 0.05)
-	var edge := (0.85 + 0.15 * look.threat) if k > 0.5 else (0.55 if world.indoor else 0.35)
+	var edge := (0.85 + 0.15 * look.threat) if k > 0.5 else (0.62 if world.indoor else 0.5)
+	edge = minf(edge + 0.3 * look.fear, 1.0)
 	_vignette.modulate.a = lerpf(_vignette.modulate.a, edge, 0.03)
 
 
@@ -1592,10 +1688,18 @@ func _spawn_day_zombies() -> void:
 		if occupied:
 			continue
 		var lurkers := rng.randi_range(int(lurk[0]), int(lurk[1]))
-		for _i in (scaling.count(lurkers) if lurkers > 0 else 0):
+		var amb := balance.dict("ambush")
+		var extra: Array = amb.get("extra_per_building", [0, 0])
+		var hidden := rng.randi_range(int(extra[0]), int(extra[1])) if extra.size() == 2 else 0
+		var total := (scaling.count(lurkers) if lurkers > 0 else 0) + hidden
+		for i in total:
 			var r := sh.rect.grow(-1.2)
 			var p := Vector2(rng.randf_range(r.position.x, r.end.x), rng.randf_range(r.position.y, r.end.y))
-			_spawn_zombie("normal", p, false, sh.zombie_outfit).lurk_in = sh
+			var z := _spawn_zombie("normal", p, false, sh.zombie_outfit)
+			z.lurk_in = sh
+			# Some lie over a body in the dark, waiting (매복).
+			if i >= total - hidden or rng.randf() < float(amb.get("ratio", 0.0)):
+				make_ambusher(z)
 	var clustered := int(round(n * balance.f("day_zombie_cluster_ratio", 0.0)))
 	for i in n:
 		var p: Vector2
@@ -1675,6 +1779,8 @@ func _prune_bodies() -> void:
 
 
 func _on_survivor_down(s: Survivor) -> void:
+	if s.grabbed_by:
+		end_grab(s, "down")
 	sfx.play("down", s.global_position, 2.0)
 	s.down_report = explain_down(s)
 	if s == player:
@@ -1741,6 +1847,115 @@ func on_survivor_hit(s: Survivor, dir: Vector2) -> void:
 	personal(s, "shake", [0.3])
 	personal(s, "punch", [0.04])
 	personal(s, "hurt", [0.7])
+
+
+## Lays [param z] down over a body (dark stain under it) until someone comes
+## close ([method Zombie.make_dormant]).
+func make_ambusher(z: Zombie) -> void:
+	z.make_dormant()
+	fx.stain(z.global_position + Vector3(0.3, 0, 0.2), 0.7, Color("3a0808"))
+
+
+## [param z] grabbed [param s] after a lunge (붙잡힘): [param s] is held until
+## they struggle free (Space) or a teammate hits [param z] ([method end_grab]).
+func start_grab(z: Zombie, s: Survivor) -> void:
+	if s.grabbed_by != null or s.grab_immune > 0.0 or s.stats.is_downed or z.grabbing != null or z.hp <= 0.0:
+		return
+	var defs := balance.dict("grab")
+	s.grabbed_by = z
+	s.grab = GrabHold.from_defs(defs)
+	z.grabbing = s
+	fear_stats["grabs"] += 1
+	sfx.play("grab", s.global_position + Vector3(0, 1.2, 0), 3.0, 0.1)
+	personal(s, "sting", ["sting_grab", -1.0])
+	personal(s, "shake", [0.55])
+	personal(s, "punch", [0.08])
+	personal(s, "hurt", [1.0])
+	s.say(str(defs.get("call_text", "붙잡혔어! 떼어줘!")), Color("ff6a5a"), 2.4)
+	if s == player:
+		show_tip("grab")
+
+
+## Ends [param s]'s hold. [param why]: "struggle" (broke free), "helped" (a
+## teammate [param by] hit the zombie), "down". The zombie is shoved off,
+## staggers, and [param s] cannot be grabbed again for a moment.
+func end_grab(s: Survivor, why: String, by: Survivor = null) -> void:
+	var z := s.grabbed_by
+	s.grabbed_by = null
+	s.grab = null
+	var defs := balance.dict("grab")
+	s.grab_immune = float(defs.get("regrab_immunity", 2.0))
+	if z and is_instance_valid(z):
+		z.grabbing = null
+		if z.hp > 0.0 and why != "down":
+			z.shove(s.plane_pos().direction_to(z.plane_pos()), float(defs.get("escape_push", 4.0)),
+				float(defs.get("escape_stun", 0.9)))
+	if why == "down":
+		return
+	fear_stats["struggled" if why == "struggle" else "helped"] += 1
+	sfx.play("shove", s.global_position + Vector3(0, 1.0, 0), 0.0, 0.15)
+	if why == "struggle":
+		personal(s, "dmg", [s.global_position + Vector3(0, 2.1, 0), 0.0, false, "뿌리쳤다!"])
+	elif by and by != s:
+		personal(s, "toast", ["%s이(가) 좀비를 떼어냈다!" % by.display_name])
+		personal(by, "dmg", [s.global_position + Vector3(0, 2.1, 0), 0.0, false, "떼어냈다!"])
+
+
+## A held survivor is bitten (each [GrabHold] bite).
+func on_grab_bite(s: Survivor, z: Zombie) -> void:
+	var dmg := z.damage * zombie_phase_mul("damage") * balance.f("grab.bite_damage_mul", 0.6)
+	s.take_zombie_hit(dmg, z.plane_pos().direction_to(s.plane_pos()), z.type)
+	sfx.play("bite", s.global_position + Vector3(0, 1.4, 0), 2.0, 0.15)
+	fx.blood(s.global_position + Vector3(0, 1.4, 0), Vector3.UP, 10, Color("8a1a1a"))
+
+
+## A [member Zombie.dormant] zombie rose at [param s]: a shriek, a jolt.
+func on_ambush(z: Zombie, s: Survivor) -> void:
+	fear_stats["ambushes"] += 1
+	sfx.play("shriek", z.global_position + Vector3(0, 1.4, 0), 6.0, 0.08)
+	shake_at(z.global_position, 0.35)
+	if s:
+		personal(s, "sting", ["sting_ambush", 0.0])
+		personal(s, "hurt", [0.35])
+		if s == player:
+			show_tip("ambush")
+
+
+## Far-off sounds of a dying city now and then (a scream, a siren, a crash),
+## and the local player's fear: heartbeat, breathing edges, drained colour.
+func _tick_dread(delta: float) -> void:
+	if fear == null:
+		fear = FearMeter.from_defs(balance.dict("fear"))
+		_amb_rng.randomize()
+	var night := is_night()
+	var amb := balance.dict("ambience")
+	_amb_in -= delta
+	if _amb_in <= 0.0 and not in_menu() and not ended:
+		var lo := float(amb.get("min_seconds", 14.0))
+		var hi := float(amb.get("max_seconds", 34.0))
+		_amb_in = _amb_rng.randf_range(lo, hi) * (float(amb.get("night_mul", 0.6)) if night else 1.0)
+		var sounds: Array = amb.get("sounds", [])
+		if not sounds.is_empty():
+			var at := _cam_target + Vector2.from_angle(_amb_rng.randf() * TAU) * float(amb.get("distance", 30.0))
+			sfx.play_local(str(sounds[_amb_rng.randi_range(0, sounds.size() - 1)]), World.to3(at, 3.0), 4.0, 0.12)
+	var dists := []
+	var p := player.plane_pos()
+	var r := fear.radius
+	for z in zombies:
+		if z.dormant or z.state == Zombie.State.WANDER:
+			continue
+		var d := z.plane_pos().distance_to(p)
+		if d <= r and (z.target == player or net_puppet or d < 3.0):
+			dists.append(d)
+	var alive := not player.stats.is_downed and not ended and not in_menu()
+	var level := fear.update(dists if alive else [], player.stats.hp / maxf(player.stats.max_hp, 1.0),
+		night and alive, alive and player.is_grabbed(), delta)
+	var f := balance.dict("fear")
+	var hb := lerpf(float(f.get("heartbeat_db_min", -30.0)), float(f.get("heartbeat_db_max", -1.0)), level)
+	sfx.set_loop_volume("heartbeat", hb if level > 0.1 else -80.0, delta)
+	sfx.set_loop_pitch("heartbeat", fear.heart_rate())
+	if look:
+		look.fear = level
 
 
 ## Called by a screamer: nearby zombies hunt its target, and more arrive.
@@ -2055,6 +2270,8 @@ func _end(p_won: bool) -> void:
 	if ended:
 		return
 	ended = true
+	if _args.has("autoplay"):
+		print("END t=%d night=%d won=%s" % [int(_run_time), cycle.night_index, p_won])
 	won = p_won
 	if not p_won and down_report.is_empty() and player.stats.is_downed:
 		down_report = explain_down(player)

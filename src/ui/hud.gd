@@ -26,6 +26,11 @@ var _hint_line := ""
 var _hint_at := -1
 ## Character whose records the codex screen shows (index in the roster).
 var codex_char := 0
+## Name box on the new-character name screen (a real LineEdit, so Korean
+## typed with the IME composes as usual).
+var _name_edit: LineEdit
+var _name_ok: Button
+var _name_dice: Button
 
 
 func _ready() -> void:
@@ -35,6 +40,86 @@ func _ready() -> void:
 	_canvas.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_canvas.draw.connect(_draw_hud)
 	add_child(_canvas)
+	_build_name_box()
+
+
+func _build_name_box() -> void:
+	_name_edit = LineEdit.new()
+	_name_edit.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_name_edit.placeholder_text = "이름을 적어 주세요"
+	_name_edit.visible = false
+	_name_edit.text_submitted.connect(func(t: String) -> void: _submit_name(t))
+	_name_edit.text_changed.connect(func(_t: String) -> void:
+		if game:
+			game.name_problem = "")
+	_name_edit.gui_input.connect(func(e: InputEvent) -> void:
+		if e is InputEventKey and e.pressed and not e.echo and (e as InputEventKey).keycode == KEY_ESCAPE:
+			_name_edit.accept_event()
+			game.cancel_name())
+	add_child(_name_edit)
+	_name_ok = Button.new()
+	_name_ok.text = "이 이름으로"
+	_name_ok.visible = false
+	_name_ok.pressed.connect(func() -> void: _submit_name(_name_edit.text))
+	add_child(_name_ok)
+	_name_dice = Button.new()
+	_name_dice.text = "추천 이름"
+	_name_dice.visible = false
+	_name_dice.pressed.connect(func() -> void:
+		_name_edit.text = game.suggested_name() if game.renaming < 0 else game._new_name()
+		_name_edit.caret_column = _name_edit.text.length()
+		_name_edit.grab_focus())
+	add_child(_name_dice)
+
+
+## Rounded panel look for a LineEdit or Button (normal, hover, focus, pressed).
+func _style_box(c: Control, bg: Color, border: Color) -> void:
+	for state in ["normal", "hover", "focus", "pressed", "read_only"]:
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = bg.lightened(0.12) if state in ["hover", "pressed"] else bg
+		sb.set_corner_radius_all(10)
+		sb.border_color = border if state != "normal" or c is LineEdit else border.darkened(0.3)
+		sb.set_border_width_all(2)
+		sb.content_margin_left = 12
+		sb.content_margin_right = 12
+		c.add_theme_stylebox_override(state, sb)
+
+
+func _submit_name(t: String) -> void:
+	if game and game.naming_character and not game.confirm_name(t):
+		_name_edit.grab_focus()
+
+
+## Shows the name box while the name screen is up (styled on first show,
+## when the game font exists).
+func _sync_name_box(vs: Vector2) -> void:
+	var on := game != null and game.naming_character
+	if on and not _name_edit.visible:
+		var hi := int(game.balance.dict("character_name").get("max_length", 8))
+		_name_edit.max_length = hi
+		for c in [_name_edit, _name_ok, _name_dice]:
+			c.add_theme_font_override("font", game.font)
+		_name_edit.add_theme_font_size_override("font_size", 30)
+		_name_ok.add_theme_font_size_override("font_size", 20)
+		_name_dice.add_theme_font_size_override("font_size", 16)
+		_style_box(_name_edit, Color(0.1, 0.11, 0.14, 0.98), Color("f2d14b"))
+		_style_box(_name_ok, Color(0.24, 0.36, 0.22, 0.98), Color("9fe08a"))
+		_style_box(_name_dice, Color(0.16, 0.17, 0.21, 0.98), Color(1, 1, 1, 0.25))
+		_name_edit.text = game.suggested_name()
+		_name_edit.select_all()
+		_name_edit.grab_focus()
+	_name_edit.visible = on
+	_name_ok.visible = on
+	_name_dice.visible = on
+	if on:
+		_name_edit.size = Vector2(360, 56)
+		_name_edit.position = Vector2(vs.x * 0.5 - 180, vs.y * 0.42)
+		_name_ok.size = Vector2(170, 44)
+		_name_ok.position = Vector2(vs.x * 0.5 - 175, vs.y * 0.42 + 76)
+		_name_dice.size = Vector2(170, 44)
+		_name_dice.position = Vector2(vs.x * 0.5 + 5, vs.y * 0.42 + 76)
+	elif _name_edit.has_focus():
+		_name_edit.release_focus()
 
 
 ## Adds [param msg] to the message log.
@@ -67,6 +152,11 @@ func show_results(_won: bool) -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if game == null or not game.in_menu() or game.in_lobby:
+		return
+	if game.naming_character:
+		if event is InputEventKey and event.pressed and (event as InputEventKey).keycode == KEY_ESCAPE:
+			game.cancel_name()
+			get_viewport().set_input_as_handled()
 		return
 	var pick := -1
 	if game.codex_open:
@@ -101,6 +191,15 @@ func _unhandled_input(event: InputEvent) -> void:
 			game.cycle_mix()
 			get_viewport().set_input_as_handled()
 			return
+		elif k == KEY_R and game.choosing_character:
+			var at := _canvas.get_local_mouse_position()
+			for i in _card_rects.size():
+				if _card_rects[i].has_point(at) and i < game.roster.characters.size():
+					_card_rects.clear()
+					game.rename_character(i)
+					break
+			get_viewport().set_input_as_handled()
+			return
 		elif (k == KEY_DELETE or k == KEY_BACKSPACE) and game.choosing_character:
 			var mouse := _canvas.get_local_mouse_position()
 			for i in _card_rects.size():
@@ -132,6 +231,8 @@ func _process(delta: float) -> void:
 	_alert_t = maxf(_alert_t - real, 0.0)
 	_marker_t = maxf(_marker_t - real, 0.0)
 	_time += real
+	if game:
+		_sync_name_box(_canvas.get_viewport_rect().size)
 	for m in _messages:
 		m["t"] = float(m["t"]) - delta
 	_messages = _messages.filter(func(m: Dictionary) -> bool: return float(m["t"]) > 0.0)
@@ -349,6 +450,8 @@ func _draw_hud() -> void:
 		_draw_team_select(vs)
 	elif game.choosing_profession:
 		_draw_profession_select(vs)
+	elif game.naming_character:
+		_draw_name_screen(vs)
 	if game.in_menu() and not game.in_lobby and not game.codex_open:
 		var kw := _key(Vector2(vs.x - 120, vs.y - 24), "O", 14)
 		_text(Vector2(vs.x - 110 + kw, vs.y - 24), "설정", 15, Color(1, 1, 1, 0.75))
@@ -538,6 +641,9 @@ func _draw_prompt(vs: Vector2) -> void:
 		if why != "":
 			_text(Vector2(0, vs.y * 0.5 + 116), why, 16, Color(1, 1, 1, 0.8), vs.x, HORIZONTAL_ALIGNMENT_CENTER)
 		return
+	if p.is_grabbed():
+		_draw_grab(vs)
+		return
 	var prompt := p.interact_label()
 	if prompt == "":
 		return
@@ -556,6 +662,23 @@ func _draw_prompt(vs: Vector2) -> void:
 	var ratio := p.interact_ratio()
 	if ratio > 0.0:
 		_bar(Rect2(vs.x * 0.5 - total * 0.5, y + 8, total, 6), ratio, Color("f2d14b"))
+
+
+## Held by a zombie: a shaking "붙잡혔다!" with the struggle key and bar.
+func _draw_grab(vs: Vector2) -> void:
+	var p := game.player
+	var prog := p.grab.progress if p.grab else maxf(p.net_grab, 0.0)
+	var jit := Vector2(sin(_time * 53.0), cos(_time * 47.0)) * 3.0
+	var y := vs.y * 0.5 + 92
+	_panel(Rect2(vs.x * 0.5 - 170, y - 34, 340, 74), Color("ff4a3a"), 0.78)
+	_text(Vector2(0, y) + jit, "붙잡혔다!", 26, Color("ff6a5a"), vs.x, HORIZONTAL_ALIGNMENT_CENTER)
+	var key := game.key_label("roll")
+	var line := "연타해서 뿌리치기 · 동료가 때려도 풀린다"
+	var tw := game.font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
+	var x := vs.x * 0.5 - (tw + 40 + 6 * key.length()) * 0.5
+	var kw := _key(Vector2(x, y + 24), key, 15)
+	_text(Vector2(x + kw + 8, y + 24), line, 15, Color(1, 1, 1, 0.9))
+	_bar(Rect2(vs.x * 0.5 - 150, y + 34, 300, 8), prog, Color("f2d14b"))
 
 
 ## First-run guide: the current step (key badge + what to do, n/N) and any
@@ -1231,13 +1354,38 @@ func _draw_character_select(vs: Vector2) -> void:
 			_text(r.position + Vector2(16, 186), "보너스: " + str(perks[-1].get("text", "")) + (" 외 %d" % (perks.size() - 1) if perks.size() > 1 else ""),
 				12, Color("9fe08a"), w - 24)
 		if hover:
-			_text(r.position + Vector2(16, h - 12), "Delete: 지우기", 12, Color(1, 0.5, 0.45, 0.8))
+			_text(r.position + Vector2(16, h - 12), "R: 이름 바꾸기 · Delete: 지우기", 12, Color(1, 0.6, 0.5, 0.85), w - 24)
 	var tip := "Enter: 지난 캐릭터로 바로 · 숫자 또는 클릭으로 고르기 · C: 도감·기록·업적"
 	if roster.characters.is_empty():
 		tip = "처음이라면 '새 캐릭터'로 직업을 골라 시작하자"
 	_text(Vector2(0, y0 + h + 44), tip, 18, Color(1, 1, 1, 0.8), vs.x, HORIZONTAL_ALIGNMENT_CENTER)
 	_text(Vector2(0, y0 + h + 74), "온라인이 생기면 이 캐릭터를 데리고 다른 사람들과 만난다 (지금은 이 컴퓨터에 저장)", 14,
 		Color(1, 1, 1, 0.5), vs.x, HORIZONTAL_ALIGNMENT_CENTER)
+
+
+## Name screen: after picking a new character's job (or R on a saved one).
+## The text box itself is [member _name_edit].
+func _draw_name_screen(vs: Vector2) -> void:
+	_canvas.draw_rect(Rect2(Vector2.ZERO, vs), Color(0, 0, 0, 0.84))
+	var renaming := game.renaming >= 0
+	var title := "이 캐릭터의 새 이름" if renaming else "이 생존자의 이름은?"
+	_text(Vector2(0, vs.y * 0.22), title, 34, Color.WHITE, vs.x, HORIZONTAL_ALIGNMENT_CENTER)
+	var job := game.naming_job
+	if renaming and game.renaming < game.roster.characters.size():
+		job = game.roster.characters[game.renaming].profession
+	var p := Profession.from_defs(game.balance.dict("professions"), job)
+	_canvas.draw_circle(Vector2(vs.x * 0.5, vs.y * 0.22 + 52), 22, Color(1, 1, 1, 0.08))
+	_icon(job, Vector2(vs.x * 0.5, vs.y * 0.22 + 52), 24)
+	_text(Vector2(0, vs.y * 0.22 + 100), p.display_name() + " · 같이 플레이하는 친구들에게도 이 이름으로 보인다", 16,
+		Color(1, 1, 1, 0.75), vs.x, HORIZONTAL_ALIGNMENT_CENTER)
+	var hi := int(game.balance.dict("character_name").get("max_length", 8))
+	var n := _name_edit.text.length() if _name_edit else 0
+	_text(Vector2(vs.x * 0.5 + 190, vs.y * 0.42 + 36), "%d/%d" % [n, hi], 14,
+		Color(1, 1, 1, 0.5) if n < hi else Color("f2d14b"))
+	if game.name_problem != "":
+		_text(Vector2(0, vs.y * 0.42 + 150), game.name_problem, 18, Color("ff8a7a"), vs.x, HORIZONTAL_ALIGNMENT_CENTER)
+	_text(Vector2(0, vs.y * 0.42 + 186), "한글·영어·숫자 %d글자까지 · Enter: 정하기 · Esc: 뒤로" % hi, 15,
+		Color(1, 1, 1, 0.6), vs.x, HORIZONTAL_ALIGNMENT_CENTER)
 
 
 ## Codex screen (C on the character menu): zombie codex for everyone, then
