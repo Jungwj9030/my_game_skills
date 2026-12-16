@@ -441,6 +441,8 @@ func _draw_hud() -> void:
 	if ev != Vector2.INF:
 		_draw_marker(vs, ev, game.event_marker_label(), Color("8fe0ff"))
 	_draw_boss(vs)
+	if game.horde_warn_at != Vector2.INF and game.horde_warn_left > 0.0:
+		_draw_marker(vs, game.horde_warn_at, "무리가 온다", Color("ff5a4a"))
 	_draw_barricades(vs)
 	if _alert_t > 0.0:
 		_draw_alert(vs)
@@ -695,6 +697,9 @@ func _hint_facts() -> Dictionary:
 func _draw_barricades(vs: Vector2) -> void:
 	# The openings of the building the player is in (the safehouse otherwise).
 	var sh := game.world.shelter_at(game.player.plane_pos())
+	if game.posts.active() and game.posts.shelter and (sh == null or sh == game.posts.shelter):
+		_draw_posts(vs)
+		return
 	if sh == null:
 		sh = game.world.safehouse
 	var bars := sh.barricades
@@ -717,6 +722,44 @@ func _draw_barricades(vs: Vector2) -> void:
 		_text(Vector2(r.position.x + 12, by), b.label, 13, Color(1, 1, 1, 0.85) if b.state.is_intact() else open_col)
 		_bar(Rect2(r.position.x + 82, by - 10, 104, 9), ratio, col, "bar_" + b.id)
 		_text(Vector2(r.position.x + 190, by), str(b.state.planks()), 13, Color(1, 1, 1, 0.7))
+		by += 22
+
+
+## 밤 자리 panel (dusk and night): every post of the night shelter, who
+## stands on it, and each opening's planks.
+func _draw_posts(vs: Vector2) -> void:
+	var board := game.posts.board
+	var sh := game.posts.shelter
+	var furn := _furniture_line(sh)
+	var extra := 18 if furn != "" else 0
+	var r := Rect2(vs.x - 296, 10, 286, 62 + 22 * board.posts.size() + extra)
+	var night := game.is_night()
+	_panel(r, Color("ff5a4a") if night and not board.empty_door_sides().is_empty() else Color(0, 0, 0, 0))
+	_text(r.position + Vector2(12, 24), "밤 자리 · " + sh.name, 15, Color("f2d14b"))
+	var held := board.holders.size()
+	_text(r.position + Vector2(r.size.x - 74, 24), "%d/%d명" % [held, board.posts.size()], 13, Color(1, 1, 1, 0.7))
+	_text(r.position + Vector2(12, r.size.y - 10), "자리 표시 위에 서면 맡음 · 봇은 휠 '기다려'로", 12, Color(1, 1, 1, 0.6))
+	if furn != "":
+		var powered := game.kit.is_powered(sh.name)
+		_text(r.position + Vector2(12, r.size.y - 28), furn, 12, Color("ffd27a") if powered else Color(0.75, 0.9, 1.0, 0.85))
+	var by := r.position.y + 48
+	for p in board.posts:
+		var id := str(p["id"])
+		var seat := board.holder(id)
+		var name := game.posts.short_name(id)
+		var who := game.survivors[seat].display_name if seat >= 0 and seat < game.survivors.size() else "비었음"
+		var who_col := Color("7dff8a") if seat >= 0 else (Color("ff6a5a") if night else Color("ffd24a"))
+		_text(Vector2(r.position.x + 12, by), name, 13, Color(1, 1, 1, 0.85))
+		if p["kind"] == "door":
+			for b in sh.barricades:
+				if NightPosts.door_id(b.id) == id:
+					var ratio := b.state.hp / b.state.max_hp()
+					_bar(Rect2(r.position.x + 100, by - 10, 76, 9), ratio, Color("c9903c") if ratio > 0.25 else Color("ff6040"), "bar_" + b.id)
+					_text(Vector2(r.position.x + 180, by), str(b.state.planks()), 13, Color(1, 1, 1, 0.7))
+		elif p["kind"] == "power" and game.kit.is_powered(sh.name) and seat < 0 and game.posts.stall > 0.0:
+			var lim := game.balance.f("night_posts.power.stall_seconds", 25.0)
+			_bar(Rect2(r.position.x + 100, by - 10, 76, 9), 1.0 - game.posts.stall / lim, Color("ffb040"), "stall")
+		_text(Vector2(r.position.x + 198, by), who, 13, who_col, 80)
 		by += 22
 
 

@@ -603,7 +603,7 @@ func _physics_process(delta: float) -> void:
 					_lunge = 0.25
 					_swipe_right = not _swipe_right
 					_face(me.direction_to(_breach.center()))
-					_breach.state.damage(barricade_damage)
+					_breach.state.damage(barricade_damage * game.posts.damage_mul(_breach))
 					game.on_barricade_struck(self, _breach)
 					var bpos := World.to3(_breach.center(), 0.8)
 					game.sfx.play("thud", bpos, -4.0 if type != "brute" else 2.0)
