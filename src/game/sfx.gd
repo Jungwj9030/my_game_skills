@@ -6,12 +6,27 @@ extends Node
 ## the synthesized one.
 ##
 ## Usage: `game.sfx.play("gun", global_position)` (3D positional) or
-## `game.sfx.play_ui("pickup")`. Loops: [method set_loop_volume].
+## `game.sfx.play_ui("pickup")`. Loops: [method set_loop_volume]. Music
+## stingers: [method play_sting].
+##
+## Effects play on the "SFX" bus and music on the "Music" bus, so the settings
+## screen can turn each down ([SettingsApply]). The music itself is written
+## by [MusicComposer] on a worker thread the first time (about 3 s); its
+## loops fade in once ready. Everything synthesized is kept for the rest of
+## the session, so restarting a run does not synthesize again.
 
 const RATE := 22050
 const POOL_SIZE := 32
 ## Looping beds, faded with [method set_loop_volume].
-const LOOPS := ["rain", "drone", "heartbeat", "music_day", "music_night", "generator"]
+const LOOPS := ["rain", "drone", "heartbeat", "music_day", "music_night", "music_hunt", "music_boss", "generator"]
+## Loops that are music (Music bus); the rest are effects.
+const MUSIC := ["drone", "music_day", "music_night", "music_hunt", "music_boss"]
+
+## Sounds synthesized this session (shared by every run).
+static var _cache: Dictionary = {}
+## Music from [MusicComposer] once its worker thread is done.
+static var _music: Dictionary = {}
+static var _music_task := -1
 
 var _streams: Dictionary = {}
 var _pool: Array[AudioStreamPlayer3D] = []
@@ -20,31 +35,109 @@ var _loops: Dictionary = {}
 var _next := 0
 var _rng := RandomNumberGenerator.new()
 var _volume_db := 0.0
+var _sting: AudioStreamPlayer
+var _music_ready := false
 ## Online host: called as relay(method, args) for every sound friends should
 ## also hear (see [NetSync]). Empty offline.
 var relay: Callable
 
 
 func _ready() -> void:
+	SettingsApply.ensure_buses()
 	_rng.seed = 7
-	_build_all()
+	if _cache.is_empty():
+		_build_all()
+		_cache = _streams
+	else:
+		_streams = _cache.duplicate()
 	for k in POOL_SIZE:
 		var p := AudioStreamPlayer3D.new()
 		p.max_distance = 45.0
 		p.unit_size = 8.0
+		p.bus = SettingsApply.SFX_BUS
 		add_child(p)
 		_pool.append(p)
 	for k in 6:
 		var u := AudioStreamPlayer.new()
+		u.bus = SettingsApply.SFX_BUS
 		add_child(u)
 		_ui.append(u)
+	_sting = AudioStreamPlayer.new()
+	_sting.bus = SettingsApply.MUSIC_BUS
+	add_child(_sting)
 	for loop_name in LOOPS:
 		var lp := AudioStreamPlayer.new()
-		lp.stream = _streams[loop_name]
 		lp.volume_db = -80.0
+		lp.bus = SettingsApply.MUSIC_BUS if MUSIC.has(loop_name) else SettingsApply.SFX_BUS
 		add_child(lp)
-		lp.play()
 		_loops[loop_name] = lp
+		if _streams.has(loop_name):
+			lp.stream = _streams[loop_name]
+			lp.play()
+	if _music.is_empty() and _music_task < 0:
+		_music_task = WorkerThreadPool.add_task(_compose)
+	_take_music()
+
+
+static func _compose() -> void:
+	var made := MusicComposer.build_all()
+	for key in made:
+		_music[key] = made[key]
+
+
+func _process(_delta: float) -> void:
+	if not _music_ready:
+		_take_music()
+
+
+## Starts the composed music once the worker thread has finished. The
+## night, hunt and boss beds start together so they stay in step.
+func _take_music() -> void:
+	if _music_ready:
+		return
+	if _music_task >= 0:
+		if not WorkerThreadPool.is_task_completed(_music_task):
+			return
+		WorkerThreadPool.wait_for_task_completion(_music_task)
+		_music_task = -2
+	if _music.is_empty():
+		return
+	_music_ready = true
+	for key in _music:
+		_streams[key] = _music[key]
+	_load_overrides()
+	for loop_name in ["music_day", "music_night", "music_hunt", "music_boss"]:
+		var lp: AudioStreamPlayer = _loops[loop_name]
+		lp.stream = _streams.get(loop_name)
+		if lp.stream:
+			lp.play()
+
+
+## Current level (dB) of every loop that is not silent, for [PerfProbe].
+func loop_levels() -> Dictionary:
+	var out := {}
+	for k in _loops:
+		var lp: AudioStreamPlayer = _loops[k]
+		if lp.volume_db > -79.0 and lp.playing:
+			out[k] = snappedf(lp.volume_db, 0.1)
+	return out
+
+
+## True once the composed music can be heard.
+func music_ready() -> bool:
+	return _music_ready
+
+
+## Plays music stinger [param sound] (sting_boss, sting_horde, sting_spotted)
+## on the Music bus, cutting off any stinger already playing.
+func play_sting(sound: String, volume_db: float = 0.0) -> void:
+	if relay.is_valid():
+		relay.call("play_sting", [sound, volume_db])
+	if not _streams.has(sound):
+		return
+	_sting.stream = _streams[sound]
+	_sting.volume_db = volume_db
+	_sting.play()
 
 
 ## Plays [param sound] at 3D world position [param pos]. [param volume_db] is added
@@ -176,7 +269,7 @@ func _build_all() -> void:
 	_load_overrides()
 
 
-## Variants, footsteps, shotgun, trap, crafting, UI click and the two music beds.
+## Variants, footsteps, shotgun, trap, crafting and UI click.
 func _build_extra() -> void:
 	_streams["hit_2"] = _make(0.14, func(t: float, _i: int) -> float:
 		var f := lerpf(180.0, 70.0, t / 0.14)
@@ -228,33 +321,17 @@ func _build_extra() -> void:
 		return sin(TAU * f * t) * _env(fmod(t, 0.12), 0.002, 0.2) * 0.4, 1.0)
 	_streams["click"] = _make(0.05, func(t: float, _i: int) -> float:
 		return sin(TAU * 1400.0 * t) * _env(t, 0.001, 0.04) * 0.35, 1.0)
-	# Day: a slow minor pad (A minor → F → C → G) with a soft pluck per bar.
-	var day_chords := [[220.0, 261.6, 329.6], [174.6, 220.0, 261.6], [130.8, 196.0, 261.6], [196.0, 246.9, 293.7]]
-	_streams["music_day"] = _make_loop(8.0, func(t: float, _i: int) -> float:
-		var bar := int(t / 2.0) % 4
-		var bt := fmod(t, 2.0)
-		var chord: Array = day_chords[bar]
-		var pad := 0.0
-		for f in chord:
-			pad += sin(TAU * float(f) * t) * (0.6 + 0.4 * sin(TAU * 0.5 * t))
-		pad *= 0.08 * minf(bt / 0.4, 1.0) * minf((2.0 - bt) / 0.4, 1.0)
-		var pluck := sin(TAU * float(chord[2]) * 2.0 * t) * _env(bt, 0.005, 0.9) * 0.15
-		return pad + pluck, 0.25)
-	# Night: a low pulsing heartbeat bass under a dissonant drone.
-	_streams["music_night"] = _make_loop(6.0, func(t: float, _i: int) -> float:
-		var beat := fmod(t, 0.6)
-		var bass := sin(TAU * 49.0 * t) * (_env(beat, 0.005, 0.25) + 0.25) * 0.5
-		var drone := (sin(TAU * 98.0 * t) + sin(TAU * 103.8 * t) * 0.7 + sin(TAU * 146.8 * t) * 0.3) * 0.12
-		var tick := _noise() * _env(fmod(t + 0.3, 0.6), 0.001, 0.03) * 0.15
-		return bass + drone + tick, 0.2)
 
 
+## A file at res://assets/audio/sfx/<name>.wav|ogg (or music/<name>.ogg for
+## the music) replaces the synthesized sound.
 func _load_overrides() -> void:
 	for key in _streams.keys():
-		for ext in ["wav", "ogg"]:
-			var path := "res://assets/audio/sfx/%s.%s" % [key, ext]
-			if ResourceLoader.exists(path):
-				_streams[key] = load(path)
+		for dir in ["sfx", "music"]:
+			for ext in ["wav", "ogg"]:
+				var path := "res://assets/audio/%s/%s.%s" % [dir, key, ext]
+				if ResourceLoader.exists(path):
+					_streams[key] = load(path)
 
 
 func _noise() -> float:

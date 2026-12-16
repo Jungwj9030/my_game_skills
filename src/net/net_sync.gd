@@ -22,6 +22,8 @@ const ZSTRIDE := 9
 const ZCHUNK := 32
 ## Effects per packet.
 const EV_CHUNK := 16
+## Most bytes of effect events in one packet (MTU ~1392 B, minus headers).
+const EV_BYTES := 1000
 
 var game: Game
 var net: NetSession
@@ -115,8 +117,21 @@ func host_tick() -> void:
 	# effects go in their own unreliable packet.
 	if _snaps % SLOW_EVERY == 0:
 		net.send_msg("slow", [_slow_state()])
-	for from in range(0, mini(_events.size(), MAX_EVENTS), EV_CHUNK):
-		net.send_snapshot({"ev": _events.slice(from, mini(from + EV_CHUNK, MAX_EVENTS))})
+	# Effects in packets of at most EV_CHUNK events and EV_BYTES bytes: a
+	# burst of effects with long arguments must not go over one UDP packet
+	# (over the MTU a packet is split and far more likely to be lost).
+	var chunk: Array = []
+	var bytes := 0
+	for ev in _events.slice(0, MAX_EVENTS):
+		var b := var_to_bytes(ev).size()
+		if not chunk.is_empty() and (chunk.size() >= EV_CHUNK or bytes + b > EV_BYTES):
+			net.send_snapshot({"ev": chunk})
+			chunk = []
+			bytes = 0
+		chunk.append(ev)
+		bytes += b
+	if not chunk.is_empty():
+		net.send_snapshot({"ev": chunk})
 	_events = []
 
 

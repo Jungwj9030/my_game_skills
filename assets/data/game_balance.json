@@ -1846,6 +1846,17 @@
     "day_walk_sight_mul": 0.6,
     "ghost_outdoor_seconds": 20.0
   },
+  "music": {
+    "_note": "배경음 크기(dB, 0이 원래 크기, -80은 무음). 설정 메뉴의 음악 크기가 그 위에 곱해짐.",
+    "fade_speed": 0.5,
+    "day_db": -14.0,
+    "night_db": -12.0,
+    "night_under_boss_db": -10.0,
+    "hunt_min_db": -40.0,
+    "hunt_db": -9.0,
+    "boss_db": -8.0,
+    "horde_sting_gap": 25.0
+  },
   "day_night": {
     "_note": "낮엔 좀비가 약하고 밤엔 빠르고 세다. speed·damage 배수(보스는 제외).",
     "day": {

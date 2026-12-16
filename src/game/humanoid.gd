@@ -206,6 +206,80 @@ func clear_accessories() -> void:
 	_accessories.clear()
 
 
+## Merges the body's plain coloured parts into one mesh per joint, with the
+## colours kept as vertex colours: a zombie goes from ~50 draw calls (times
+## the shadow passes) to about a dozen. Glowing, transparent and accessory
+## parts stay separate. Call once the body is fully dressed; after it,
+## [member meshes] lists the merged meshes (hit flash still works).
+## Accessories, and parts in [param keep] (held weapons that change), are
+## not merged.
+func bake(keep: Array = []) -> void:
+	var groups := {}
+	var order: Array = []
+	var kept: Array[MeshInstance3D] = []
+	for mi in meshes:
+		var m := mi.material_override as StandardMaterial3D
+		if m == null or m.emission_enabled or m.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED \
+				or not mi.visible or _accessories.has(mi) or keep.has(mi) or mi.get_child_count() > 0:
+			kept.append(mi)
+			continue
+		var key := [mi.get_parent(), m.roughness]
+		if not groups.has(key):
+			groups[key] = []
+			order.append(key)
+		(groups[key] as Array).append(mi)
+	meshes.clear()
+	meshes.append_array(kept)
+	for key in order:
+		var list: Array = groups[key]
+		var parent: Node3D = key[0]
+		var merged := MeshInstance3D.new()
+		merged.mesh = _merge_coloured(list)
+		merged.material_override = _world.actor_vc_mat(float(key[1]))
+		parent.add_child(merged)
+		meshes.append(merged)
+		for mi: MeshInstance3D in list:
+			mi.free()
+
+
+## One mesh from [param parts] (siblings), each part's material colour
+## written into its vertices.
+static func _merge_coloured(parts: Array) -> ArrayMesh:
+	var verts := PackedVector3Array()
+	var norms := PackedVector3Array()
+	var cols := PackedColorArray()
+	var idx := PackedInt32Array()
+	for mi: MeshInstance3D in parts:
+		var col := (mi.material_override as StandardMaterial3D).albedo_color
+		var xf := mi.transform
+		var nb := xf.basis.inverse().transposed()
+		for s in mi.mesh.get_surface_count():
+			var a := mi.mesh.surface_get_arrays(s)
+			var v: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
+			var n: PackedVector3Array = a[Mesh.ARRAY_NORMAL]
+			var base := verts.size()
+			for k in v.size():
+				verts.append(xf * v[k])
+				norms.append((nb * n[k]).normalized() if k < n.size() else Vector3.UP)
+				cols.append(col)
+			var ix: Variant = a[Mesh.ARRAY_INDEX]
+			if ix is PackedInt32Array and not (ix as PackedInt32Array).is_empty():
+				for i in ix:
+					idx.append(base + i)
+			else:
+				for k in v.size():
+					idx.append(base + k)
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = norms
+	arrays[Mesh.ARRAY_COLOR] = cols
+	arrays[Mesh.ARRAY_INDEX] = idx
+	var out := ArrayMesh.new()
+	out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return out
+
+
 # --- Posing -----------------------------------------------------------------
 
 ## Sets a walk-cycle pose. [param phase] advances with distance walked;

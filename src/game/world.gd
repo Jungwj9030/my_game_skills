@@ -196,6 +196,19 @@ static func grime_texture() -> NoiseTexture2D:
 	return _grime
 
 
+## Like [method actor_mat] but white, taking its colour from the mesh's
+## vertex colours (bodies merged by [method Humanoid.bake]). Cached.
+func actor_vc_mat(rough: float = 0.85) -> StandardMaterial3D:
+	var key := "actor_vc|%s" % rough
+	if _mats.has(key):
+		return _mats[key]
+	var m := actor_mat(Color.WHITE, rough).duplicate() as StandardMaterial3D
+	m.vertex_color_use_as_albedo = true
+	m.vertex_color_is_srgb = true
+	_mats[key] = m
+	return m
+
+
 ## Rain makes the street glossy: 0 = dry, 1 = soaked. Slow fade is the
 ## caller's job.
 func set_wet(amount: float) -> void:
@@ -605,6 +618,11 @@ func _draw_car(r: Rect2, h: float, b: Dictionary, base: Color) -> void:
 		var lbl := _label(str(b.get("text", "마을버스 02")), to3(lp, lift + body_h * 0.6), 40, Color.WHITE)
 		if not along_x:
 			lbl.rotation.y = PI * 0.5
+
+
+## The window panes that light up at night (kept out of [StaticBatcher]).
+func night_windows() -> Array:
+	return _night_windows
 
 
 ## Turns the lit windows on or off (night).

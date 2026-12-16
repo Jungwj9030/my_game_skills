@@ -17,6 +17,14 @@ var _wheel_held := -1.0
 
 ## Called by [Survivor] every physics frame.
 func update(s: Survivor, _delta: float) -> void:
+	if s.game.settings_open:
+		# The settings menu is up (online it does not pause): hands off.
+		s.move_dir = Vector2.ZERO
+		s.want_attack = false
+		s.want_interact = false
+		s.want_sprint = false
+		s.want_walk = false
+		return
 	s.move_dir = Input.get_vector("move_left", "move_right", "move_up", "move_down")
 	var mouse := s.game.mouse_plane_point()
 	if mouse.distance_to(s.plane_pos()) > 0.15:
