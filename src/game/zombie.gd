@@ -62,6 +62,15 @@ var _sidestep_sign := 1.0
 var _scream_cd := 0.0
 var _hit_flash := 0.0
 var _knock := Vector2.ZERO
+## Seconds left of the hit stun (barely moves, cannot start an attack).
+var _stun := 0.0
+## Plane direction of the last blow, in the zombie's own frame (x right,
+## y forward), for the directional stagger.
+var _hit_local := Vector2(0, -1)
+## World plane angle of the last blow (sent to friends).
+var _hit_angle := 0.0
+## How hard the last blow was (1 = ordinary).
+var _hit_force := 1.0
 var _groan_cd := 0.0
 var _wobble := 0.0
 var _lunge := 0.0
@@ -358,24 +367,49 @@ func plane_pos() -> Vector2:
 
 ## Applies [param amount] damage pushed along plane [param dir]. Returns true on kill.
 ## [param _by] is the survivor who hit (a boss tracks aggro with it).
-func take_hit(amount: float, dir: Vector2, _by: Survivor = null) -> bool:
+## [param force] is how hard the blow was (1 = ordinary, heavy weapons more):
+## it scales the knockback, the stun ("combat.hit_stun_seconds"), the
+## blood and how far the body is thrown.
+func take_hit(amount: float, dir: Vector2, _by: Survivor = null, force: float = 1.0) -> bool:
 	if hp <= 0.0:
 		return false
 	if _by:
 		last_hit_by = _by
+	var c := game.balance.dict("combat")
+	var heavy := force >= 1.75
 	game.sfx.play("hit", global_position, -2.0)
+	game.sfx.play("flesh", global_position, -3.0 + 2.0 * minf(force, 2.0), 0.12)
+	if heavy:
+		game.sfx.play("crack", global_position, -2.0, 0.1)
 	hp -= amount
-	_hit_flash = 0.1
+	_hit_flash = 0.12
 	_stagger = 1.0
+	_hit_force = force
+	_set_hit_dir(dir)
+	var stun_mul := float((c.get("stun_mul", {}) as Dictionary).get(type, 1.0))
+	_stun = maxf(_stun, float(c.get("hit_stun_seconds", 0.2)) * minf(force, 2.0) * stun_mul)
+	_attack_cd = maxf(_attack_cd, _stun)
 	var chest := global_position + Vector3(0, 1.1 * _scale(), 0)
-	game.fx.blood(chest, World.to3(dir), 8)
-	_knock = dir * (4.0 if type != "brute" else 1.0) * (0.1 if type == "boss" else 1.0)
+	game.fx.impact(chest, World.to3(dir), force)
+	var weight := 1.0 if type != "brute" else 0.25
+	if type == "boss":
+		weight = 0.025
+	_knock = dir * float(c.get("knockback", 4.5)) * minf(force, 2.2) * weight
 	if state == State.WANDER:
 		state = State.CHASE
 	if hp <= 0.0:
-		_die(dir, chest)
+		game.sfx.play("crack", global_position, 0.0, 0.1)
+		_die(dir * force, chest)
 		return true
 	return false
+
+
+func _set_hit_dir(dir: Vector2) -> void:
+	_hit_angle = dir.angle()
+	# Plane (x, z) into the body frame that faces +z after yaw _facing.
+	var l3 := Basis(Vector3.UP, -_facing) * Vector3(dir.x, 0.0, dir.y)
+	var local := Vector2(l3.x, l3.z)
+	_hit_local = local.normalized() if local != Vector2.ZERO else Vector2(0, -1)
 
 
 ## Fire damage (화염병, 화염방사기): no knockback. Returns true on kill.
@@ -401,10 +435,12 @@ func lure(p: Vector2, seconds: float) -> void:
 	_lure_time = maxf(_lure_time, seconds)
 
 
+## [param dir]'s length is the killing blow's force (the body is thrown
+## further by heavy blows).
 func _die(dir: Vector2, chest: Vector3) -> void:
 	death_dir = dir
 	game.fx.corpse(self, World.to3(dir))
-	game.fx.blood(chest, World.to3(dir), 16)
+	game.fx.blood(chest, World.to3(dir.normalized()), 16)
 	game.sfx.play("kill", global_position, 0.0)
 	game.shake_at(global_position, 0.12)
 	died.emit(self)
@@ -432,6 +468,7 @@ func _physics_process(delta: float) -> void:
 		return
 	_attack_cd = maxf(_attack_cd - delta, 0.0)
 	_hit_flash = maxf(_hit_flash - delta, 0.0)
+	_stun = maxf(_stun - delta, 0.0)
 	_scream_cd = maxf(_scream_cd - delta, 0.0)
 	_sidestep = maxf(_sidestep - delta, 0.0)
 	_lunge = maxf(_lunge - delta, 0.0)
@@ -514,6 +551,8 @@ func _physics_process(delta: float) -> void:
 	move_speed *= _phase_mul("speed")
 	if _slow_time > 0.0:
 		move_speed *= _slow_mul
+	if _stun > 0.0:
+		move_speed *= 0.15
 	if _sidestep > 0.0:
 		dir = (dir + dir.orthogonal() * _sidestep_sign * 1.5).normalized()
 	var v := dir * move_speed + _knock
@@ -538,7 +577,7 @@ func _animate() -> void:
 	_stagger = maxf(_stagger - dt * 3.0, 0.0)
 	# Off screen nobody sees the limbs swing: pose them only now and then
 	# (a crowded night has dozens of zombies outside the view).
-	if not _on_screen():
+	if not visible or not _on_screen():
 		_offscreen_ticks += 1
 		if _offscreen_ticks < OFFSCREEN_POSE_EVERY:
 			return
@@ -548,8 +587,24 @@ func _animate() -> void:
 	_body.pose_walk(_wobble + _phase_off, amount, _wobble)
 	# Shambling: a limp on one leg, the body swaying side to side.
 	_body.shin_r.rotation.x += _limp * 0.6
-	_rig.rotation.z = sin(_wobble + _phase_off) * (0.08 + _limp * 0.2) - _stagger * 0.3
-	_body.spine.rotation.x += _stagger * -0.7
+	_rig.rotation.z = sin(_wobble + _phase_off) * (0.08 + _limp * 0.2)
+	# Dead weight: the head lolls and the shoulders roll out of step.
+	_body.head.rotation.z += sin(_wobble * 0.5 + _phase_off * 1.7) * 0.22
+	_body.head.rotation.y += sin(_wobble * 0.31 + _phase_off) * 0.25
+	_body.spine.rotation.z += sin(_wobble + _phase_off) * 0.08
+	_body.spine.rotation.y += cos(_wobble * 0.5 + _phase_off) * 0.12
+	if type == "runner":
+		_body.spine.rotation.x += 0.3
+	# Hit: the body bends along the blow (away from whoever hit it), the
+	# head snaps, the knees give a little.
+	var st := ease(_stagger, 0.7) * minf(_hit_force, 1.8)
+	_body.spine.rotation.x += 0.6 * st * _hit_local.y
+	_body.spine.rotation.z -= 0.5 * st * _hit_local.x
+	_body.head.rotation.x += 0.55 * st * _hit_local.y
+	_body.head.rotation.z -= 0.45 * st * _hit_local.x
+	_body.hips.position.y -= 0.06 * st
+	_body.shin_l.rotation.x += 0.4 * st
+	_body.shin_r.rotation.x += 0.3 * st
 	# Arms reach for the target; a lunge thrusts them forward.
 	var reach := -PI / 2 + 0.35 - (0.5 * _lunge / 0.25)
 	_arm_l.rotation = Vector3(reach + sin(_wobble * 1.3) * 0.2, 0, -0.1)
@@ -559,6 +614,12 @@ func _animate() -> void:
 	if type == "runner":
 		_arm_l.rotation.x = -0.6 + sin(_wobble) * 0.9
 		_arm_r.rotation.x = -0.6 - sin(_wobble) * 0.9
+	if st > 0.0:
+		# Arms fly up with the blow.
+		_arm_l.rotation.x -= 0.7 * st
+		_arm_r.rotation.x -= 0.5 * st
+		_arm_l.rotation.z -= 0.4 * st
+		_arm_r.rotation.z += 0.4 * st
 	if _lunge > 0.0:
 		# Attack: pound a barricade with both fists, or claw a survivor with
 		# alternating arms, the body lurching into it.
@@ -772,7 +833,8 @@ func _build_gas_cloud() -> void:
 func net_state() -> Array:
 	var seat := target.index if target and is_instance_valid(target) else -1
 	return [net_id, snappedf(global_position.x, 0.01), snappedf(global_position.z, 0.01), snappedf(_facing, 0.01),
-		int(state), snappedf(hp / maxf(max_hp, 0.01), 0.001), snappedf(_lunge, 0.01), seat, 1 if _swipe_right else 0]
+		int(state), snappedf(hp / maxf(max_hp, 0.01), 0.001), snappedf(_lunge, 0.01), seat, 1 if _swipe_right else 0,
+		snappedf(_hit_angle, 0.01) + (100.0 if _hit_force >= 1.75 else 0.0)]
 
 
 ## Friend: takes the host's state from [method net_state].
@@ -784,8 +846,11 @@ func net_apply(d: Array) -> void:
 	state = int(d[4]) as State
 	var new_hp := float(d[5]) * max_hp
 	if new_hp < hp - 0.01:
-		_hit_flash = 0.1
+		_hit_flash = 0.12
 		_stagger = 1.0
+		var ha := float(d[9])
+		_hit_force = 2.0 if ha > 50.0 else 1.0
+		_set_hit_dir(Vector2.from_angle(ha - (100.0 if ha > 50.0 else 0.0)))
 	hp = new_hp
 	var lunge := float(d[6])
 	if lunge > _lunge + 0.05:

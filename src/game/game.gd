@@ -12,6 +12,7 @@ extends Node3D
 ## [br]`--seed=N`    fixed random seed
 ## [br]`--timescale=X`  run X times faster (smoke runs)
 ## [br]`--shots=DIR --shot-every=S`  save a PNG of the screen every S game seconds
+##   (named by hundredths of a second); `--shot-from=S` starts at S seconds
 ## [br]`--quit-at=S`  print a run summary and quit after S game seconds
 ## [br]`--zoom=X`   camera distance multiplier (close-up screenshots)
 ## [br]`--kit=bed,generator,bench`  carry that furniture from the start (set up at nightfall)
@@ -27,6 +28,8 @@ extends Node3D
 ## [br]`--mix=M`  teammate jobs: balanced, same, random
 ## [br]`--region=N`  start the journey at region N (1 = 서울)
 ## [br]`--boss`  a boss appears right away (testing)
+## [br]`--at=X,Z`  the player starts at plane point X,Z (testing)
+## [br]`--brawl[=N]`  N (default 3) zombies start right in front of the player (hit-feel testing)
 ## [br]`--blueprints=all`  the demo character knows every weapon blueprint
 ## [br]`--auto-travel`  after winning a region, move on by itself (testing)
 ## [br]`--gfx=Q`  graphics level low, medium or high for this run (overrides the
@@ -60,6 +63,9 @@ const ITEM_NAMES := {"food": "음식", "med": "약", "antidote": "해독제", "p
 	"decoy": "폭죽 미끼", "adrenaline": "아드레날린"}
 
 var balance: Balance
+## Roofs over the enterable buildings, faded for the building the player is
+## in (see [InteriorCover]).
+var cover: InteriorCover
 var cycle: DayNightCycle
 var stash: TeamStash
 var goals: DayGoals
@@ -305,7 +311,11 @@ func _ready() -> void:
 	add_child(world)
 	world.build(World.load_map(str(region.get("map", World.MAP_PATH))), balance, rng, font)
 	StaticBatcher.merge(world, world.night_windows())
+	cover = InteriorCover.new()
+	add_child(cover)
+	cover.build(world, balance.dict("interior"))
 	fx = Fx.new()
+	fx.kill_fly = balance.f("combat.kill_fly", 0.7)
 	add_child(fx)
 	if _args.has("timescale"):
 		fx.base_time_scale = float(_args["timescale"])
@@ -421,6 +431,20 @@ func _begin_run() -> void:
 		toast("여정 %d/%d: %s · %s" % [journey.index + 1, journey.regions.size(), region.get("name", ""), region.get("place", "")])
 	if _args.has("boss"):
 		spawn_boss(player.plane_pos() + Vector2(0, -12))
+	if _args.has("at"):
+		# Testing: start the player at plane point X,Z.
+		var xz := str(_args["at"]).split(",")
+		if xz.size() == 2:
+			player.global_position = Vector3(float(xz[0]), 0.0, float(xz[1]))
+	if _args.has("brawl"):
+		# Testing hit feel: a few zombies right in front of the player.
+		# Out in the street in front of the safehouse door, zombies ahead.
+		var n := int(_args["brawl"]) if _args["brawl"] is String else 3
+		var door: Barricade = world.all_barricades()[0]
+		player.global_position = World.to3(door.outer_point() + door.normal * 3.0)
+		var side := door.normal.orthogonal()
+		for k in n:
+			_spawn_zombie("normal", player.plane_pos() + door.normal * (5.0 + (k % 2) * 1.2) + side * (-2.0 + k * 1.6), true)
 
 
 ## True while a start screen (character, job, team size) is up.
@@ -786,11 +810,13 @@ func _process(delta: float) -> void:
 	else:
 		_ping_marker.visible = false
 	_update_camera(delta)
+	if player:
+		cover.refresh(player.plane_pos(), delta / maxf(Engine.time_scale, 0.001), zombies)
 	if _args.has("shots") and _run_time >= _next_shot:
-		_next_shot += float(_args.get("shot-every", 30.0))
+		_next_shot = maxf(_next_shot + float(_args.get("shot-every", 30.0)), float(_args.get("shot-from", 0.0)))
 		var img := get_viewport().get_texture().get_image()
-		if img:
-			img.save_png("%s/shot_%04d.png" % [_args["shots"], int(_run_time)])
+		if img and _run_time >= float(_args.get("shot-from", 0.0)):
+			img.save_png("%s/shot_%07d.png" % [_args["shots"], int(_run_time * 100.0)])
 	if _args.has("auto-travel") and ended and won and not journey.is_last():
 		_auto_travel_t += delta
 		if _auto_travel_t > 2.0:
@@ -1085,7 +1111,8 @@ func _update_camera(delta: float) -> void:
 	_cam_dist = lerpf(_cam_dist, want_dist, t * 0.5)
 	var pitch := deg_to_rad(CAM_PITCH)
 	var focus := World.to3(_cam_target, 0.5)
-	camera.position = focus + Vector3(0, sin(pitch), cos(pitch)) * _cam_dist
+	# Punch: the camera darts in a little on a solid hit, then eases back.
+	camera.position = focus + Vector3(0, sin(pitch), cos(pitch)) * _cam_dist * (1.0 - fx.punch_amount())
 	camera.look_at(focus, Vector3.UP)
 	var sh := fx.shake_offset()
 	camera.h_offset = sh.x
@@ -1667,9 +1694,11 @@ func shake_at(pos: Vector3, amount: float) -> void:
 ## A zombie hit [param s] from plane direction [param dir].
 func on_survivor_hit(s: Survivor, dir: Vector2) -> void:
 	fx.blood(s.global_position + Vector3(0, 1.1, 0), World.to3(dir), 6, Color("8a1a1a"))
-	s.flinch()
+	s.flinch(dir)
 	sfx.play("hurt", s.global_position, 0.0 if s == player else -6.0, 0.15)
+	sfx.play("flesh", s.global_position, -4.0 if s == player else -10.0, 0.15)
 	personal(s, "shake", [0.3])
+	personal(s, "punch", [0.04])
 	personal(s, "hurt", [0.7])
 
 
@@ -2669,6 +2698,8 @@ func _apply_personal(kind: String, args: Array) -> void:
 			fx.shake(float(args[0]))
 		"kick":
 			fx.kick(args[0], float(args[1]))
+		"punch":
+			fx.punch(float(args[0]))
 		"hitstop":
 			# Online the host's clock is everyone's clock: no freeze frames.
 			if net == null:

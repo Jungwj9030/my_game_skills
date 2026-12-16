@@ -65,13 +65,30 @@ var _interact_range := 1.5
 var _interact_target: Object = null
 var _interact_kind := ""
 var _interact_progress := 0.0
-var _swing := 0.0
+## Melee swing in progress: seconds since it started (< 0 = none), its
+## timing ([SwingTimeline]), style ("sweep", "heavy_sweep", "thrust",
+## "overhead", "saw"), side (+1 forehand, -1 backhand; sweeps alternate) and
+## whether it is a tired swing. The blow lands when [member _atk_windup]
+## runs out.
+var _swing_t := -1.0
+var _swing_tl: SwingTimeline
+var _swing_style := "sweep"
+var _swing_side := -1.0
+var _swing_tired := false
+## Counts swings, so a friend's game sees each new one (see [method net_state]).
+var _swing_count := 0
+var _atk_windup := 0.0
+var _tired_told := -100.0
+## Plane direction the last hit came from (directional flinch).
+var _hurt_dir := Vector2.ZERO
+var _combat: Dictionary = {}
 var _recoil := 0.0
 var _walk := 0.0
 
 var _rig: Node3D
 var _body: Humanoid
 var _anim_t := 0.0
+var _run_blend := 0.0
 var _move_amount := 0.0
 var _flinch := 0.0
 var _down_anim := 0.0
@@ -143,6 +160,7 @@ func setup(p_game: Game, p_index: int, p_name: String, p_color: Color, p_is_bot:
 	_speed = _base_speed
 	_interact_range = game.balance.f("survivor.interact_range", 1.5)
 	_mv = game.balance.dict("movement")
+	_combat = game.balance.dict("combat")
 	stamina = Stamina.from_defs(_mv)
 	stealth = StealthMeter.from_defs(game.balance.dict("stealth"))
 	collision_layer = World.LAYER_SURVIVOR
@@ -410,7 +428,7 @@ func _physics_process(delta: float) -> void:
 		return
 	stats.tick(delta)
 	_cooldown = maxf(_cooldown - delta, 0.0)
-	_swing = maxf(_swing - delta, 0.0)
+	_tick_swing(delta)
 	_recoil = maxf(_recoil - delta, 0.0)
 	_fire_flash = maxf(_fire_flash - delta, 0.0)
 	_roll_cd = maxf(_roll_cd - delta, 0.0)
@@ -425,6 +443,8 @@ func _physics_process(delta: float) -> void:
 	motion = "still"
 	if stats.is_downed:
 		_roll_t = 0.0
+		_atk_windup = 0.0
+		_swing_t = -1.0
 		want_roll = false
 		velocity = Vector3.ZERO
 		_clear_interact()
@@ -455,6 +475,8 @@ func _physics_process(delta: float) -> void:
 		want_roll = false
 		if _roll_cd <= 0.0 and stamina.roll():
 			_clear_interact()
+			_atk_windup = 0.0
+			_swing_t = -1.0
 			_roll_dir = move_dir.normalized() if move_dir.length() > 0.1 else aim_dir.normalized()
 			_roll_t = float(_mv.get("roll_seconds", 0.42))
 			_roll_cd = _roll_t + float(_mv.get("roll_cooldown", 0.25))
@@ -474,6 +496,9 @@ func _physics_process(delta: float) -> void:
 	elif want_walk and not interacting and move_dir.length() > 0.1:
 		walking = true
 		mv *= game.balance.f("stealth.walk_mul", 0.45)
+	if _swing_t >= 0.0 and _swing_tl and _swing_tl.part(_swing_t) == 1 and not interacting:
+		# Stepping into the blow.
+		mv += aim_dir.normalized() * float(_combat.get("step_speed", 1.8)) * (0.5 if _swing_tired else 1.0)
 	velocity = Vector3(mv.x, 0.0, mv.y)
 	move_and_slide()
 	global_position.y = 0.0
@@ -489,9 +514,21 @@ func _physics_process(delta: float) -> void:
 		if sprinting and int(_walk / PI) % 2 == 0:
 			# Running feet are heard by wandering zombies close by.
 			game.make_noise(plane_pos(), float(_mv.get("sprint_noise_radius", 5.0)), 0.0, self)
+	if _atk_windup > 0.0:
+		_atk_windup -= delta
+		if _atk_windup <= 0.0:
+			_atk_windup = 0.0
+			_strike()
 	if want_attack and _cooldown <= 0.0 and not interacting and not sprinting:
 		_attack()
 	_animate()
+
+
+func _tick_swing(delta: float) -> void:
+	if _swing_t >= 0.0:
+		_swing_t += delta
+		if _swing_tl == null or _swing_t >= _swing_tl.length():
+			_swing_t = -1.0
 
 
 func _animate() -> void:
@@ -566,9 +603,16 @@ func _animate() -> void:
 	var v := _net_vel if game.net_puppet else get_real_velocity()
 	var want := clampf(Vector2(v.x, v.z).length() / maxf(_speed, 0.1), 0.0, 1.0)
 	_move_amount = lerpf(_move_amount, want, clampf(dt * 10.0, 0.0, 1.0))
-	_body.pose_walk(_walk, _move_amount, _anim_t)
-	if sprinting:
-		_body.spine.rotation.x += 0.25
+	# Walking direction in the body's own frame (x right, y forward), so the
+	# hips turn toward where the legs go while the chest stays on the aim.
+	var lv := Basis(Vector3.UP, -_rig.rotation.y) * Vector3(v.x, 0.0, v.z)
+	var local := Vector2(lv.x, lv.z) / maxf(_speed, 0.1)
+	_run_blend = lerpf(_run_blend, 1.0 if sprinting else 0.0, clampf(dt * 8.0, 0.0, 1.0))
+	_body.pose_move(_walk, _move_amount, _anim_t, local, _run_blend)
+	if _swing_tired or stamina.winded:
+		# Out of breath: shoulders drop, head hangs a little.
+		_body.spine.rotation.x += 0.1
+		_body.head.rotation.x += 0.12 + sin(_anim_t * 7.0) * 0.03
 	_melee_mesh.visible = weapon == "melee"
 	_gun_mesh.visible = weapon == "gun"
 	if _interact_kind != "":
@@ -587,25 +631,114 @@ func _animate() -> void:
 		_body.fore_r.rotation.x = 0.0
 		_body.fore_l.rotation.x = -0.3
 		_body.spine.rotation.x = -kick * 0.15
-	elif _swing > 0.0:
-		# Wind-up, then a fast horizontal sweep with the torso turning into it.
-		var k := 1.0 - _swing / 0.18
-		var e := ease(k, 0.4)
-		_body.arm_r.rotation = Vector3(-PI / 2, lerpf(1.5, -1.4, e), 0)
-		_body.fore_r.rotation.x = -0.15
-		_body.spine.rotation.y = lerpf(0.5, -0.6, e)
-		_body.arm_l.rotation = Vector3(-0.6, 0, -0.3)
+	elif _swing_t >= 0.0 and _swing_tl:
+		_pose_swing()
+	else:
+		# Ready stance with the melee weapon: held low in front, not hanging.
+		_body.arm_r.rotation.x = minf(_body.arm_r.rotation.x, -0.35)
+		_body.fore_r.rotation.x = -0.75
 	if _flinch > 0.0:
-		# Knocked back by a hit: torso and head snap back, arms jolt.
-		_body.spine.rotation.x -= 0.45 * _flinch
-		_body.head.rotation.x -= 0.4 * _flinch
-		_body.arm_l.rotation.x += 0.5 * _flinch
-		_rig.position.y -= 0.04 * _flinch
+		# Knocked by a hit: the body bends away from where it came from, the
+		# head snaps, arms jolt up.
+		var f := ease(_flinch, 0.6)
+		var away := Vector2(0, -1)
+		if _hurt_dir != Vector2.ZERO:
+			var lh := Basis(Vector3.UP, -_rig.rotation.y) * Vector3(_hurt_dir.x, 0.0, _hurt_dir.y)
+			away = Vector2(lh.x, lh.z).normalized()
+		_body.spine.rotation.x += 0.5 * f * away.y
+		_body.spine.rotation.z -= 0.4 * f * away.x
+		_body.head.rotation.x += 0.45 * f * away.y
+		_body.arm_l.rotation.x -= 0.6 * f
+		_body.arm_r.rotation.x -= 0.3 * f
+		_body.hips.position.y -= 0.06 * f
+		_rig.position += Vector3(_hurt_dir.x, 0.0, _hurt_dir.y) * 0.12 * f
 
 
-## Plays the hit reaction.
-func flinch() -> void:
+## Poses the body along the current melee swing (see [SwingTimeline]): the
+## weapon drawn back, the blow with the hips and chest turning into it and
+## the front knee bending, then the follow-through and back to ready.
+func _pose_swing() -> void:
+	var b := _body
+	var a := _swing_tl.curve(_swing_t)
+	var d := _swing_tl.drive(_swing_t)
+	var sag := 0.75 if _swing_tired else 1.0
+	var side := _swing_side
+	var fwd := Vector3(aim_dir.x, 0.0, aim_dir.y).normalized()
+	match _swing_style:
+		"thrust":
+			# Spear: pull back to the hip with both hands, then drive it out.
+			var ext := clampf((a + 1.0) * 0.5, 0.0, 1.1)
+			b.arm_r.rotation = Vector3(lerpf(-0.45, -PI / 2 - 0.05, ext), 0.0, 0.15)
+			b.fore_r.rotation.x = lerpf(-1.7, 0.0, ext)
+			b.arm_l.rotation = Vector3(lerpf(-0.9, -1.5, ext), 0.55, 0.0)
+			b.fore_l.rotation.x = lerpf(-1.3, -0.35, ext)
+			b.spine.rotation.y = lerpf(0.5, -0.3, ext) * sag
+			b.spine.rotation.x += 0.3 * d
+			b.head.rotation.y = -b.spine.rotation.y * 0.7
+			_rig.position += fwd * 0.22 * d
+		"overhead":
+			# Axe: raised high behind the head, the back arching, then a chop
+			# that bends the whole body down into it.
+			var k := clampf((a + 1.0) * 0.5, 0.0, 1.1)
+			b.arm_r.rotation = Vector3(lerpf(-3.0, -0.65, k), -0.2, 0.1)
+			b.arm_l.rotation = Vector3(lerpf(-2.9, -0.75, k), 0.35, -0.1)
+			b.fore_r.rotation.x = lerpf(-1.0, -0.1, k)
+			b.fore_l.rotation.x = lerpf(-1.0, -0.3, k)
+			b.spine.rotation.x = lerpf(-0.35, 0.6, k) * sag
+			b.head.rotation.x = lerpf(0.25, -0.35, k)
+			b.hips.position.y -= 0.1 * d
+			_rig.position += fwd * 0.12 * d
+		"saw":
+			# Chainsaw: held out in front with both hands, shaking.
+			var j := sin(_anim_t * 70.0) * 0.06
+			b.arm_r.rotation = Vector3(-1.25 + j, -0.1, 0.0)
+			b.arm_l.rotation = Vector3(-1.2 - j, 0.45, 0.0)
+			b.fore_r.rotation.x = -0.35
+			b.fore_l.rotation.x = -0.55
+			b.spine.rotation.x += 0.2 + j
+		_:
+			# Bat, pipe, sledge: a diagonal sweep, alternating forehand and
+			# backhand; heavy ones are two-handed and turn the whole body.
+			var big := 1.3 if _swing_style == "heavy_sweep" else 1.0
+			var aa := a * sag
+			# Three key poses, blended along the arc: drawn back over the
+			# shoulder (elbow bent, weapon behind the head), the blow (arm
+			# out in front), and wrapped round the other side.
+			var back := Vector4(-2.1, 0.55, -1.7, 0.8)
+			var hit := Vector4(-1.45, 0.0, -0.15, 0.0)
+			var wrap := Vector4(-1.1, -0.95, -0.45, -0.75)
+			var p := hit.lerp(back, -aa) if aa < 0.0 else hit.lerp(wrap, minf(aa, 1.0)) + (wrap - hit) * maxf(aa - 1.0, 0.0)
+			b.arm_r.rotation = Vector3(p.x, p.y * side, 0.0)
+			b.fore_r.rotation.x = p.z
+			b.spine.rotation.y = p.w * side * big
+			b.hips.rotation.y = 0.4 * p.w * side * big
+			b.head.rotation.y = -0.7 * p.w * side * big
+			if _swing_style == "heavy_sweep":
+				# Two hands on the handle.
+				b.arm_l.rotation = Vector3(p.x + 0.15, p.y * side + 0.55, 0.0)
+				b.fore_l.rotation.x = p.z - 0.25
+			else:
+				# Free hand tucked in front of the chest for balance.
+				b.arm_l.rotation = Vector3(-0.8 - 0.3 * d, 0.35, -0.15)
+				b.fore_l.rotation.x = -1.3
+			b.spine.rotation.x += 0.22 * d * big
+			b.hips.position.y -= 0.07 * d * big
+			_rig.position += fwd * 0.12 * d
+	# Front foot plants, back foot pushes, on every style but the chainsaw.
+	if _swing_style != "saw":
+		b.leg_l.rotation.x -= 0.5 * d
+		b.shin_l.rotation.x += 0.45 * d
+		b.leg_r.rotation.x += 0.35 * d
+		b.shin_r.rotation.x += 0.2 * d
+	if _swing_tired:
+		b.spine.rotation.x += 0.12
+
+
+## Plays the hit reaction. [param from] is the plane direction the blow
+## travelled (the body bends along it).
+func flinch(from: Vector2 = Vector2.ZERO) -> void:
 	_flinch = 1.0
+	_hurt_dir = from.normalized() if from != Vector2.ZERO else Vector2.ZERO
 
 
 func _find_interact_target() -> Dictionary:
@@ -942,68 +1075,123 @@ func _use_ammo(slot: String) -> bool:
 
 
 func _attack() -> void:
-	_cooldown = weapon_stat("cooldown", "", 0.4)
-	var dmg := weapon_stat("damage", "", 30.0) * _damage_mul()
 	if weapon == "gun":
-		_cooldown *= profession.mul("gun_cooldown")
-		dmg *= profession.mul("gun_damage")
+		_shoot()
+		return
+	var heavy := weapon_stat("damage", "melee", 30.0) >= float(_combat.get("heavy_damage", 70.0))
+	var cost := weapon_stat("stamina", "melee", float(_mv.get("melee_stamina_cost", 8.0)))
+	_swing_tired = not stamina.attack(cost)
+	_swing_style = str(game.balance.dict("weapons." + loadout.in_slot("melee")).get("swing", "sweep"))
+	if _swing_style in ["sweep", "heavy_sweep"]:
+		_swing_side = -_swing_side
+	else:
+		_swing_side = 1.0
+	_swing_tl = SwingTimeline.make(_combat.get("swing", {}), weapon_stat("windup", "melee", 0.0), heavy, _swing_tired)
+	_cooldown = weapon_stat("cooldown", "melee", 0.4) * (stamina.tired_cooldown_mul if _swing_tired else 1.0)
+	_swing_count += 1
+	if _swing_style == "saw":
+		_swing_tl.windup = 0.0
+		_swing_t = 0.05
+		_strike()
+	else:
+		_cooldown = maxf(_cooldown, _swing_tl.windup + _swing_tl.strike)
+		_swing_t = 0.0
+		_atk_windup = maxf(_swing_tl.windup, 0.001)
+	if _swing_tired and not is_bot:
+		var now := Time.get_ticks_msec() / 1000.0
+		if now - _tired_told > 6.0:
+			_tired_told = now
+			game.personal(self, "toast", ["숨이 차서 휘두르기가 약하다! 잠깐 숨을 골라"])
+
+
+## Melee: the blow lands (end of the wind-up). Hits every zombie in the
+## weapon's arc in front of where the survivor aims now.
+func _strike() -> void:
+	var dmg := weapon_stat("damage", "melee", 30.0) * _damage_mul()
+	if _swing_tired:
+		dmg *= stamina.tired_damage_mul
 	var dir := aim_dir.normalized()
 	var me := plane_pos()
-	var wid := loadout.in_slot(weapon)
-	if weapon == "gun":
-		if not _use_ammo("gun"):
-			weapon = "melee"
-			game.sfx.play("empty", global_position)
-			game.personal(self, "toast", ["%s이(가) 없다! 근접 무기로 바꿈" % Game.ITEM_NAMES.get(loadout.ammo_of("gun"), "탄약")])
-			return
-		var cone := weapon_stat("cone_degrees", "", 0.0)
-		if cone > 0.0:
-			_spray_fire(me, dir, dmg, deg_to_rad(cone))
-		else:
-			var loud := wid == "shotgun" or wid == "pipe_gun"
-			var snd := "crossbow" if wid == "crossbow" else ("shotgun" if loud else "gun")
-			game.sfx.play(snd, global_position, -3.0 if is_bot else 0.0, 0.08)
-			if wid != "crossbow":
-				game.fx.muzzle(World.to3(me + dir * 0.7, 1.1), World.to3(dir))
-			_recoil = 0.2 if loud else 0.12
-			game.personal(self, "shake", [0.32 if loud else (0.08 if wid == "smg" else 0.18)])
-			game.personal(self, "kick", [dir, 0.3 if loud else 0.16])
-			var pellets := maxi(int(weapon_stat("pellets", "", 1)), 1)
-			var spread := deg_to_rad(weapon_stat("spread_degrees", "", 0.0))
-			for k in pellets:
-				var off := lerpf(-spread * 0.5, spread * 0.5, (k + 0.5) / pellets) if pellets > 1 else 0.0
-				if pellets == 1 and spread > 0.0:
-					off = game.rng.randf_range(-spread * 0.5, spread * 0.5)
-				_fire_ray(me, dir.rotated(off), dmg)
+	var wid := loadout.in_slot("melee")
+	if not _use_ammo("melee"):
+		dmg *= weapon_stat("out_of_ammo_damage", "melee", 1.0)
+		if not is_bot and _cooldown > 0.0 and game.rng.randf() < 0.05:
+			game.personal(self, "toast", ["기름이 없어 %s 시동이 꺼졌다" % loadout.display_name("melee")])
+	game.add_stealth(self, game.balance.f("stealth.attack_fill", 0.12))
+	var heavy := weapon_stat("damage", "melee", 30.0) >= float(_combat.get("heavy_damage", 70.0))
+	var reach := weapon_stat("range", "melee", 1.6)
+	var arc := deg_to_rad(weapon_stat("arc_degrees", "melee", 100.0))
+	if wid == "chainsaw":
+		game.sfx.play("chainsaw", global_position, -6.0 if is_bot else -1.0, 0.1)
 	else:
-		if not _use_ammo("melee"):
-			dmg *= weapon_stat("out_of_ammo_damage", "", 1.0)
-			if not is_bot and _cooldown > 0.0 and game.rng.randf() < 0.05:
-				game.personal(self, "toast", ["기름이 없어 %s 시동이 꺼졌다" % loadout.display_name("melee")])
-		_swing = minf(0.18, _cooldown + 0.04)
-		game.add_stealth(self, game.balance.f("stealth.attack_fill", 0.12))
-		if wid == "chainsaw":
-			game.sfx.play("chainsaw", global_position, -6.0 if is_bot else -1.0, 0.1)
-		else:
-			game.sfx.play("swing", global_position, -4.0, 0.15)
-		var reach := weapon_stat("range", "", 1.6)
-		var half_arc := deg_to_rad(weapon_stat("arc_degrees", "", 100.0)) * 0.5
-		var heavy := weapon_stat("damage", "", 30.0) >= 70.0
-		for z: Zombie in game.zombies.duplicate():
-			var to := z.plane_pos() - me
-			if to.length() <= reach + z.radius and absf(dir.angle_to(to)) <= half_arc:
-				_hit_zombie(z, dmg, dir)
-				if wid != "chainsaw":
-					game.personal(self, "hitstop", [0.07 if heavy else 0.04])
-					game.personal(self, "shake", [0.22 if heavy else 0.12])
-	var used := weapon
-	var noise := weapon_stat("noise", "", 0.0)
-	var noise_r := weapon_stat("noise_radius", "", 0.0)
-	var broke := loadout.use(used)
+		game.sfx.play("whoosh_heavy" if heavy else "whoosh", global_position, -5.0 if is_bot else -1.0, 0.12)
+		game.fx.slash(World.to3(me, 1.05), World.to3(dir), reach, arc, _swing_side, _swing_style, _swing_tired)
+	var force := clampf(dmg / float(_combat.get("force_per_damage", 40.0)),
+		float(_combat.get("force_min", 0.6)), float(_combat.get("force_max", 2.6)))
+	var hits := 0
+	var kills := 0
+	for z: Zombie in game.zombies.duplicate():
+		var to := z.plane_pos() - me
+		if to.length() <= reach + z.radius and absf(dir.angle_to(to)) <= arc * 0.5:
+			hits += 1
+			if _hit_zombie(z, dmg, dir if wid == "chainsaw" else to.normalized().lerp(dir, 0.5).normalized(), force):
+				kills += 1
+	if hits > 0 and wid != "chainsaw":
+		var key := "kill" if kills > 0 else ("heavy" if heavy else "normal")
+		var stop := float((_combat.get("hitstop", {}) as Dictionary).get(key, 0.05))
+		if heavy and kills > 0:
+			stop += 0.02
+		game.personal(self, "hitstop", [stop])
+		game.personal(self, "punch", [float((_combat.get("punch", {}) as Dictionary).get(key, 0.03))])
+		game.personal(self, "shake", [0.3 if heavy else (0.2 if kills > 0 else 0.14)])
+		game.personal(self, "kick", [-dir, 0.12 if heavy else 0.07])
+	var noise := weapon_stat("noise", "melee", 0.0)
+	var broke := loadout.use("melee")
 	if broke != "":
-		game.on_weapon_broke(self, used, broke)
-	if noise > 0.0 or used == "gun":
-		game.make_noise(me, noise_r, noise, self)
+		game.on_weapon_broke(self, "melee", broke)
+	if noise > 0.0:
+		game.make_noise(me, weapon_stat("noise_radius", "melee", 0.0), noise, self)
+
+
+func _shoot() -> void:
+	_cooldown = weapon_stat("cooldown", "", 0.4) * profession.mul("gun_cooldown")
+	var dmg := weapon_stat("damage", "", 30.0) * _damage_mul() * profession.mul("gun_damage")
+	if not stamina.attack(weapon_stat("stamina", "", float(_mv.get("gun_stamina_cost", 0.0)))):
+		dmg *= stamina.tired_damage_mul
+	var dir := aim_dir.normalized()
+	var me := plane_pos()
+	var wid := loadout.in_slot("gun")
+	if not _use_ammo("gun"):
+		weapon = "melee"
+		game.sfx.play("empty", global_position)
+		game.personal(self, "toast", ["%s이(가) 없다! 근접 무기로 바꿈" % Game.ITEM_NAMES.get(loadout.ammo_of("gun"), "탄약")])
+		return
+	var cone := weapon_stat("cone_degrees", "", 0.0)
+	if cone > 0.0:
+		_spray_fire(me, dir, dmg, deg_to_rad(cone))
+	else:
+		var loud := wid == "shotgun" or wid == "pipe_gun"
+		var snd := "crossbow" if wid == "crossbow" else ("shotgun" if loud else "gun")
+		game.sfx.play(snd, global_position, -3.0 if is_bot else 0.0, 0.08)
+		if wid != "crossbow":
+			game.fx.muzzle(World.to3(me + dir * 0.7, 1.1), World.to3(dir))
+		_recoil = 0.2 if loud else 0.12
+		game.personal(self, "shake", [0.32 if loud else (0.08 if wid == "smg" else 0.18)])
+		game.personal(self, "kick", [dir, 0.3 if loud else 0.16])
+		game.personal(self, "punch", [float((_combat.get("punch", {}) as Dictionary).get("gun", 0.015)) * (2.0 if loud else 1.0)])
+		var pellets := maxi(int(weapon_stat("pellets", "", 1)), 1)
+		var spread := deg_to_rad(weapon_stat("spread_degrees", "", 0.0))
+		var force := clampf(dmg * pellets / float(_combat.get("force_per_damage", 40.0)),
+			float(_combat.get("force_min", 0.6)), float(_combat.get("force_max", 2.6)))
+		for k in pellets:
+			var off := lerpf(-spread * 0.5, spread * 0.5, (k + 0.5) / pellets) if pellets > 1 else 0.0
+			if pellets == 1 and spread > 0.0:
+				off = game.rng.randf_range(-spread * 0.5, spread * 0.5)
+			_fire_ray(me, dir.rotated(off), dmg, force)
+	var broke := loadout.use("gun")
+	if broke != "":
+		game.on_weapon_broke(self, "gun", broke)
+	game.make_noise(me, weapon_stat("noise_radius", "", 0.0), weapon_stat("noise", "", 0.0), self)
 
 
 ## 화염방사기: burns every zombie in a cone of [param cone] radians.
@@ -1021,7 +1209,7 @@ func _spray_fire(me: Vector2, dir: Vector2, dmg: float, cone: float) -> void:
 				_on_hit(true)
 
 
-func _fire_ray(me: Vector2, dir: Vector2, dmg: float) -> void:
+func _fire_ray(me: Vector2, dir: Vector2, dmg: float, force: float = 1.0) -> void:
 	var end := me + dir * weapon_stat("range", "", 15.0)
 	var q := PhysicsRayQueryParameters3D.create(World.to3(me, 1.1), World.to3(end, 1.1), World.LAYER_WALL)
 	var hit := get_world_3d().direct_space_state.intersect_ray(q)
@@ -1037,30 +1225,34 @@ func _fire_ray(me: Vector2, dir: Vector2, dmg: float) -> void:
 	var pierce := maxi(int(weapon_stat("pierce", "", 1)), 1)
 	for k in mini(pierce, hits.size()):
 		end = me + dir * float(hits[k][0])
-		_hit_zombie(hits[k][1], dmg, dir)
+		_hit_zombie(hits[k][1], dmg, dir, force)
 	game.fx.tracer(World.to3(me + dir * 0.7, 1.1), World.to3(end, 1.1))
 
 
-func _hit_zombie(z: Zombie, dmg: float, dir: Vector2) -> void:
+## Hits zombie [param z] pushed along [param dir] with [param force] (1 =
+## an ordinary blow). Returns true when it died.
+func _hit_zombie(z: Zombie, dmg: float, dir: Vector2, force: float = 1.0) -> bool:
 	var top := z.global_position + Vector3(0, 2.0 * (2.0 if z.type == "boss" else 1.0), 0)
-	var killed := z.take_hit(dmg, dir, self)
+	var killed := z.take_hit(dmg, dir, self, force)
 	game.personal(self, "dmg", [top, dmg * z.last_hit_mul, killed or z.last_hit_mul > 1.0, ""])
 	game.personal(self, "hit", [killed])
 	_on_hit(killed)
+	return killed
 
 
 func _on_hit(killed: bool) -> void:
 	if killed:
 		stats.kills += 1
 		game.on_kill(self)
-		game.personal(self, "hitstop", [0.06])
 
 
 # --- Online (see NetSync) ----------------------------------------------------
 
 const NET_KINDS := ["", "revive", "rescue", "repair", "search", "craft"]
 ## Numbers in [method net_state].
-const NET_STRIDE := 19
+const NET_STRIDE := 20
+## Swing styles by number in [method net_state].
+const NET_SWINGS := ["sweep", "heavy_sweep", "thrust", "overhead", "saw"]
 
 
 ## Host: fast-changing state for a snapshot (position, aim, health, moves),
@@ -1071,8 +1263,9 @@ func net_state() -> Array:
 	return [snappedf(global_position.x, 0.01), snappedf(global_position.z, 0.01), snappedf(aim_dir.x, 0.01),
 		snappedf(aim_dir.y, 0.01), 1 if weapon == "gun" else 0, flags, snappedf(stats.hp, 0.1), snappedf(stats.hunger, 0.1),
 		snappedf(stats.revive_progress, 0.01), snappedf(stamina.value, 0.1), snappedf(stealth.level, 0.01),
-		snappedf(_roll_t, 0.01), snappedf(_roll_dir.x, 0.01), snappedf(_roll_dir.y, 0.01), snappedf(_swing, 0.01),
-		snappedf(_recoil, 0.01), NET_KINDS.find(_interact_kind), snappedf(interact_ratio(), 0.01), snappedf(self_revive_in, 0.1)]
+		snappedf(_roll_t, 0.01), snappedf(_roll_dir.x, 0.01), snappedf(_roll_dir.y, 0.01), _swing_count % 1000,
+		snappedf(_recoil, 0.01), NET_KINDS.find(_interact_kind), snappedf(interact_ratio(), 0.01), snappedf(self_revive_in, 0.1),
+		maxi(NET_SWINGS.find(_swing_style), 0) | (8 if _swing_tired else 0) | (16 if _swing_side < 0.0 else 0)]
 
 
 ## Host: slow-changing state (gear, records) sent a few times a second.
@@ -1110,9 +1303,17 @@ func net_apply(d: Array) -> void:
 	stats.revive_progress = float(d[8])
 	stamina.value = float(d[9])
 	stealth.level = float(d[10])
-	var sw := float(d[14])
-	if sw > _swing + 0.03:
-		_swing = sw
+	var count := int(d[14])
+	if count != _swing_count % 1000:
+		# A new swing on the host: play it here from the start.
+		_swing_count = count
+		var code := int(d[19])
+		_swing_style = NET_SWINGS[clampi(code & 7, 0, NET_SWINGS.size() - 1)]
+		_swing_tired = code & 8 != 0
+		_swing_side = -1.0 if code & 16 != 0 else 1.0
+		var heavy := loadout.stat("melee", "damage", 30.0) >= float(_combat.get("heavy_damage", 70.0))
+		_swing_tl = SwingTimeline.make(_combat.get("swing", {}), loadout.stat("melee", "windup", 0.0), heavy, _swing_tired)
+		_swing_t = 0.0
 	var rc := float(d[15])
 	if rc > _recoil + 0.03:
 		_recoil = rc
@@ -1160,7 +1361,7 @@ func net_predict(action: String, args: Array) -> void:
 ## positions.
 func _net_tick(delta: float) -> void:
 	_cooldown = maxf(_cooldown - delta, 0.0)
-	_swing = maxf(_swing - delta, 0.0)
+	_tick_swing(delta)
 	_recoil = maxf(_recoil - delta, 0.0)
 	_fire_flash = maxf(_fire_flash - delta, 0.0)
 	_roll_cd = maxf(_roll_cd - delta, 0.0)

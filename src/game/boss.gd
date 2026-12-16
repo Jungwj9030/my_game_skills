@@ -157,7 +157,7 @@ func lure(_p: Vector2, _seconds: float) -> void:
 	pass  # Fireworks do not fool it.
 
 
-func take_hit(amount: float, dir: Vector2, by: Survivor = null) -> bool:
+func take_hit(amount: float, dir: Vector2, by: Survivor = null, force: float = 1.0) -> bool:
 	var behind := is_from_behind(dir)
 	var mul := float(_b.get("back_damage", 2.0)) if behind else float(_b.get("front_damage", 0.6))
 	if by:
@@ -166,7 +166,7 @@ func take_hit(amount: float, dir: Vector2, by: Survivor = null) -> bool:
 	last_hit_mul = mul
 	if behind and by and not by.is_bot:
 		game.fx.sparks(global_position + Vector3(0, 2.2, 0) - World.to3(facing()) * 0.5)
-	return super.take_hit(amount * mul, dir, by)
+	return super.take_hit(amount * mul, dir, by, force)
 
 
 func _physics_process(delta: float) -> void:

@@ -17,7 +17,7 @@ const SLOW_EVERY := 5
 ## Most effects and sounds carried by one snapshot.
 const MAX_EVENTS := 64
 ## Numbers per zombie in a snapshot (see [method Zombie.net_state]).
-const ZSTRIDE := 9
+const ZSTRIDE := 10
 ## Zombies per packet.
 const ZCHUNK := 32
 ## Effects per packet.

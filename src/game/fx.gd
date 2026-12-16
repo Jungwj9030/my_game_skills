@@ -1,8 +1,10 @@
 class_name Fx
 extends Node3D
-## Hit feel in 3D: screen shake, hit-stop, blood spray and ground stains,
-## corpses (the zombie's own model left lying down), muzzle flashes, bullet
-## tracers, wood splinters and the screamer's shock ring.
+## Hit feel in 3D: screen shake, hit-stop, camera punch, weapon slash
+## trails, impact flashes, blood spray (droplets and chunks) and ground
+## stains and streaks, corpses (the zombie's own model falling in one of a
+## few ways, limbs going slack), muzzle flashes, bullet tracers, wood
+## splinters and the screamer's shock ring.
 ##
 ## Particles and stains are MultiMesh instances in fixed-size ring buffers, so
 ## nothing is allocated per hit.
@@ -12,7 +14,10 @@ const MAX_PARTICLES := 400
 const MAX_STAINS := 300
 const MAX_CORPSES := 50
 const CORPSE_SECONDS := 25.0
-const FALL_SECONDS := 0.4
+const SLASHES := 8
+const FLASHES := 8
+## Arc segments of a slash trail.
+const SLASH_SEGS := 14
 const TRACERS := 16
 const NUMBERS := 24
 
@@ -24,6 +29,9 @@ var base_time_scale := 1.0
 ## Online host: called as relay(method, args) for every effect friends should
 ## also see (see [NetSync]). Empty offline.
 var relay: Callable
+## How far (m) a body is thrown per unit of blow force over 0.6
+## ("combat.kill_fly"; the game sets it).
+var kill_fly := 0.7
 var _hitstop := 0.0
 var _rng := RandomNumberGenerator.new()
 
@@ -47,6 +55,15 @@ var _numbers: Array[Label3D] = []
 var _number_life: PackedFloat32Array
 var _number_vel: PackedVector3Array
 var _n_next := 0
+var _p_size: PackedFloat32Array
+var _punch := 0.0
+var _slashes: Array[MeshInstance3D] = []
+var _slash_life: PackedFloat32Array
+var _slash_next := 0
+var _flashes: Array[MeshInstance3D] = []
+var _flash_q_life: PackedFloat32Array
+var _flash_q_size: PackedFloat32Array
+var _fq_next := 0
 
 
 func _ready() -> void:
@@ -67,6 +84,7 @@ func _ready() -> void:
 	_p_pos.resize(MAX_PARTICLES)
 	_p_vel.resize(MAX_PARTICLES)
 	_p_life.resize(MAX_PARTICLES)
+	_p_size.resize(MAX_PARTICLES)
 	for k in MAX_PARTICLES:
 		_pmm.set_instance_transform(k, Transform3D(Basis.from_scale(Vector3.ZERO), Vector3.ZERO))
 	# Ground stains.
@@ -105,6 +123,66 @@ func _ready() -> void:
 	_flash.omni_range = 6.0
 	_flash.light_energy = 0.0
 	add_child(_flash)
+	# Weapon slash trails: one arc mesh each, rebuilt when used.
+	_slash_life.resize(SLASHES)
+	for k in SLASHES:
+		var mi := MeshInstance3D.new()
+		mi.mesh = ArrayMesh.new()
+		var m := StandardMaterial3D.new()
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.vertex_color_use_as_albedo = true
+		m.cull_mode = BaseMaterial3D.CULL_DISABLED
+		m.no_depth_test = false
+		mi.material_override = m
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.visible = false
+		add_child(mi)
+		_slashes.append(mi)
+	# Impact flashes: a bright star that pops where a blow lands.
+	_flash_q_life.resize(FLASHES)
+	_flash_q_size.resize(FLASHES)
+	var star := _star_mesh()
+	for k in FLASHES:
+		var q := MeshInstance3D.new()
+		q.mesh = star
+		var qm := StandardMaterial3D.new()
+		qm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		qm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		qm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		qm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		qm.no_depth_test = true
+		qm.albedo_color = Color(1.0, 0.92, 0.75)
+		q.material_override = qm
+		q.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		q.visible = false
+		add_child(q)
+		_flashes.append(q)
+
+
+## A flat four-pointed star (impact flash), facing the camera by billboard.
+static func _star_mesh() -> ArrayMesh:
+	var verts := PackedVector3Array()
+	var cols := PackedColorArray()
+	var pts := 8
+	for k in pts:
+		var a0 := TAU * k / pts
+		var a1 := TAU * (k + 1) / pts
+		var r0 := 0.5 if k % 2 == 0 else 0.16
+		var r1 := 0.16 if k % 2 == 0 else 0.5
+		verts.append(Vector3.ZERO)
+		verts.append(Vector3(cos(a0) * r0, sin(a0) * r0, 0))
+		verts.append(Vector3(cos(a1) * r1, sin(a1) * r1, 0))
+		cols.append(Color(1, 1, 1, 1))
+		cols.append(Color(1, 0.8, 0.5, 0.0))
+		cols.append(Color(1, 0.8, 0.5, 0.0))
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_COLOR] = cols
+	var m := ArrayMesh.new()
+	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return m
 
 
 func _vertex_color_mat(unshaded: bool, rough: float = 0.6) -> StandardMaterial3D:
@@ -133,6 +211,105 @@ func kick(dir: Vector2, amount: float) -> void:
 	# Screen x follows world x; world +z (plane y) is screen-down, so moving the
 	# camera back along -dir raises it by dir.y on screen.
 	_kick += Vector2(-dir.x, dir.y).normalized() * amount * shake_mul
+
+
+## Darts the camera in by [param amount] (0.03 = 3 % closer); it eases
+## back within a few frames. Works online too (unlike hit-stop).
+func punch(amount: float) -> void:
+	_punch = clampf(maxf(_punch, amount * shake_mul), 0.0, 0.12)
+
+
+## How much closer the camera is right now (0..0.12).
+func punch_amount() -> float:
+	return _punch
+
+
+## A weapon trail: a fading arc of [param reach] metres in front of
+## [param origin] along plane [param dir] over [param arc] radians.
+## [param side] +1 sweeps right to left, -1 left to right. [param style]
+## "thrust" draws a narrow streak, "overhead" a vertical-ish fan.
+func slash(origin: Vector3, dir: Vector3, reach: float, arc: float, side: float, style: String,
+		tired: bool = false) -> void:
+	if relay.is_valid():
+		relay.call("slash", [origin, dir, reach, arc, side, style, tired])
+	var k := _slash_next
+	_slash_next = (_slash_next + 1) % SLASHES
+	var mi := _slashes[k]
+	var yaw := atan2(dir.x, dir.z)
+	var verts := PackedVector3Array()
+	var cols := PackedColorArray()
+	var bright := 0.55 if tired else 1.0
+	var a := clampf(arc, 0.35, 2.6)
+	if style == "thrust":
+		a = 0.12
+	var inner := reach * (0.35 if style != "thrust" else 0.2)
+	var outer := reach + 0.15
+	for i in SLASH_SEGS:
+		var u0 := float(i) / SLASH_SEGS
+		var u1 := float(i + 1) / SLASH_SEGS
+		# Sweep from one side to the other; the leading edge (u = 1) is brightest.
+		var t0 := lerpf(a * 0.5, -a * 0.5, u0) * side
+		var t1 := lerpf(a * 0.5, -a * 0.5, u1) * side
+		var tilt0 := (u0 - 0.5) * (0.55 if style == "overhead" else 0.25)
+		var tilt1 := (u1 - 0.5) * (0.55 if style == "overhead" else 0.25)
+		var p0i := Vector3(sin(t0) * inner, -tilt0 * inner, cos(t0) * inner)
+		var p0o := Vector3(sin(t0) * outer, -tilt0 * outer, cos(t0) * outer)
+		var p1i := Vector3(sin(t1) * inner, -tilt1 * inner, cos(t1) * inner)
+		var p1o := Vector3(sin(t1) * outer, -tilt1 * outer, cos(t1) * outer)
+		var c0 := Color(1.0, 0.97, 0.9, pow(u0, 1.4) * 0.6 * bright)
+		var c1 := Color(1.0, 0.97, 0.9, pow(u1, 1.4) * 0.6 * bright)
+		var ci0 := Color(c0, 0.0)
+		var ci1 := Color(c1, 0.0)
+		verts.append_array([p0i, p0o, p1o, p0i, p1o, p1i])
+		cols.append_array([ci0, c0, c1, ci0, c1, ci1])
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_COLOR] = cols
+	var am := mi.mesh as ArrayMesh
+	am.clear_surfaces()
+	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	mi.position = origin
+	mi.rotation = Vector3(0, yaw, 0)
+	mi.scale = Vector3.ONE
+	(mi.material_override as StandardMaterial3D).albedo_color = Color(1, 1, 1, 1)
+	mi.visible = true
+	_slash_life[k] = 0.16
+
+
+## Where a blow lands: a bright star, a burst of blood droplets and heavier
+## chunks thrown along plane [param dir], and a streak on the ground.
+## [param force] 1 is an ordinary blow; heavy weapons and kills are bigger.
+func impact(pos: Vector3, dir: Vector3, force: float, col: Color = Color("7a1010")) -> void:
+	if relay.is_valid():
+		relay.call("impact", [pos, dir, force, col])
+	var q := _fq_next
+	_fq_next = (_fq_next + 1) % FLASHES
+	_flashes[q].global_position = pos + Vector3(0, 0.05, 0)
+	_flashes[q].visible = true
+	_flash_q_life[q] = 0.09
+	_flash_q_size[q] = 0.45 + 0.25 * force
+	_flashes[q].scale = Vector3.ONE * _flash_q_size[q] * 0.5
+	var flat := Vector2(dir.x, dir.z).normalized()
+	var n := int(6 + 5 * force)
+	for k in n:
+		var d := flat.rotated(_rng.randf_range(-0.55, 0.55)) * _rng.randf_range(2.0, 4.5 + 2.0 * force)
+		_emit(pos, Vector3(d.x, _rng.randf_range(0.8, 3.2), d.y), _rng.randf_range(0.5, 1.0), col, _rng.randf_range(0.8, 1.6))
+	for k in int(1 + force):
+		var d := flat.rotated(_rng.randf_range(-0.4, 0.4)) * _rng.randf_range(1.5, 3.0)
+		_emit(pos, Vector3(d.x, _rng.randf_range(1.5, 3.5), d.y), _rng.randf_range(0.7, 1.1), col.darkened(0.3), _rng.randf_range(2.2, 3.2))
+	streak(Vector3(pos.x, 0, pos.z) + Vector3(flat.x, 0, flat.y) * 0.5, Vector3(flat.x, 0, flat.y), 0.5 + 0.35 * force, col.darkened(0.45))
+
+
+## A splash on the ground stretched along [param dir] ([param length] metres).
+func streak(pos: Vector3, dir: Vector3, length: float, col: Color) -> void:
+	var k := _s_next
+	_s_next = (_s_next + 1) % MAX_STAINS
+	var yaw := atan2(dir.x, dir.z)
+	var w := _rng.randf_range(0.14, 0.24)
+	var b := Basis(Vector3.UP, yaw).scaled(Vector3(w * 2.0, 1.0, length * 2.0))
+	_smm.set_instance_transform(k, Transform3D(b, Vector3(pos.x, 0.04 + k * 0.00002, pos.z)))
+	_smm.set_instance_color(k, Color(col, _rng.randf_range(0.75, 0.95)))
 
 
 ## Current camera offset (metres) from shake and kick.
@@ -171,9 +348,10 @@ func damage_number(pos: Vector3, amount: float, big: bool = false, text: String 
 	_number_vel[k] = Vector3(_rng.randf_range(-0.6, 0.6), 2.6, 0)
 
 
-func _emit(pos: Vector3, vel: Vector3, life: float, col: Color) -> void:
+func _emit(pos: Vector3, vel: Vector3, life: float, col: Color, size: float = 1.0) -> void:
 	var k := _p_next
 	_p_next = (_p_next + 1) % MAX_PARTICLES
+	_p_size[k] = size
 	_p_pos[k] = pos
 	_p_vel[k] = vel
 	_p_life[k] = life
@@ -258,29 +436,96 @@ func corpse(z: Zombie, dir: Vector3) -> void:
 	var at := z.global_position
 	for mi in rig.find_children("*", "MeshInstance3D", true, false):
 		(mi as MeshInstance3D).material_overlay = null
+	var start_yaw := rig.rotation.y
+	var start_scale := rig.scale
 	rig.reparent(self, false)
 	rig.position = at
-	var yaw := atan2(dir.x, dir.z)
-	# Falls backwards along the hit over FALL_SECONDS (see _process), limbs going slack.
-	rig.rotation = Vector3(0, yaw + PI, rig.rotation.z)
+	rig.scale = Vector3(start_scale.x, start_scale.x, start_scale.x) if start_scale.x > 0.0 else Vector3.ONE
+	# The length of dir is the blow's force (1 = ordinary); heavier blows
+	# throw the body further.
+	var force := clampf(dir.length(), 0.3, 3.0)
+	var flat := Vector3(dir.x, 0, dir.z).normalized()
+	if flat == Vector3.ZERO:
+		flat = Vector3.BACK
+	# How it falls is picked from the zombie's id so every player's screen
+	# shows the same fall: 0 backwards, 1 crumpling to the knees then forward,
+	# 2 twisting sideways. Big blows always throw it backwards.
+	var nid := int(z.get("net_id")) if z.get("net_id") != null else -1
+	if nid < 0:
+		nid = int(z.get_instance_id() % 100003)
+	var style := 0 if force >= 1.8 else absi(nid * 7 + 3) % 3
+	var c := {"node": rig, "t": CORPSE_SECONDS, "fall": 0.0, "from": at, "dir": flat, "style": style,
+		"force": force, "yaw0": start_yaw, "landed": false, "joints": []}
+	c["len"] = [0.5, 0.75, 0.6][style] + 0.05 * force
+	c["slide"] = (0.35 + kill_fly * (force - 0.6)) if style != 1 else 0.15
+	c["yaw1"] = atan2(flat.x, flat.z) + PI if style != 1 else atan2(flat.x, flat.z)
+	if style == 2:
+		c["yaw1"] = float(c["yaw1"]) + (0.9 if nid % 2 == 0 else -0.9)
 	if rig is Humanoid:
 		var h := rig as Humanoid
-		h.arm_l.rotation = Vector3(-2.6, 0, -0.5)
-		h.arm_r.rotation = Vector3(-2.4, 0, 0.6)
-		h.fore_l.rotation.x = -0.3
-		h.fore_r.rotation.x = -0.6
-		h.spine.rotation = Vector3(-0.2, 0, 0)
-		h.head.rotation = Vector3(-0.4, 0.5, 0)
-		h.leg_l.rotation = Vector3(-0.3, 0, -0.1)
-		h.leg_r.rotation = Vector3(0.1, 0, 0.15)
-		h.shin_l.rotation.x = 0.5
-		h.shin_r.rotation.x = 0.1
-	_corpses.append({"node": rig, "t": CORPSE_SECONDS, "fall": 0.0, "from": at, "dir": Vector3(dir.x, 0, dir.z).normalized()})
+		# Each joint eases from where it was to a slack pose (see _process).
+		var slack := [
+			[h.arm_l, Vector3(-2.6, 0, -0.5)], [h.arm_r, Vector3(-2.4, 0, 0.6)],
+			[h.fore_l, Vector3(-0.3, 0, 0)], [h.fore_r, Vector3(-0.6, 0, 0)],
+			[h.spine, Vector3(-0.2, 0, 0)], [h.head, Vector3(-0.4, 0.5, 0)],
+			[h.leg_l, Vector3(-0.3, 0, -0.1)], [h.leg_r, Vector3(0.1, 0, 0.15)],
+			[h.shin_l, Vector3(0.5, 0, 0)], [h.shin_r, Vector3(0.1, 0, 0)]]
+		if style == 1:
+			slack = [
+				[h.arm_l, Vector3(-0.4, 0, -0.9)], [h.arm_r, Vector3(-2.9, 0.3, 0.3)],
+				[h.fore_l, Vector3(-0.9, 0, 0)], [h.fore_r, Vector3(-0.2, 0, 0)],
+				[h.spine, Vector3(0.3, 0.2, 0)], [h.head, Vector3(0.3, -0.7, 0)],
+				[h.leg_l, Vector3(-0.9, 0, 0)], [h.leg_r, Vector3(-0.2, 0, 0.2)],
+				[h.shin_l, Vector3(1.6, 0, 0)], [h.shin_r, Vector3(0.9, 0, 0)]]
+		elif style == 2:
+			slack = [
+				[h.arm_l, Vector3(-1.6, 0, -1.2)], [h.arm_r, Vector3(-0.3, 0, 0.9)],
+				[h.fore_l, Vector3(-1.1, 0, 0)], [h.fore_r, Vector3(-0.2, 0, 0)],
+				[h.spine, Vector3(0.1, -0.5, 0.2)], [h.head, Vector3(-0.2, 0.9, 0.3)],
+				[h.leg_l, Vector3(-0.6, 0, -0.3)], [h.leg_r, Vector3(0.3, 0, 0.2)],
+				[h.shin_l, Vector3(1.1, 0, 0)], [h.shin_r, Vector3(0.4, 0, 0)]]
+		for j in slack:
+			var node := j[0] as Node3D
+			(c["joints"] as Array).append([node, node.rotation, j[1]])
+	_corpses.append(c)
 	if _corpses.size() > MAX_CORPSES:
 		var old: Dictionary = _corpses.pop_front()
 		(old["node"] as Node).queue_free()
 	for k in 3:
 		stain(at + Vector3(_rng.randf_range(-0.5, 0.5), 0, _rng.randf_range(-0.5, 0.5)), _rng.randf_range(0.2, 0.35), Color("3a0808"))
+
+
+## Moves corpse [param c] along its fall at progress [param k] (0..1).
+func _pose_corpse(c: Dictionary, k: float) -> void:
+	var n := c["node"] as Node3D
+	var style := int(c["style"])
+	var from := c["from"] as Vector3
+	var dir := c["dir"] as Vector3
+	var slide := float(c["slide"])
+	var yaw := lerp_angle(float(c["yaw0"]), float(c["yaw1"]), clampf(k * 2.5, 0.0, 1.0))
+	var limp := clampf(k * 1.6, 0.0, 1.0)
+	for j: Array in c["joints"]:
+		(j[0] as Node3D).rotation = (j[1] as Vector3).lerp(j[2] as Vector3, ease(limp, 0.5))
+	var bounce := sin(clampf((k - 0.82) / 0.18, 0.0, 1.0) * PI) * 0.09
+	match style:
+		1:
+			# Knees give first (the body sinks), then it pitches forward.
+			var sink := clampf(k / 0.45, 0.0, 1.0)
+			var tip := clampf((k - 0.35) / 0.65, 0.0, 1.0)
+			tip = tip * tip
+			n.rotation = Vector3((PI / 2 * 0.97) * tip - bounce, yaw, 0)
+			n.position = from + dir * slide * k + Vector3(0, -0.45 * ease(sink, 0.6) * (1.0 - tip) + 0.12 * tip, 0)
+		2:
+			# Spins off the blow and topples sideways.
+			var tip2 := k * k
+			n.rotation = Vector3(-0.3 * tip2, yaw, (PI / 2 * 0.95) * tip2 - bounce)
+			n.position = from + dir * slide * ease(k, 0.5) + Vector3(0, 0.14 * tip2, 0)
+		_:
+			# Thrown backwards, feet leaving the ground on a big blow.
+			var tip3 := k * k
+			var lift := sin(k * PI) * 0.12 * maxf(float(c["force"]) - 1.0, 0.0)
+			n.rotation = Vector3(-(PI / 2 * 0.98) * tip3 + bounce, yaw, 0)
+			n.position = from + dir * slide * ease(k, 0.45) + Vector3(0, 0.15 * tip3 + lift, 0)
 
 
 ## Bright flash at a gun muzzle.
@@ -347,7 +592,11 @@ func _process(delta: float) -> void:
 			v = Vector3.ZERO
 		_p_vel[k] = v
 		_p_pos[k] = p
-		var s := 1.0 if _p_life[k] > 0.0 else 0.0
+		var s := _p_size[k] if _p_life[k] > 0.0 else 0.0
+		if p.y <= 0.03 and s > 0.0:
+			# Landed drops flatten into little splats.
+			_pmm.set_instance_transform(k, Transform3D(Basis.from_scale(Vector3(s * 1.6, 0.25, s * 1.6)), p))
+			continue
 		_pmm.set_instance_transform(k, Transform3D(Basis.from_scale(Vector3.ONE * s), p))
 	for k in TRACERS:
 		if _tracer_life[k] > 0.0:
@@ -359,6 +608,23 @@ func _process(delta: float) -> void:
 		if _flash_life <= 0.0:
 			_flash.light_energy = 0.0
 	_kick = _kick.lerp(Vector2.ZERO, clampf(delta * 14.0, 0.0, 1.0))
+	_punch = move_toward(_punch, 0.0, real * 0.5)
+	for k in SLASHES:
+		if _slash_life[k] > 0.0:
+			_slash_life[k] -= real
+			var m := _slashes[k].material_override as StandardMaterial3D
+			m.albedo_color.a = clampf(_slash_life[k] / 0.16, 0.0, 1.0)
+			_slashes[k].scale = Vector3.ONE * (1.0 + (0.16 - _slash_life[k]) * 0.4)
+			if _slash_life[k] <= 0.0:
+				_slashes[k].visible = false
+	for k in FLASHES:
+		if _flash_q_life[k] > 0.0:
+			_flash_q_life[k] -= real
+			var g := 1.0 - _flash_q_life[k] / 0.09
+			_flashes[k].scale = Vector3.ONE * _flash_q_size[k] * (0.5 + g)
+			(_flashes[k].material_override as StandardMaterial3D).albedo_color.a = 1.0 - g
+			if _flash_q_life[k] <= 0.0:
+				_flashes[k].visible = false
 	for k in _numbers.size():
 		if _number_life[k] > 0.0:
 			_number_life[k] -= delta
@@ -370,16 +636,22 @@ func _process(delta: float) -> void:
 	for c in _corpses:
 		c["t"] = float(c["t"]) - delta
 		var fall := float(c["fall"])
-		if fall < FALL_SECONDS:
-			fall = minf(fall + delta, FALL_SECONDS)
+		var flen := float(c["len"])
+		if fall < flen:
+			fall = minf(fall + delta, flen)
 			c["fall"] = fall
-			var k := fall / FALL_SECONDS
-			var n := c["node"] as Node3D
-			# Ease-in tip-over with a small bounce at the end, sliding back a little.
-			var tip := k * k
-			var bounce := sin(clampf((k - 0.8) / 0.2, 0.0, 1.0) * PI) * 0.08
-			n.rotation.x = -(PI / 2 * 0.98) * tip + bounce
-			n.position = (c["from"] as Vector3) + (c["dir"] as Vector3) * 0.5 * k + Vector3(0, 0.15 * tip, 0)
+			_pose_corpse(c, fall / flen)
+			if not bool(c["landed"]) and fall / flen >= 0.8:
+				c["landed"] = true
+				var at := (c["node"] as Node3D).position
+				# Local only: every player's game drops its own copy of the body.
+				var sx: Variant = get_parent().get("sfx") if get_parent() else null
+				if sx:
+					(sx as Sfx).play_local("bodyfall", at, -4.0)
+				stain(at + (c["dir"] as Vector3) * 0.6, 0.45, Color("3a0808"))
+				for k in 4:
+					var a := _rng.randf() * TAU
+					_emit(at + Vector3(0, 0.1, 0), Vector3(cos(a) * 1.2, _rng.randf_range(0.3, 0.9), sin(a) * 1.2), 0.5, Color("6a6458"), 1.5)
 		if float(c["t"]) < 2.0:
 			(c["node"] as Node3D).position.y = 0.15 - (2.0 - float(c["t"])) * 0.3
 	while not _corpses.is_empty() and float(_corpses[0]["t"]) <= 0.0:

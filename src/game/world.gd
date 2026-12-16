@@ -325,6 +325,7 @@ func _build_shelter(d: Dictionary, is_safehouse: bool, balance: Balance, rng: Ra
 	shelters.append(sh)
 	var r := sh.rect
 	var height := float(d.get("height", 1.3))
+	sh.height = height
 	var wall_col := Color(str(d.get("color", "6a5f52")))
 	if visuals:
 		var floor_col := Color(str(d.get("floor", "8e8676")))

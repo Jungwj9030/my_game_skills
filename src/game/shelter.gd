@@ -14,6 +14,8 @@ var name := ""
 var kind := ""
 var rect := Rect2()
 var wall := 0.5
+## Wall height (m): the roof ([InteriorCover]) sits on top.
+var height := 1.3
 var barricades: Array[Barricade] = []
 var loot_spots: Array[LootSpot] = []
 ## Outfit theme for the zombies that lurk inside (see [Zombie]).
