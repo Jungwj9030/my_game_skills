@@ -29,6 +29,7 @@ extends Node3D
 ## [br]`--region=N`  start the journey at region N (1 = 서울)
 ## [br]`--boss`  a boss appears right away (testing)
 ## [br]`--at=X,Z`  the player starts at plane point X,Z (testing)
+## [br]`--tired`  the player starts with no stamina (testing the tired swing)
 ## [br]`--brawl[=N]`  N (default 3) zombies start right in front of the player (hit-feel testing)
 ## [br]`--blueprints=all`  the demo character knows every weapon blueprint
 ## [br]`--auto-travel`  after winning a region, move on by itself (testing)
@@ -438,6 +439,10 @@ func _begin_run() -> void:
 		var xz := str(_args["at"]).split(",")
 		if xz.size() == 2:
 			player.global_position = Vector3(float(xz[0]), 0.0, float(xz[1]))
+	if _args.has("tired"):
+		# Testing: the player starts out of breath ("기력 부족").
+		player.stamina.value = 0.0
+		player.stamina.winded = true
 	if _args.has("brawl"):
 		# Testing hit feel: a few zombies right in front of the player.
 		# Out in the street in front of the safehouse door, zombies ahead.

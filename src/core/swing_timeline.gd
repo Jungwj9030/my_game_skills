@@ -21,7 +21,8 @@ var overshoot := 0.2
 
 ## Builds the timeline for a weapon. [param defs] is "combat.swing";
 ## [param weapon_windup] (> 0) overrides the wind-up; [param heavy] uses the
-## heavy-weapon durations; [param tired] stretches the wind-up and recovery.
+## heavy-weapon durations; [param tired] slows the whole swing by "tired_slow"
+## (a winded survivor visibly drags the weapon round).
 static func make(defs: Dictionary, weapon_windup: float = 0.0, heavy: bool = false,
 		tired: bool = false) -> SwingTimeline:
 	var s := SwingTimeline.new()
@@ -34,8 +35,10 @@ static func make(defs: Dictionary, weapon_windup: float = 0.0, heavy: bool = fal
 	s.recover = float(defs.get(pre + "recover", 0.26 if heavy else 0.2))
 	s.overshoot = float(defs.get("overshoot", 0.2))
 	if tired:
-		var m := float(defs.get("tired_slow", 1.35))
+		var m := float(defs.get("tired_slow", 1.7))
 		s.windup *= m
+		s.strike *= m
+		s.follow *= m
 		s.recover *= m
 	return s
 

@@ -81,7 +81,6 @@ var _swing_tired := false
 ## Counts swings, so a friend's game sees each new one (see [method net_state]).
 var _swing_count := 0
 var _atk_windup := 0.0
-var _tired_told := -100.0
 ## Plane direction the last hit came from (directional flinch).
 var _hurt_dir := Vector2.ZERO
 var _combat: Dictionary = {}
@@ -117,6 +116,9 @@ var _shown_gun := ""
 var _shown_body := ""
 var _armor_meshes: Array[MeshInstance3D] = []
 var _sick_label: Label3D
+## Small "기력 부족" over the local player's head while too winded to swing
+## at full strength.
+var _tired_label: Label3D
 var _sick_mat: StandardMaterial3D
 var _gas_flash := 0.0
 ## Seconds until an 아드레날린 주사 stands this downed survivor up (0 = none).
@@ -246,6 +248,10 @@ func _build_model() -> void:
 	_sick_label = _make_label("감염", Color("a8e040"), 2.5)
 	_sick_label.font_size = 32
 	_sick_label.visible = false
+	_tired_label = _make_label(str(game.balance.dict("movement").get("tired_label", "기력 부족")), Color("ffb070"), 2.8)
+	_tired_label.font_size = 26
+	_tired_label.outline_size = 6
+	_tired_label.visible = false
 	_sick_mat = StandardMaterial3D.new()
 	_sick_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_sick_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -553,18 +559,24 @@ func _tick_swing(delta: float) -> void:
 func _animate() -> void:
 	if loadout.melee != _shown_melee:
 		_shown_melee = loadout.melee
-		var col := Color(str(game.balance.dict("weapons." + loadout.melee).get("color", "c9a26b")))
-		_melee_mesh.material_override = game.world.actor_mat(col, 0.6)
-		_melee_mesh.scale = _model_scale(loadout.melee)
+		_melee_mesh.mesh = WeaponModels.mesh(loadout.melee)
+		_melee_mesh.material_override = game.world.actor_vc_mat(0.6)
+		_melee_mesh.position = Vector3.ZERO
 	if loadout.gun != _shown_gun:
 		_shown_gun = loadout.gun
-		var gcol := Color(str(game.balance.dict("weapons." + loadout.gun).get("color", "1e1e1e")))
-		_gun_mesh.material_override = game.world.actor_mat(gcol, 0.4)
-		_gun_mesh.scale = _model_scale(loadout.gun)
+		_gun_mesh.mesh = WeaponModels.mesh(loadout.gun)
+		_gun_mesh.material_override = game.world.actor_vc_mat(0.45)
+		_gun_mesh.position = Vector3.ZERO
 	if loadout.body != _shown_body:
 		_shown_body = loadout.body
 		_wear_armor(loadout.body)
 	_sick_label.visible = stats.infected and not stats.is_downed
+	var low := self == game.player and not stats.is_downed and weapon == "melee" \
+		and (stamina.winded or stamina.value < weapon_stat("stamina", "melee", float(_mv.get("melee_stamina_cost", 8.0))))
+	_tired_label.visible = low
+	if low:
+		_tired_label.modulate.a = 0.65 + 0.35 * sin(Time.get_ticks_msec() * 0.008)
+		_tired_label.position.y = 2.8 if not _sick_label.visible else 3.1
 	_gas_flash = maxf(_gas_flash - get_physics_process_delta_time(), 0.0)
 	var sick := stats.infected or _gas_flash > 0.0
 	if sick:
@@ -653,9 +665,7 @@ func _animate() -> void:
 	elif _swing_t >= 0.0 and _swing_tl:
 		_pose_swing()
 	else:
-		# Ready stance with the melee weapon: held low in front, not hanging.
-		_body.arm_r.rotation.x = minf(_body.arm_r.rotation.x, -0.35)
-		_body.fore_r.rotation.x = -0.75
+		_pose_ready()
 	if _flinch > 0.0:
 		# Knocked by a hit: the body bends away from where it came from, the
 		# head snaps, arms jolt up.
@@ -671,6 +681,30 @@ func _animate() -> void:
 		_body.arm_r.rotation.x -= 0.3 * f
 		_body.hips.position.y -= 0.06 * f
 		_rig.position += Vector3(_hurt_dir.x, 0.0, _hurt_dir.y) * 0.12 * f
+
+
+## How the melee weapon is carried between swings, by weapon style, so
+## each one shows its shape: heavy axes and sledges rest on the shoulder,
+## the spear is held up and forward, the chainsaw at the hip pointing out,
+## bats and pipes low in front.
+func _pose_ready() -> void:
+	var b := _body
+	match str(game.balance.dict("weapons." + loadout.melee).get("swing", "sweep")):
+		"overhead", "heavy_sweep":
+			b.arm_r.rotation = Vector3(-0.55, 0.0, 0.25)
+			b.fore_r.rotation.x = -2.3
+			b.hand_r.rotation = Vector3(0.0, 0.0, 0.0)
+		"thrust":
+			b.arm_r.rotation = Vector3(-0.45, 0.0, 0.12)
+			b.fore_r.rotation.x = -1.25
+		"saw":
+			b.arm_r.rotation = Vector3(-0.4, 0.0, 0.1)
+			b.fore_r.rotation.x = -1.2
+			b.arm_l.rotation = Vector3(-0.7, 0.5, 0.0)
+			b.fore_l.rotation.x = -1.0
+		_:
+			b.arm_r.rotation.x = minf(b.arm_r.rotation.x, -0.35)
+			b.fore_r.rotation.x = -0.75
 
 
 ## Poses the body along the current melee swing (see [SwingTimeline]): the
@@ -1092,12 +1126,6 @@ func _damage_mul() -> float:
 	return game.balance.f("bots.damage_multiplier", 1.0) if is_bot else 1.0
 
 
-## Mesh scale of weapon [param id] ("model" in its stats, else plain).
-func _model_scale(id: String) -> Vector3:
-	var m: Array = game.balance.dict("weapons." + id).get("model", [1, 1, 1])
-	return Vector3(float(m[0]), float(m[1]), float(m[2]))
-
-
 ## True when the weapon in [param slot] can be used at full strength: it needs
 ## no ammo, or the stash has (or this survivor has credit for) its ammo.
 func has_ammo(slot: String) -> bool:
@@ -1144,11 +1172,6 @@ func _attack() -> void:
 		_cooldown = maxf(_cooldown, _swing_tl.windup + _swing_tl.strike)
 		_swing_t = 0.0
 		_atk_windup = maxf(_swing_tl.windup, 0.001)
-	if _swing_tired and not is_bot:
-		var now := Time.get_ticks_msec() / 1000.0
-		if now - _tired_told > 6.0:
-			_tired_told = now
-			game.personal(self, "toast", ["숨이 차서 휘두르기가 약하다! 잠깐 숨을 골라"])
 
 
 ## Melee: the blow lands (end of the wind-up). Hits every zombie in the

@@ -54,4 +54,7 @@ func test_heavy_weapon_override_and_tired() -> void:
 	var defs := {"windup": 0.08, "heavy_windup": 0.15, "tired_slow": 2.0}
 	assert_float(SwingTimeline.make(defs, 0.0, true).windup).is_equal_approx(0.15, 0.0001)
 	assert_float(SwingTimeline.make(defs, 0.2, true).windup).is_equal_approx(0.2, 0.0001)
-	assert_float(SwingTimeline.make(defs, 0.0, false, true).windup).is_equal_approx(0.16, 0.0001)
+	var tired := SwingTimeline.make(defs, 0.0, false, true)
+	var fresh := SwingTimeline.make(defs)
+	assert_float(tired.windup).is_equal_approx(0.16, 0.0001)
+	assert_float(tired.length()).is_equal_approx(fresh.length() * 2.0, 0.0001)
