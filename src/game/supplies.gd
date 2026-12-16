@@ -136,7 +136,7 @@ func pick_up(s: Survivor, items: Array) -> Array[String]:
 	if not left.is_empty():
 		drop_pile(s.plane_pos() + s.aim_dir.normalized() * 0.6, left)
 		if not s.is_bot:
-			g.personal(s, "toast", ["가방이 꽉 찼다! %s은(는) 바닥에 두었다. 보관함에 넣고 오자 (%s)" % [Game.items_text(left), g.key_label("inventory")]])
+			g.personal(s, "toast", ["가방이 꽉 찼다! %s은(는) 바닥에 두었다. 보관함에 넣고 오자 ({k:inventory})" % Game.items_text(left)])
 	return left
 
 

@@ -4,38 +4,48 @@ extends RefCounted
 ## readable place instead of project.godot's serialized events.
 
 const KEYS := {
+	# Moving (left hand on WASD, thumb on Space, little finger on Shift/Ctrl).
 	"move_up": [KEY_W, KEY_UP],
 	"move_down": [KEY_S, KEY_DOWN],
 	"move_left": [KEY_A, KEY_LEFT],
 	"move_right": [KEY_D, KEY_RIGHT],
-	"interact": [KEY_E],
-	"weapon_melee": [KEY_1],
-	"weapon_gun": [KEY_2],
-	"eat": [KEY_F],
-	"use_med": [KEY_H],
-	"use_antidote": [KEY_R],
-	"team_plan": [KEY_G],
-	"power": [KEY_B],
-	"guide_skip": [KEY_F1],
-	"ping": [KEY_Q],
-	"call_wheel": [KEY_Z],
-	"flashlight": [KEY_L],
-	"coop": [KEY_U],
-	"toggle_goals": [KEY_M],
-	"craft_next": [KEY_C],
-	"inventory": [KEY_TAB, KEY_I],
-	"trade_yes": [KEY_Y],
-	"trade_no": [KEY_N],
-	"craft_prev": [KEY_X],
-	"throw_decoy": [KEY_T],
-	"throw_molotov": [KEY_V],
 	"sprint": [KEY_SHIFT],
 	"walk": [KEY_CTRL],
 	"roll": [KEY_SPACE],
+	# Around WASD: E does things (hold), R does them with a teammate, Q talks
+	# to the team, F is the flashlight.
+	"interact": [KEY_E],
+	"coop": [KEY_R],
+	"ping": [KEY_Q],
+	"flashlight": [KEY_F],
+	# Number row = what is in my hands or goes in my body.
+	"weapon_melee": [KEY_1],
+	"weapon_gun": [KEY_2],
+	"eat": [KEY_3],
+	"use_med": [KEY_4],
+	"use_antidote": [KEY_5],
+	# Throwing at the mouse.
+	"throw_decoy": [KEY_T],
+	"throw_molotov": [KEY_V],
+	# Bag, workbench, trades and screens.
+	"inventory": [KEY_TAB, KEY_I],
+	"craft_next": [KEY_C],
+	"craft_prev": [KEY_X],
+	"trade_yes": [KEY_Y],
+	"trade_no": [KEY_N],
+	"toggle_goals": [KEY_M],
+	"help": [KEY_H],
+	# Night preparation.
+	"team_plan": [KEY_G],
+	"power": [KEY_B],
+	# Fixed (not rebindable).
+	"guide_skip": [KEY_F1],
 	"travel": [KEY_ENTER, KEY_KP_ENTER],
 	"pause": [KEY_ESCAPE],
+	# Only on the results screen, so it may share R with "coop".
 	"restart": [KEY_R],
-	"debug_skip": [KEY_N],
+	# Skips to the next day or night; only with the --dev argument.
+	"debug_skip": [KEY_F9],
 }
 
 

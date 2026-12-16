@@ -22,8 +22,15 @@ var _marker_t := 0.0
 var _marker_kill := false
 var _time := 0.0
 var _lag: Dictionary = {}
-var _hint_line := ""
-var _hint_at := -1
+## Item → the action that uses it, shown as a key badge on the item bar.
+const _ITEM_KEYS := {"food": "eat", "med": "use_med", "antidote": "use_antidote", "decoy": "throw_decoy", "molotov": "throw_molotov"}
+## Shorter item names where the item bar is tight.
+const _BAR_NAMES := {"decoy": "미끼", "adrenaline": "아드레날린"}
+## True while the help key is held (the controls sheet is shown).
+var _help_held := false
+## Context key hints under the item bar, refreshed every quarter second.
+var _hints: Array = []
+var _hints_at := 0.0
 ## Character whose records the codex screen shows (index in the roster).
 var codex_char := 0
 ## Name box on the new-character name screen (a real LineEdit, so Korean
@@ -123,9 +130,10 @@ func _sync_name_box(vs: Vector2) -> void:
 		_name_edit.release_focus()
 
 
-## Adds [param msg] to the message log.
+## Adds [param msg] to the message log ("{k:action}" tokens become this
+## player's keys, so a host's message names each friend's own keys).
 func push_message(msg: String) -> void:
-	_messages.append({"text": msg, "t": MESSAGE_SECONDS})
+	_messages.append({"text": game.relabel(msg) if game else msg, "t": MESSAGE_SECONDS})
 	while _messages.size() > MAX_MESSAGES:
 		_messages.pop_front()
 
@@ -137,7 +145,7 @@ func set_paused(p: bool) -> void:
 
 ## Shows a 재난문자-style banner for a few seconds.
 func show_alert(msg: String) -> void:
-	_alert_text = msg
+	_alert_text = game.relabel(msg) if game else msg
 	_alert_t = 7.0
 
 
@@ -250,6 +258,9 @@ func _process(delta: float) -> void:
 	var want := Input.MOUSE_MODE_HIDDEN if aiming else Input.MOUSE_MODE_VISIBLE
 	if Input.mouse_mode != want:
 		Input.mouse_mode = want
+	# Hold H: the whole controls sheet over the running game.
+	_help_held = game != null and not game.in_menu() and not game.settings_open and not game.inventory_open \
+			and InputMap.has_action("help") and Input.is_action_pressed("help")
 	_canvas.queue_redraw()
 
 
@@ -261,6 +272,7 @@ func hit_marker(killed: bool) -> void:
 
 func _text(pos: Vector2, s: String, size: int, col: Color = Color.WHITE, width: float = -1,
 		align: HorizontalAlignment = HORIZONTAL_ALIGNMENT_LEFT) -> void:
+	s = game.relabel(s)  # "{k:eat}" → the player's key
 	_canvas.draw_string_outline(game.font, pos, s, align, width, size, 4, Color(0, 0, 0, 0.8))
 	_canvas.draw_string(game.font, pos, s, align, width, size, col)
 
@@ -463,6 +475,8 @@ func _draw_hud() -> void:
 		_draw_crosshair()
 	if _paused:
 		_draw_pause(vs)
+	elif _help_held and not _results and not game.ended:
+		_draw_controls(vs, "조작 안내", "%s 떼면 닫힌다 · 키는 Esc 메뉴의 O(설정)에서 바꾼다" % game.key_label("help"))
 	if _results:
 		_draw_results(vs)
 	if game.codex_open:
@@ -597,12 +611,17 @@ func _draw_bottom_bar(vs: Vector2) -> void:
 		if extra > 0:
 			var nw := game.font.get_string_size(str(n), HORIZONTAL_ALIGNMENT_LEFT, -1, 18).x
 			_text(Vector2(x + 16 + nw, r.position.y + 29), "+%d" % extra, 12, Color("8fe0c0"))
-		_text(Vector2(x - 12, r.position.y + 46), Game.ITEM_NAMES.get(item, item), 10, Color(1, 1, 1, 0.5), step - 2)
+		var name_x := x - 12
+		var use_key: String = _ITEM_KEYS.get(item, "")
+		if use_key != "":
+			# Items with a use key wear it: "3 음식", "T 폭죽 미끼".
+			name_x += _key(Vector2(x - 12, r.position.y + 47), game.key_label(use_key), 9) + 3
+		_text(Vector2(name_x, r.position.y + 46), _BAR_NAMES.get(item, Game.ITEM_NAMES.get(item, item)), 10, Color(1, 1, 1, 0.5), step - 2 - (name_x - x + 12))
 		x += step
 	# Weapon slots.
 	var p := game.player
 	var lo := p.loadout
-	var slots := [["melee", "1"], ["gun", "2"]]
+	var slots := [["melee", game.key_label("weapon_melee")], ["gun", game.key_label("weapon_gun")]]
 	var sx := r.position.x + 14
 	for sl in slots:
 		var active: bool = p.weapon == sl[0]
@@ -626,14 +645,16 @@ func _draw_bottom_bar(vs: Vector2) -> void:
 	if lo.body != "":
 		_text(Vector2(sx + 2, r.position.y + 70), lo.display_name("body"), 13, Color("c8d0a0"))
 		sx += 70
-	if _hint_line == "" or _hint_at != game.settings.binds.hash():
-		_hint_at = game.settings.binds.hash()
-		var parts: Array[String] = []
-		for a in [["sprint", "달리기"], ["walk", "걷기"], ["roll", "구르기"], ["eat", "먹기"], ["use_med", "약"], ["use_antidote", "해독제"],
-				["throw_decoy", "폭죽"], ["throw_molotov", "화염병"], ["team_plan", "밤 계획"], ["power", "발전기"]]:
-			parts.append("%s %s" % [game.key_label(a[0]), a[1]])
-		_hint_line = " · ".join(parts) + " · Esc 메뉴·설정"
-	_text(Vector2(sx + 4, r.position.y + 70), _hint_line, 12, Color(1, 1, 1, 0.6))
+	# The keys that matter right now (ControlsSheet.context_hints), then
+	# "H 길게: 모든 조작" for the whole sheet.
+	if _time >= _hints_at:
+		_hints_at = _time + 0.25
+		_hints = ControlsSheet.context_hints(_hint_facts(), game.balance.i("controls.hint_max", 3))
+	var hx := sx + 4
+	for h in _hints:
+		var hw := _key(Vector2(hx, r.position.y + 72), game.key_label(h[0]), 11)
+		_text(Vector2(hx + hw + 4, r.position.y + 71), h[1], 12, Color(1, 1, 1, 0.7))
+		hx += hw + 12 + game.font.get_string_size(h[1], HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x
 	# Noise meter: fills with gunfire; full brings a horde.
 	var ratio := game.noise.ratio()
 	var nr := Rect2(r.position.x + 58, r.position.y - 20, 220, 10)
@@ -651,6 +672,26 @@ func _draw_bottom_bar(vs: Vector2) -> void:
 		_text(Vector2(rx + 142, r.position.y - 10), "꺼짐: 멀리 있는 동료와 연락 불가", 12, Color("ff8a6a"))
 
 
+## What is true for the player now, for [method ControlsSheet.context_hints].
+func _hint_facts() -> Dictionary:
+	var p := game.player
+	var st := p.stats
+	var night := game.is_night()
+	var dusk := game.cycle.is_dusk()
+	var sh := game.world.shelter_at(p.plane_pos())
+	var can_power := false
+	if sh and (night or dusk) and game.kit.has(sh.name, "generator"):
+		can_power = game.kit.power_blocker(sh.name, game.supplies.have(p, "fuel"),
+			game.balance.i("shelter_kit.generator.fuel", 1)) == ""
+	return {
+		"infected": st.infected, "has_antidote": game.supplies.have(p, "antidote") > 0,
+		"low_hp": st.hp < st.max_hp * game.balance.f("controls.hint_low_hp", 0.5), "has_med": game.supplies.have(p, "med") > 0,
+		"hungry": st.hunger < st.max_hunger * game.balance.f("controls.hint_hungry", 0.3), "has_food": game.supplies.have(p, "food") > 0,
+		"can_power": can_power, "dusk": dusk, "night": night,
+		"has_decoy": game.supplies.have(p, "decoy") > 0, "has_molotov": game.supplies.have(p, "molotov") > 0,
+	}
+
+
 func _draw_barricades(vs: Vector2) -> void:
 	# The openings of the building the player is in (the safehouse otherwise).
 	var sh := game.world.shelter_at(game.player.plane_pos())
@@ -662,7 +703,7 @@ func _draw_barricades(vs: Vector2) -> void:
 	var r := Rect2(vs.x - 236, 10, 226, 58 + 22 * bars.size() + extra)
 	_panel(r)
 	_text(r.position + Vector2(12, 24), "바리케이드 · " + sh.name, 15, Color("f2d14b"))
-	var plan := "밤 계획(G): " + ("다 같이 내 건물로" if game.team_together else "동료는 " + game.world.safehouse.name)
+	var plan := "밤 계획(%s): " % game.key_label("team_plan") + ("다 같이 내 건물로" if game.team_together else "동료는 " + game.world.safehouse.name)
 	_text(r.position + Vector2(12, r.size.y - 10), plan, 12, Color(1, 1, 1, 0.6))
 	if furn != "":
 		var powered := game.kit.is_powered(sh.name)
@@ -685,7 +726,7 @@ func _furniture_line(sh: Shelter) -> String:
 	for piece in game.kit.pieces(sh.name):
 		var n := game.recipes.display_name(piece)
 		if piece == "generator":
-			n += "(켜짐)" if game.kit.is_powered(sh.name) else "(B로 켜기)"
+			n += "(켜짐)" if game.kit.is_powered(sh.name) else "(%s로 켜기)" % game.key_label("power")
 		parts.append(n)
 	if not game.kit.pending.is_empty():
 		parts.append("챙긴 가구 %d" % game.kit.pending.size())
@@ -781,16 +822,17 @@ func _draw_guide(vs: Vector2) -> void:
 		var r := Rect2(vs.x * 0.5 - w * 0.5, y - 50, w, 58)
 		_panel(r, Color("5fd0ff"), 0.8)
 		_text(r.position + Vector2(16, 19), head, 12, Color("8fe0ff"))
-		_text(r.position + Vector2(r.size.x - 104, 19), "F1 안내 끄기", 11, Color(1, 1, 1, 0.45))
+		_text(r.position + Vector2(r.size.x - 104, 19), "%s 안내 끄기" % game.key_label("guide_skip"), 11, Color(1, 1, 1, 0.45))
 		var x := r.position.x + 16
 		if key != "":
 			x += _key(Vector2(x, r.position.y + 44), key, 14) + 10
 		_text(Vector2(x, r.position.y + 44), text, 16, Color.WHITE)
 		y -= 66
 	if game.tip_time > 0.0 and game.tip_text != "":
+		var tip := game.relabel(game.tip_text)
 		var a := clampf(game.tip_time, 0.0, 1.0)
 		var w := 500.0
-		var lines := ceili(game.font.get_string_size(game.tip_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x / (w - 56)) + 0.0
+		var lines := ceili(game.font.get_string_size(tip, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x / (w - 56)) + 0.0
 		var h := 34.0 + lines * 21.0
 		var r := Rect2(vs.x * 0.5 - w * 0.5, y - h, w, h)
 		var sb := StyleBoxFlat.new()
@@ -800,9 +842,9 @@ func _draw_guide(vs: Vector2) -> void:
 		sb.set_border_width_all(1)
 		_canvas.draw_style_box(sb, r)
 		_icon_tip(r.position + Vector2(22, 24), a)
-		_canvas.draw_multiline_string_outline(game.font, r.position + Vector2(42, 28), game.tip_text,
+		_canvas.draw_multiline_string_outline(game.font, r.position + Vector2(42, 28), tip,
 			HORIZONTAL_ALIGNMENT_LEFT, w - 56, 15, -1, 4, Color(0, 0, 0, 0.7 * a))
-		_canvas.draw_multiline_string(game.font, r.position + Vector2(42, 28), game.tip_text,
+		_canvas.draw_multiline_string(game.font, r.position + Vector2(42, 28), tip,
 			HORIZONTAL_ALIGNMENT_LEFT, w - 56, 15, -1, Color(1, 0.95, 0.8, a))
 
 
@@ -845,25 +887,42 @@ func _draw_crosshair() -> void:
 
 func _draw_pause(vs: Vector2) -> void:
 	_canvas.draw_rect(Rect2(Vector2.ZERO, vs), Color(0, 0, 0, 0.6))
-	var r := Rect2(vs.x * 0.5 - 300, vs.y * 0.2 - 20, 600, 460)
-	_panel(r, Color(0, 0, 0, 0), 0.9)
-	_text(Vector2(r.position.x, r.position.y + 56), "일시정지", 36, Color.WHITE, r.size.x, HORIZONTAL_ALIGNMENT_CENTER)
-	var kl := func(a: String) -> String: return game.key_label(a)
-	var move: String = kl.call("move_up") + kl.call("move_left") + kl.call("move_down") + kl.call("move_right")
-	var rows := [[move, "이동"], ["클릭", "공격 (마우스로 조준)"], [kl.call("interact"), "길게: 뒤지기 · 판자 막기 · 살리기 · 제작"],
-		["%s / %s" % [kl.call("weapon_melee"), kl.call("weapon_gun")], "근접 무기 / 총"],
-		["%s / %s / %s" % [kl.call("eat"), kl.call("use_med"), kl.call("use_antidote")], "먹기 / 약 / 해독제"],
-		["%s / 휠 클릭" % kl.call("ping"), "핑: 찍은 곳으로 동료를 부른다"],
-		["휠 / %s 길게" % kl.call("call_wheel"), "부르기: 이리 와줘·치료해줘·기다려·따라와·저쪽으로 가자…"],
-		[kl.call("flashlight"), "손전등 켜기/끄기: 끄면 어둡지만 밤에 잘 안 들킨다"],
-		["%s / %s" % [kl.call("sprint"), kl.call("roll")], "달리기(기력) / 구르기(잠깐 무적)"],
-		[kl.call("walk"), "걷기: 밤에 '내 소음'이 거의 안 참, 낮엔 덜 보임"],
-		[kl.call("team_plan"), "밤 계획: 동료들이 내 건물로 모일지, 행복상가에 있을지"], [kl.call("power"), "발전기 켜기/끄기 (기름 1, 소리가 좀비를 부름)"],
-		[kl.call("craft_next"), "작업대 제작법 바꾸기"], ["O", "설정: 그래픽 · 소리 · 키 바꾸기"], ["Esc", "계속하기"]]
-	for k in rows.size():
-		var y := r.position.y + 100 + k * 25
-		var w := _key(Vector2(r.position.x + 90, y), rows[k][0], 13)
-		_text(Vector2(r.position.x + 100 + w, y), rows[k][1], 15, Color(1, 1, 1, 0.85))
+	_draw_controls(vs, "일시정지", "Esc 계속하기 · O 설정 (그래픽·소리·키 바꾸기)")
+
+
+## The controls overview ([ControlsSheet]) in three columns with the
+## player's own keys: on the pause screen and while H is held.
+func _draw_controls(vs: Vector2, title: String, foot: String) -> void:
+	var cols := [[0, 1], [2, 3], [4, 5, 6]]
+	var col_w := minf(370.0, (vs.x - 80.0) / 3.0)
+	var row_h := 25.0
+	var head_h := 32.0
+	var tallest := 0.0
+	for c in cols:
+		var h := 0.0
+		for gi: int in c:
+			h += head_h + (ControlsSheet.GROUPS[gi]["rows"] as Array).size() * row_h + 8.0
+		tallest = maxf(tallest, h)
+	var w := col_w * 3.0 + 48.0
+	var r := Rect2(vs.x * 0.5 - w * 0.5, maxf(16.0, vs.y * 0.5 - (tallest + 120.0) * 0.5), w, tallest + 120.0)
+	_panel(r, Color(0, 0, 0, 0), 0.92)
+	_text(Vector2(r.position.x, r.position.y + 46), title, 32, Color.WHITE, r.size.x, HORIZONTAL_ALIGNMENT_CENTER)
+	var label := func(a: String) -> String: return game.key_label(a)
+	for ci in cols.size():
+		var x: float = r.position.x + 24.0 + ci * col_w
+		var y: float = r.position.y + 84.0
+		for gi: int in cols[ci]:
+			var g: Dictionary = ControlsSheet.GROUPS[gi]
+			_text(Vector2(x, y + 4), str(g["title"]), 16, Color("f2d14b"))
+			_canvas.draw_line(Vector2(x, y + 11), Vector2(x + col_w - 24, y + 11), Color(1, 1, 1, 0.12), 1.0)
+			y += head_h
+			for row in g["rows"]:
+				var key := ControlsSheet.key_text(row[0], label)
+				var kw := maxf(_key(Vector2(x, y), key, 12), 58.0)
+				_text(Vector2(x + kw + 8, y), str(row[1]), 14, Color(1, 1, 1, 0.88), col_w - kw - 30)
+				y += row_h
+			y += 8.0
+	_text(Vector2(r.position.x, r.end.y - 18), foot, 14, Color(1, 1, 1, 0.6), r.size.x, HORIZONTAL_ALIGNMENT_CENTER)
 
 
 func _draw_profession_select(vs: Vector2) -> void:

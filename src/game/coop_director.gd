@@ -220,7 +220,7 @@ func start_boost(s: Survivor) -> void:
 			climb_by = s
 			climb_helper = bot
 			bot.say("넘어갈게!", Color("9fe6ff"), 2.0)
-		game.personal(s, "toast", ["받쳐 주는 중. 동료가 %s로 넘어간다 (움직이면 멈춤)" % game.key_label("coop")])
+		game.personal(s, "toast", ["받쳐 주는 중. 동료가 {k:coop} 키로 넘어간다 (움직이면 멈춤)"])
 
 
 ## Where [param s] would land climbing the building wall it stands at
@@ -341,7 +341,7 @@ func _tick_turn_warnings() -> void:
 			_warned[s] = true
 			s.say("몸이… 이상해…", Color("a8e040"), 3.0)
 			if not s.is_bot:
-				game.personal(s, "alert", ["곧 변한다! 해독제(R)나 간호사가 필요하다"])
+				game.personal(s, "alert", ["곧 변한다! 해독제({k:use_antidote})나 간호사가 필요하다"])
 			game.toast("%s의 눈빛이 이상하다. 곧 변한다! 치료하거나… 각오하자" % s.display_name)
 
 

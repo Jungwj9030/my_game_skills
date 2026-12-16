@@ -43,6 +43,7 @@ extends Node3D
 ## [br]`--join=IP`  join the room at IP at once (testing; normally J)
 ## [br]`--net-wander`  a joined friend walks and swings by itself (testing)
 ## [br]`--name=X`  the demo character's name (testing)
+## [br]`--dev`  F9 skips to the next day or night (testing)
 ## [br]`--perf`  print frame and script times every 5 s ([PerfProbe])
 ##
 ## Online co-op (온라인 협동): a listen server. The host's game runs the run;
@@ -151,10 +152,8 @@ var settings_open: bool:
 	get:
 		return _settings_menu != null and _settings_menu.is_open()
 var _settings_menu: SettingsMenu
-var _relabel: Dictionary = {}
 ## Run time before which no further horde stinger plays.
 var _horde_sting_cd := 0.0
-var _relabel_re: RegEx
 var camera: Camera3D
 ## Today's air-dropped crate, or null.
 var crate: SupplyCrate = null
@@ -1100,7 +1099,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_tree().paused = false
 		Engine.time_scale = fx.base_time_scale
 		get_tree().reload_current_scene()
-	elif event.is_action_pressed("debug_skip") and not ended:
+	elif event.is_action_pressed("debug_skip") and not ended and _args.has("dev"):
 		cycle.skip_phase()
 	elif event.is_action_pressed("power") and not ended:
 		toggle_generator()
@@ -1171,17 +1170,6 @@ func apply_settings() -> void:
 		s.set_flashlight_shadow(fl == "all" or (fl == "mine" and s == player))
 	if fx:
 		fx.shake_mul = settings.shake
-	_relabel.clear()
-	for row in GameSettings.REBINDABLE:
-		var defaults: Array = InputSetup.KEYS.get(row[0], [])
-		if settings.binds.has(row[0]) and not defaults.is_empty():
-			_relabel[SettingsApply.key_name(int(defaults[0]))] = key_label(row[0])
-	_relabel_re = null
-	if not _relabel.is_empty():
-		var alts: Array[String] = []
-		for k: String in _relabel:
-			alts.append(k)
-		_relabel_re = RegEx.create_from_string("(?<![A-Za-z])(%s)(?![A-Za-z])" % "|".join(alts))
 
 
 ## The key the player now uses for [param action], as shown on screen.
@@ -1189,17 +1177,10 @@ func key_label(action: String) -> String:
 	return SettingsApply.key_name(settings.key_for(action)) if settings else action
 
 
-## [param text] with default key names swapped for the player's rebound
-## keys ("E 길게" → "F 길게" after rebinding interact to F).
+## [param text] with its "{k:action}" tokens swapped for the player's own
+## keys ([method ControlsSheet.fill]): "{k:coop} 키로 업자" → "R 키로 업자".
 func relabel(text: String) -> String:
-	if _relabel_re == null:
-		return text
-	var out := ""
-	var at := 0
-	for m in _relabel_re.search_all(text):
-		out += text.substr(at, m.get_start() - at) + str(_relabel.get(m.get_string(), m.get_string()))
-		at = m.get_end()
-	return out + text.substr(at)
+	return ControlsSheet.fill(text, key_label)
 
 
 func _update_lighting() -> void:
@@ -1861,8 +1842,8 @@ func _on_survivor_down(s: Survivor) -> void:
 		s.self_revive_in = balance.f("survivor.adrenaline_seconds", 3.0)
 		toast("%s 쓰러짐! 아드레날린 주사를 놓는다..." % s.display_name)
 		return
-	toast("%s 쓰러짐! %d초 안에 %s 길게 눌러 살리거나 %s로 업어 건물 안으로!" % [s.display_name,
-		int(s.stats.bleed_seconds), key_label("interact"), key_label("coop")])
+	toast("%s 쓰러짐! %d초 안에 {k:interact} 길게 눌러 살리거나 {k:coop} 키로 업어 건물 안으로!" % [s.display_name,
+		int(s.stats.bleed_seconds)])
 	if s.is_bot:
 		s.say("일으켜 줘!", Color("7dff8a"), 3.5)
 	check_team_lost()
@@ -2213,7 +2194,7 @@ func _on_spotted(s: Survivor) -> void:
 		personal(s, "ui", ["warning", -6.0])
 		personal(s, "sting", ["sting_spotted", -4.0])
 		if world.shelter_at(s.plane_pos()) == null:
-			personal(s, "toast", ["들켰다! 멈춰 서거나 Ctrl로 걸어서 따돌려라"])
+			personal(s, "toast", ["들켰다! 멈춰 서거나 {k:walk} 키로 걸어서 따돌려라"])
 	elif s.is_bot:
 		s.say("들켰어!", Color("ff7a5a"))
 
@@ -2419,7 +2400,7 @@ func spawn_boss(at: Vector2) -> Boss:
 	sfx.play("scream", World.to3(at), 8.0, 0.05)
 	alert("[재난문자] 대형 변이체 '%s' 출현! 한 사람만 집요하게 노립니다." % balance.get_value("boss.name", "거인"))
 	toast("거인은 한 명만 노린다(빨간 화살표). 등 뒤 빨간 혹을 치면 2배!")
-	toast("빨간 원·빨간 길이 보이면 %s(으)로 굴러서 피해라" % key_label("roll"))
+	toast("빨간 원·빨간 길이 보이면 {k:roll} 키로 굴러서 피해라")
 	return b
 
 
@@ -2494,6 +2475,12 @@ func _start_guide() -> void:
 				toast("안내 끝! 이제 동료들과 살아남자"))
 	_guide_from = player.plane_pos()
 	_guide_weapon = player.weapon
+	if settings.layout_changed:
+		# Saved before the key layout changed: say once what moved.
+		settings.layout_changed = false
+		settings.save_file()
+		alert("키 배치가 바뀌었다! {k:help} 키를 누르고 있으면 전체 조작이 보인다")
+		toast("먹기 {k:eat} · 약 {k:use_med} · 해독제 {k:use_antidote} · 손전등 {k:flashlight} · 업기·담 넘기 {k:coop} · 부르기 휠 {k:ping} 길게")
 
 
 ## The player ([param s]) did [param action] (for the first-run guide).
@@ -2602,7 +2589,7 @@ func _set_up_furniture() -> void:
 			names.append(recipes.display_name(piece))
 		toast("%s에 %s을(를) 놓았다" % [sh.name, ", ".join(names)])
 		if placed.has("generator"):
-			toast("발전기: B로 켜면 환해지고 바리케이드에 전기가 흐른다. 대신 소리가 좀비를 부른다")
+			toast("발전기: {k:power} 키로 켜면 환해지고 바리케이드에 전기가 흐른다. 대신 소리가 좀비를 부른다")
 			if _args.has("power"):
 				stash.add("fuel", 1)
 				toggle_generator()

@@ -4,10 +4,12 @@ extends RefCounted
 ## written on the survivor; one-off actions go through [method Game.do_action]
 ## (sent to the host when playing online as a friend).
 ##
-## WASD move · Shift run · Ctrl walk quietly · Space dodge roll · mouse aim · left click attack · hold E interact ·
-## 1/2 weapon · F eat · H med · R antidote · Q ping · Z (hold) call wheel ·
-## L flashlight · U carry a downed teammate / boost over a wall · Tab (or I) bag, box and trades ([InventoryView]) · C next and X previous
-## workbench recipe · T throw a 폭죽 미끼 · V throw a 화염병 (at the mouse).
+## Default keys ([InputSetup], all rebindable; the full sheet is
+## [ControlsSheet], shown while H is held):
+## WASD move · Shift run · Ctrl walk quietly · Space dodge roll · mouse aim · left click attack ·
+## hold E interact · R carry a downed teammate / boost over a wall · Q ping (hold: call wheel) ·
+## F flashlight · 1/2 weapon · 3 eat · 4 med · 5 antidote · T throw a 폭죽 미끼 · V throw a 화염병 (at the mouse) ·
+## Tab (or I) bag, box and trades ([InventoryView]) · C next and X previous workbench recipe.
 
 
 ## Seconds the wheel button must be held before the ping wheel opens.
@@ -41,17 +43,19 @@ func update(s: Survivor, _delta: float) -> void:
 	s.want_sprint = Input.is_action_pressed("sprint")
 	s.want_walk = Input.is_action_pressed("walk")
 	var g := s.game
+	# With the bag open the number keys pick a teammate there instead.
+	var hands := not g0.inventory_open
 	if Input.is_action_just_pressed("roll"):
 		g.do_action(s, "roll")
-	if Input.is_action_just_pressed("weapon_melee"):
+	if hands and Input.is_action_just_pressed("weapon_melee"):
 		g.do_action(s, "weapon", ["melee"])
-	if Input.is_action_just_pressed("weapon_gun"):
+	if hands and Input.is_action_just_pressed("weapon_gun"):
 		g.do_action(s, "weapon", ["gun"])
-	if Input.is_action_just_pressed("eat"):
+	if hands and Input.is_action_just_pressed("eat"):
 		g.do_action(s, "eat")
-	if Input.is_action_just_pressed("use_med"):
+	if hands and Input.is_action_just_pressed("use_med"):
 		g.do_action(s, "med")
-	if Input.is_action_just_pressed("use_antidote") and not g.ended:
+	if hands and Input.is_action_just_pressed("use_antidote") and not g.ended:
 		g.do_action(s, "antidote")
 	var step := 0
 	if Input.is_action_just_pressed("craft_next"):
@@ -67,8 +71,6 @@ func update(s: Survivor, _delta: float) -> void:
 	for kind in ["decoy", "molotov"]:
 		if Input.is_action_just_pressed("throw_" + kind) and not g.ended:
 			g.do_action(s, "throw", [kind, mouse])
-	if Input.is_action_just_pressed("ping"):
-		g.do_action(s, "ping", [mouse, "auto"])
 	if Input.is_action_just_pressed("flashlight"):
 		g.do_action(s, "flashlight")
 	if Input.is_action_just_pressed("coop") and not g.ended:
@@ -76,7 +78,7 @@ func update(s: Survivor, _delta: float) -> void:
 	_update_wheel(s, mouse, _delta)
 
 
-## Middle mouse or Z: a quick press pings what is under the cursor (위험!
+## Middle mouse or Q (ping): a quick press pings what is under the cursor (위험!
 ## near a zombie, 여기 물자 있어! near supplies, else 저쪽으로 가자!);
 ## holding it opens the call wheel ([TeamCall]: 이리 와줘 · 치료해줘 · 위험 ·
 ## 물자 · 기다려 · 따라와 · 저쪽으로 가자 · 각자 움직여, clockwise from the
@@ -85,9 +87,9 @@ func update(s: Survivor, _delta: float) -> void:
 func _update_wheel(s: Survivor, mouse: Vector2, delta: float) -> void:
 	var g := s.game
 	var screen := g.get_viewport().get_mouse_position()
-	if _wheel_held < 0.0 and (Input.is_action_just_pressed("ping_wheel") or Input.is_action_just_pressed("call_wheel")):
+	if _wheel_held < 0.0 and (Input.is_action_just_pressed("ping_wheel") or Input.is_action_just_pressed("ping")):
 		_wheel_held = 0.0
-		_wheel_action = "ping_wheel" if Input.is_action_just_pressed("ping_wheel") else "call_wheel"
+		_wheel_action = "ping_wheel" if Input.is_action_just_pressed("ping_wheel") else "ping"
 		g.ping_wheel_center = screen
 		g.ping_wheel_world = mouse
 	if _wheel_held < 0.0:

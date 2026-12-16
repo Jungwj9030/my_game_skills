@@ -388,7 +388,7 @@ func _keys_tab() -> Control:
 		_key_buttons[action] = b
 	var foot := HBoxContainer.new()
 	var fixed := Label.new()
-	fixed.text = "고정: 클릭 공격 · 휠 클릭 핑 · Esc 메뉴 · Enter 다음 · F1 안내 끄기"
+	fixed.text = "고정: 클릭 공격 · 휠 클릭 핑(길게: 부르기) · Esc 메뉴 · Enter 다음 · F1 안내 끄기 · 결과 화면 R 다시"
 	fixed.add_theme_font_size_override("font_size", 13)
 	fixed.add_theme_color_override("font_color", Color(1, 1, 1, 0.5))
 	fixed.size_flags_horizontal = Control.SIZE_EXPAND_FILL
