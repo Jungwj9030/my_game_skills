@@ -20,6 +20,7 @@ const KEYS := {
 	"ping": [KEY_Q],
 	"call_wheel": [KEY_Z],
 	"flashlight": [KEY_L],
+	"coop": [KEY_Y],
 	"craft_next": [KEY_TAB, KEY_C],
 	"craft_prev": [KEY_X],
 	"throw_decoy": [KEY_T],

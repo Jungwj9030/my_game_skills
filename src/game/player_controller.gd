@@ -6,7 +6,7 @@ extends RefCounted
 ##
 ## WASD move · Shift run · Ctrl walk quietly · Space dodge roll · mouse aim · left click attack · hold E interact ·
 ## 1/2 weapon · F eat · H med · R antidote · Q ping · Z (hold) call wheel ·
-## L flashlight · Tab/C next and X previous
+## L flashlight · Y carry a downed teammate / boost over a wall · Tab/C next and X previous
 ## workbench recipe · T throw a 폭죽 미끼 · V throw a 화염병 (at the mouse).
 
 
@@ -66,6 +66,8 @@ func update(s: Survivor, _delta: float) -> void:
 		g.do_action(s, "ping", [mouse, "auto"])
 	if Input.is_action_just_pressed("flashlight"):
 		g.do_action(s, "flashlight")
+	if Input.is_action_just_pressed("coop") and not g.ended:
+		g.do_action(s, "coop")
 	_update_wheel(s, mouse, _delta)
 
 

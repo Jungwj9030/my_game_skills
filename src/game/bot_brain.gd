@@ -28,6 +28,13 @@ extends RefCounted
 ## The boss 거인 changes everything near it ([method _boss_tactics]): roll out
 ## of a slam circle or charge lane, kite it when it hunts you, otherwise get
 ## behind it and hit its weak back. Bots run (Shift) on long trips.
+## Co-op ([CoopDirector]): before reviving, a bot carries a downed teammate
+## into the nearest building when zombies are near them or it is night (a
+## building stops the bleeding), as long as there is time; it comes to boost
+## or climb when a person asks (Y by a wall); it lifts a heavy shutter with
+## whoever is holding one, and starts one itself by day when a teammate is
+## close enough to help. Calls only reach a bot within shouting range or
+## over the caller's radio ([member Game.ping_heard]).
 ## Thresholds come from game_balance.json "bots".
 
 const THINK_INTERVAL := 0.25
@@ -44,6 +51,13 @@ var _quiet := false
 ## True while running to tear a zombie off a held teammate.
 var _rescue := false
 var _rng: RandomNumberGenerator
+## Shutter this bot is lifting, seconds it has waited alone, and shutters it
+## gave up on (→ seconds before trying again).
+var _shutter: ShutterStore = null
+var _shutter_alone := 0.0
+var _shutter_skip: Dictionary = {}
+## Seconds spent crouched boosting with nobody climbing.
+var _boost_wait := 0.0
 
 
 func _init(rng: RandomNumberGenerator) -> void:
@@ -62,6 +76,10 @@ func update(s: Survivor, delta: float) -> void:
 	s.want_sprint = false
 	s.want_walk = false
 	s.move_dir = Vector2.ZERO
+	if s.boosting:
+		return
+	if s.carrying:
+		_fight = null
 	if _boss_tactics(s):
 		return
 	if _fight and is_instance_valid(_fight):
@@ -109,9 +127,27 @@ func _decide(s: Survivor) -> void:
 	_quiet = false
 	_rescue = false
 	_pick_light(s)
-	# 1. Revive.
+	for k in _shutter_skip.keys():
+		_shutter_skip[k] = float(_shutter_skip[k]) - THINK_INTERVAL
+		if float(_shutter_skip[k]) <= 0.0:
+			_shutter_skip.erase(k)
+	if s.boosting:
+		_tick_boost(s)
+		if s.boosting:
+			return
+	# 0. Co-op: carrying someone, or helping someone over a wall.
+	if _coop(s):
+		return
+	# 1. Revive (or first carry them in).
 	var downed := _nearest_downed(s)
 	if downed:
+		var shelter := _carry_to(s, downed)
+		if shelter:
+			_goal = downed.plane_pos()
+			if s.plane_pos().distance_to(downed.plane_pos()) <= g.balance.f("coop.carry_range", 1.8):
+				if g.coop.pick_up(s, downed):
+					s.say("업었다! 안으로 간다", Color("7dff8a"), 2.0)
+			return
 		_goal = downed.plane_pos()
 		_interact = s.plane_pos().distance_to(downed.plane_pos()) <= g.balance.f("survivor.interact_range", 48.0)
 		return
@@ -147,7 +183,7 @@ func _decide(s: Survivor) -> void:
 		_rescue = true
 		return
 	# 3. Fight.
-	var order := _order(g)
+	var order := _order(g, s)
 	var z := _nearest_zombie(s)
 	if z:
 		var d := s.plane_pos().distance_to(z.plane_pos())
@@ -168,6 +204,9 @@ func _decide(s: Survivor) -> void:
 	# 4. Team call.
 	if order != "":
 		_follow_order(s, order)
+		return
+	# 4b. A heavy shutter: help whoever is lifting one, or start one by day.
+	if _lift_shutter(s):
 		return
 	# 5. Day loot or night defence.
 	var night := g.cycle.phase == DayNightCycle.Phase.NIGHT or g.cycle.is_dusk()
@@ -212,9 +251,12 @@ func _decide(s: Survivor) -> void:
 	_goal = _guard.inner_point() - _guard.normal * 0.9
 
 
-## The team call bots follow now, or "" (none, or 각자 움직여).
-func _order(g: Game) -> String:
+## The team call bots follow now, or "" (none, 각자 움직여, or a call this
+## bot never heard: too far and the caller's radio was flat).
+func _order(g: Game, s: Survivor = null) -> String:
 	if g.ping_time_left <= 0.0 or g.ping_kind == "free":
+		return ""
+	if s and g.ping_heard & (1 << s.index) == 0:
 		return ""
 	return g.ping_kind
 
@@ -458,7 +500,7 @@ func _nearest_downed(s: Survivor) -> Survivor:
 	var best: Survivor = null
 	var best_d := 28.0
 	for o in s.game.survivors:
-		if o != s and o.stats.is_downed:
+		if o != s and o.stats.is_downed and not o.stats.is_dead and o.carried_by == null:
 			var d := s.plane_pos().distance_to(o.plane_pos())
 			if d < best_d:
 				best_d = d
@@ -510,3 +552,134 @@ func _release_spot() -> void:
 	if _spot and _spot.claimed_by != null:
 		_spot.claimed_by = null
 	_spot = null
+
+
+# --- Co-op (see CoopDirector) --------------------------------------------------
+
+## Carrying someone, or answering a boost/climb request. Returns true when
+## that is what this bot does now.
+func _coop(s: Survivor) -> bool:
+	var g := s.game
+	var c := g.coop
+	if s.carrying:
+		var sh := _nearest_shelter(g, s.plane_pos())
+		if sh == null:
+			c.put_down(s)
+			return false
+		var inside := sh.rect.grow(-0.9).has_point(s.plane_pos())
+		if inside:
+			c.put_down(s)
+			s.say("여기서 살릴게!", Color("7dff8a"), 2.0)
+			return false
+		# Through the nearest way in, then to the middle.
+		_goal = sh.rect.get_center()
+		return true
+	if c.boost_helper == s and c.boost_for and is_instance_valid(c.boost_for):
+		var who := c.boost_for
+		var side := Vector2(-who.aim_dir.y, who.aim_dir.x).normalized() * 0.7
+		var spot := who.plane_pos() + side
+		if not c.free_spot(spot):
+			spot = who.plane_pos() - side
+		_goal = spot
+		if s.plane_pos().distance_to(spot) <= 0.5:
+			s.boosting = true
+			_boost_wait = 0.0
+		return true
+	if c.climb_helper == s and c.climb_by and is_instance_valid(c.climb_by):
+		_goal = c.climb_by.plane_pos() + Vector2(-c.climb_by.aim_dir.y, c.climb_by.aim_dir.x).normalized() * 0.6
+		if s.plane_pos().distance_to(c.climb_by.plane_pos()) <= g.balance.f("coop.boost_range", 1.7) * 0.9:
+			s.want_climb = true
+		return true
+	return false
+
+
+## Called while boosting (from [method update] each think): gives up after
+## a while with nobody climbing.
+func _tick_boost(s: Survivor) -> void:
+	_boost_wait += THINK_INTERVAL
+	var c := s.game.coop
+	if c.boost_helper != s or _boost_wait > 6.0:
+		s.boosting = false
+		if c.boost_helper == s:
+			c.boost_helper = null
+
+
+## The building to carry [param downed] into, or null to revive where they lie:
+## only when they are out in the open, zombies are near them or it is night,
+## and the trip fits in their bleed-out time.
+func _carry_to(s: Survivor, downed: Survivor) -> Shelter:
+	var g := s.game
+	if g.world.shelter_at(downed.plane_pos()) != null:
+		return null
+	var danger := g.is_night() or g.cycle.is_dusk()
+	var z := _nearest_zombie_to(g, downed.plane_pos())
+	if z and z.plane_pos().distance_to(downed.plane_pos()) <= g.balance.f("bots.carry_if_zombie_within", 9.0):
+		danger = true
+	if not danger:
+		return null
+	var sh := _nearest_shelter(g, downed.plane_pos())
+	if sh == null:
+		return null
+	var trip := s.plane_pos().distance_to(downed.plane_pos()) / maxf(g.balance.f("survivor.move_speed", 5.0), 0.1)
+	var haul := downed.plane_pos().distance_to(sh.rect.get_center())
+	if haul > g.balance.f("bots.carry_max_distance", 28.0):
+		return null
+	var speed := g.balance.f("survivor.move_speed", 5.0) * g.coop.carry_mul()
+	var bleed_use := trip + haul / maxf(speed, 0.1) * g.balance.f("coop.bleed_carried_mul", 0.5)
+	if downed.stats.bleed_seconds > 0.0 and bleed_use > downed.stats.bleed_left - 3.0:
+		return null
+	return sh
+
+
+func _nearest_shelter(g: Game, p: Vector2) -> Shelter:
+	var best: Shelter = null
+	for sh in g.world.shelters:
+		if best == null or sh.rect.get_center().distance_to(p) < best.rect.get_center().distance_to(p):
+			best = sh
+	return best
+
+
+## Lifting a heavy shutter: join anyone already holding one within
+## "bots.shutter_help_radius"; by day start one within
+## "bots.shutter_start_radius" when a teammate is close enough to help.
+## Gives up after waiting alone a while.
+func _lift_shutter(s: Survivor) -> bool:
+	var g := s.game
+	var target: ShutterStore = null
+	var help_r := g.balance.f("bots.shutter_help_radius", 22.0)
+	for sh in g.coop.shutters:
+		if sh.locked and sh.holders() > 0 and sh != _shutter and sh.plane_pos().distance_to(s.plane_pos()) <= help_r:
+			target = sh
+	if target == null and _shutter and _shutter.locked:
+		target = _shutter
+	var day := g.cycle.phase == DayNightCycle.Phase.DAY and not g.cycle.is_dusk()
+	if target == null and day:
+		var start_r := g.balance.f("bots.shutter_start_radius", 12.0)
+		for sh in g.coop.shutters:
+			if not sh.locked or _shutter_skip.has(sh) or sh.plane_pos().distance_to(s.plane_pos()) > start_r:
+				continue
+			for o in g.survivors:
+				if o != s and not o.stats.is_downed and o.plane_pos().distance_to(sh.plane_pos()) <= start_r:
+					target = sh
+					break
+			if target:
+				break
+	if target == null:
+		_shutter = null
+		return false
+	if target != _shutter:
+		_shutter = target
+		_shutter_alone = 0.0
+		if target.holders() == 0:
+			s.say("셔터 같이 들자!", Color("8fb4ff"), 2.0)
+	_release_spot()
+	_goal = target.plane_pos() + (s.plane_pos() - target.plane_pos()).normalized() * 0.6
+	_interact = s.plane_pos().distance_to(target.plane_pos()) <= g.balance.f("survivor.interact_range", 1.5) * 0.9
+	if _interact and target.holders() < target.need:
+		_shutter_alone += THINK_INTERVAL
+		if _shutter_alone > 9.0:
+			_shutter_skip[target] = 40.0
+			_shutter = null
+			_interact = false
+			return false
+	return true

@@ -10,9 +10,22 @@ extends RefCounted
 ## [member infect_below_ratio] of max can infect. An infected survivor slowly
 ## loses HP and slows down (more the longer it lasts) until cured
 ## (해독제, or a 간호사's ordinary med). Numbers: "infection" block.
+##
+## Bleeding out (출혈): a downed survivor has [member bleed_seconds] before it
+## dies for good (0 = never). The caller scales the clock each frame
+## ([method tick]'s bleed_mul, see [CoopRules.bleed_mul]): a shelter stops
+## it, being carried slows it, zombies close by speed it up. A dead survivor
+## stays downed ([member is_dead] also set) and cannot be revived.
+##
+## Turning (변이): infection left too long turns the survivor into a zombie
+## once [member infected_time] reaches [member turn_seconds] (0 = never). The
+## clock runs [member turn_downed_mul] times faster while downed, and an
+## infected survivor that bleeds out turns too.
 
 signal downed
 signal revived
+## Emitted once when the survivor dies for good ([param turned]: it became a zombie).
+signal died(turned: bool)
 ## Emitted when the survivor becomes infected or is cured.
 signal infection_changed(infected: bool)
 
@@ -37,6 +50,14 @@ var infection_ramp_seconds := 40.0
 var infected := false
 ## Seconds since infection (drives the slowdown).
 var infected_time := 0.0
+
+## Bleeding out and turning (see class description).
+var bleed_seconds := 0.0
+var bleed_left := 0.0
+var turn_seconds := 0.0
+var turn_downed_mul := 1.0
+var is_dead := false
+var turned := false
 
 # Per-run contribution, shown on the result screen.
 var kills := 0
@@ -66,7 +87,7 @@ static func from_balance(b: Balance) -> SurvivorStats:
 		b.f("survivor.hunger_per_second", 0.35),
 		b.f("survivor.starving_damage_per_second", 1.5),
 		b.f("survivor.revive_seconds", 3.0),
-		b.f("survivor.revive_hp_ratio", 0.4)).with_infection(b.dict("infection"))
+		b.f("survivor.revive_hp_ratio", 0.4)).with_infection(b.dict("infection")).with_coop(b.dict("coop"))
 
 
 ## Sets the infection numbers from an "infection" block. Returns self.
@@ -79,6 +100,14 @@ func with_infection(d: Dictionary) -> SurvivorStats:
 	return self
 
 
+## Sets the bleed-out and turning numbers from a "coop" block. Returns self.
+func with_coop(d: Dictionary) -> SurvivorStats:
+	bleed_seconds = float(d.get("bleed_seconds", bleed_seconds))
+	turn_seconds = float(d.get("turn_seconds", turn_seconds))
+	turn_downed_mul = float(d.get("turn_downed_mul", turn_downed_mul))
+	return self
+
+
 ## Applies [param amount] damage. Returns true if this hit downed the survivor.
 func take_damage(amount: float) -> bool:
 	if is_downed or amount <= 0.0:
@@ -87,6 +116,7 @@ func take_damage(amount: float) -> bool:
 	if hp <= 0.0:
 		is_downed = true
 		revive_progress = 0.0
+		bleed_left = bleed_seconds
 		downed.emit()
 		return true
 	return false
@@ -141,8 +171,22 @@ func eat(amount: float) -> void:
 
 
 ## Drains hunger over [param delta] seconds; an empty stomach costs HP.
-func tick(delta: float) -> void:
+## Downed, it runs the bleed-out clock scaled by [param bleed_mul] instead.
+## Infection runs the turning clock either way.
+func tick(delta: float, bleed_mul: float = 1.0) -> void:
+	if is_dead:
+		return
 	if is_downed:
+		if infected:
+			infected_time += delta * turn_downed_mul
+			if turn_seconds > 0.0 and infected_time >= turn_seconds:
+				_die(true)
+				return
+		if bleed_seconds > 0.0:
+			bleed_left -= delta * maxf(bleed_mul, 0.0)
+			if bleed_left <= 0.0:
+				bleed_left = 0.0
+				_die(infected)
 		return
 	hunger = maxf(hunger - hunger_per_second * delta, 0.0)
 	if hunger <= 0.0:
@@ -150,12 +194,40 @@ func tick(delta: float) -> void:
 	if infected and not is_downed:
 		infected_time += delta
 		take_damage(infection_dps * delta)
+		if turn_seconds > 0.0 and infected_time >= turn_seconds:
+			# Turns on its feet: straight to dead, no downed state first.
+			hp = 0.0
+			_die(true)
+
+
+## 0..1 of the way to turning (0 when not infected or turning is off).
+func turn_ratio() -> float:
+	if not infected or turn_seconds <= 0.0:
+		return 0.0
+	return clampf(infected_time / turn_seconds, 0.0, 1.0)
+
+
+## 0..1 of the bleed-out clock left (1 = just went down).
+func bleed_ratio() -> float:
+	if not is_downed or bleed_seconds <= 0.0:
+		return 1.0
+	return clampf(bleed_left / bleed_seconds, 0.0, 1.0)
+
+
+func _die(p_turned: bool) -> void:
+	if is_dead:
+		return
+	is_dead = true
+	is_downed = true
+	turned = p_turned
+	revive_progress = 0.0
+	died.emit(p_turned)
 
 
 ## Adds [param delta] seconds of a teammate's revive. Returns true when the
 ## survivor stands up on this call.
 func add_revive(delta: float) -> bool:
-	if not is_downed:
+	if not is_downed or is_dead:
 		return false
 	revive_progress += delta
 	if revive_progress >= revive_seconds:

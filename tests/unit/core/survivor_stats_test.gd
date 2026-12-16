@@ -119,11 +119,83 @@ func test_cure_stops_infection() -> void:
 	assert_float(s.speed_multiplier()).is_equal(1.0)
 
 
-func test_downed_survivor_is_not_drained_by_infection() -> void:
+func test_downed_infected_survivor_keeps_turning_but_loses_no_hp() -> void:
 	var s := _infectable()
 	s.take_damage(60.0)
 	s.zombie_hit(1.0, 0.0)
 	s.take_damage(100.0)
 	s.tick(5.0)
 	assert_bool(s.is_downed).is_true()
-	assert_float(s.infected_time).is_equal(0.0)
+	assert_float(s.hp).is_equal(0.0)
+	assert_float(s.infected_time).is_equal_approx(5.0, 0.001)
+
+
+# --- Bleeding out and turning ------------------------------------------------
+
+func _coop_stats() -> SurvivorStats:
+	return _stats().with_coop({"bleed_seconds": 10.0, "turn_seconds": 30.0, "turn_downed_mul": 3.0})
+
+
+func test_downed_survivor_bleeds_out_and_dies() -> void:
+	var s := _coop_stats()
+	s.take_damage(100.0)
+	s.tick(9.0)
+	assert_bool(s.is_dead).is_false()
+	s.tick(1.5)
+	assert_bool(s.is_dead).is_true()
+	assert_bool(s.turned).is_false()
+	assert_bool(s.add_revive(10.0)).is_false()
+
+
+func test_bleed_mul_zero_stops_the_clock() -> void:
+	var s := _coop_stats()
+	s.take_damage(100.0)
+	s.tick(100.0, 0.0)
+	assert_bool(s.is_dead).is_false()
+	assert_float(s.bleed_ratio()).is_equal(1.0)
+
+
+func test_revive_before_bleeding_out_works() -> void:
+	var s := _coop_stats()
+	s.take_damage(100.0)
+	s.tick(8.0)
+	assert_bool(s.add_revive(3.0)).is_true()
+
+
+func test_infection_turns_a_standing_survivor() -> void:
+	var s := _coop_stats().with_infection({"hp_per_second": 0.0})
+	s.infected = true
+	s.tick(29.0)
+	assert_float(s.turn_ratio()).is_equal_approx(29.0 / 30.0, 0.001)
+	s.tick(1.5)
+	assert_bool(s.is_dead).is_true()
+	assert_bool(s.turned).is_true()
+	assert_bool(s.is_downed).is_true()
+
+
+func test_downed_infected_turns_faster() -> void:
+	var s := _coop_stats()
+	s.infected = true
+	s.take_damage(100.0)
+	s.tick(5.0, 0.0)
+	assert_float(s.infected_time).is_equal_approx(15.0, 0.001)
+	s.tick(5.5, 0.0)
+	assert_bool(s.turned).is_true()
+
+
+func test_infected_bleeding_out_turns() -> void:
+	var s := _coop_stats().with_coop({"turn_seconds": 1000.0})
+	s.infected = true
+	s.take_damage(100.0)
+	s.tick(11.0)
+	assert_bool(s.turned).is_true()
+
+
+func test_died_signal_fires_once() -> void:
+	var s := _coop_stats()
+	var count := [0]
+	s.died.connect(func(_t: bool) -> void: count[0] += 1)
+	s.take_damage(100.0)
+	s.tick(20.0)
+	s.tick(20.0)
+	assert_int(count[0]).is_equal(1)
