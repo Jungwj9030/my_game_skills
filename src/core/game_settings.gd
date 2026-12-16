@@ -38,7 +38,7 @@ const REBINDABLE := [
 	["move_up", "위로 이동"], ["move_down", "아래로 이동"], ["move_left", "왼쪽 이동"], ["move_right", "오른쪽 이동"],
 	["interact", "뒤지기·막기·살리기"], ["sprint", "달리기"], ["walk", "걷기 (조용히)"], ["roll", "구르기"],
 	["weapon_melee", "근접 무기"], ["weapon_gun", "총"], ["eat", "먹기"], ["use_med", "약"],
-	["use_antidote", "해독제"], ["ping", "핑"], ["call_wheel", "동료 부르기 휠 (길게)"], ["flashlight", "손전등 켜기/끄기"], ["throw_decoy", "폭죽 미끼"], ["throw_molotov", "화염병"],
+	["use_antidote", "해독제"], ["ping", "핑"], ["call_wheel", "동료 부르기 휠 (길게)"], ["flashlight", "손전등 켜기/끄기"], ["coop", "업기·담 넘기(받쳐 주기)"], ["toggle_goals", "목표 창 켜기/끄기"], ["throw_decoy", "폭죽 미끼"], ["throw_molotov", "화염병"],
 	["inventory", "가방·보관함·거래 창"], ["trade_yes", "거래 수락"], ["trade_no", "거래 거절"],
 	["craft_next", "제작법 다음"], ["craft_prev", "제작법 이전"], ["team_plan", "밤 계획"], ["power", "발전기"],
 ]
@@ -59,6 +59,8 @@ var fps_limit := 0
 var render_scale := 1.0
 ## Screen shake strength, 0 (off) … 1 (full).
 var shake := 1.0
+## Show the mission panels (지금 할 일, 오늘의 목표) on the left.
+var show_goals := true
 ## Rebound keys: action → physical keycode. Missing = the default key.
 var binds: Dictionary = {}
 ## Default keys per action (action → Array of keycodes, first = main key).
@@ -77,6 +79,7 @@ static func from_dict(d: Dictionary) -> GameSettings:
 		s.quality = str(d["quality"])
 	s.fullscreen = bool(d.get("fullscreen", s.fullscreen))
 	s.vsync = bool(d.get("vsync", s.vsync))
+	s.show_goals = bool(d.get("show_goals", s.show_goals))
 	var fps: Variant = d.get("fps_limit", 0)
 	if (fps is int or fps is float) and FPS_CAPS.has(int(fps)):
 		s.fps_limit = int(fps)
@@ -109,7 +112,7 @@ static func _vol(v: Variant, fallback: float) -> float:
 func to_dict() -> Dictionary:
 	return {"master": master, "music": music, "sfx": sfx, "shake": shake, "quality": quality,
 		"fullscreen": fullscreen, "vsync": vsync, "fps_limit": fps_limit, "render_scale": render_scale,
-		"binds": binds.duplicate()}
+		"show_goals": show_goals, "binds": binds.duplicate()}
 
 
 ## What [member quality] turns on (see [constant PRESETS]).

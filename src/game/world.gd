@@ -22,6 +22,9 @@ var wall_thickness := 0.5
 ## The safehouse's openings (day goals, traps and the HUD use these).
 var barricades: Array[Barricade] = []
 var loot_spots: Array[LootSpot] = []
+## Heavy shutters (셔터 창고): the last spot of each enterable building with
+## two or more spots, opened only by two people at once ([ShutterStore]).
+var shutters: Array[ShutterStore] = []
 ## Every shelter; [member safehouse] is the first.
 var shelters: Array[Shelter] = []
 var safehouse: Shelter
@@ -379,12 +382,18 @@ func _build_shelter(d: Dictionary, is_safehouse: bool, balance: Balance, rng: Ra
 			_wall(_side_segment(r, sh.wall, side, cursor, length), height, wall_col, visuals)
 	if not is_safehouse:
 		var rr: Array = balance.get_value("loot.interior_searches", [3, 3])
-		for sd in d.get("spots", []):
+		var spots: Array = d.get("spots", [])
+		var coop := balance.dict("coop")
+		for sd in spots:
 			var a: Array = sd.get("pos", [1, 1])
-			var spot := LootSpot.new()
+			var shut: bool = spots.size() >= 2 and sd == spots.back() and int(coop.get("shutter_need", 0)) > 1
+			var spot: LootSpot = ShutterStore.new() if shut else LootSpot.new()
 			var n := rng.randi_range(int(rr[0]), int(rr[1]))
-			spot.setup(str(sd.get("label", "?")), sh.kind, LootTable.new(balance.dict("loot.tables." + sh.kind), rng),
-				n, balance.i("loot.rolls_per_search", 2))
+			spot.setup(str(sd.get("label", "?")) + (" 셔터" if shut else ""), sh.kind,
+				LootTable.new(balance.dict("loot.tables." + sh.kind), rng), n, balance.i("loot.rolls_per_search", 2))
+			if shut:
+				(spot as ShutterStore).setup_shutter(coop)
+				shutters.append(spot)
 			add_child(spot)
 			spot.position = to3(r.position + Vector2(float(a[0]), float(a[1])))
 			loot_spots.append(spot)

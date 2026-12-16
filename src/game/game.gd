@@ -122,6 +122,11 @@ var ping_time_left := 0.0
 var ping_kind := "here"
 ## Who sent the last ping ("help" follows them).
 var ping_by: Survivor = null
+## Who heard the last ping (bit per survivor index): within shouting range
+## or over the sender's radio ([CoopDirector.reach_mask]).
+var ping_heard := 0xF
+## Carrying, shutters, wall climbing, turning and radios ([CoopDirector]).
+var coop: CoopDirector
 ## Ping wheel state for the HUD (middle mouse held).
 var ping_wheel_open := false
 var ping_wheel_center := Vector2.ZERO
@@ -349,6 +354,7 @@ func _ready() -> void:
 	add_child(_zombie_layer)
 	_setup_environment()
 	_spawn_survivors()
+	coop = CoopDirector.new(self)
 	_setup_view()
 	cycle.phase_changed.connect(_on_phase_changed)
 	cycle.dusk_started.connect(func(_n: int) -> void:
@@ -731,6 +737,7 @@ func _spawn_survivors() -> void:
 			s.controller = null
 		s.position = World.to3(center + offsets[k])
 		s.went_down.connect(_on_survivor_down)
+		s.died.connect(func(who: Survivor, t: bool) -> void: coop.on_died(who, t))
 		add_child(s)
 		survivors.append(s)
 	player = survivors[0]
@@ -961,7 +968,7 @@ func _mix_music(night: bool, delta: float) -> void:
 
 ## One-line state summary for smoke runs.
 func run_summary() -> String:
-	return _run_summary() + " fear=%s" % JSON.stringify(fear_stats)
+	return _run_summary() + " fear=%s coop=%s" % [JSON.stringify(fear_stats), JSON.stringify(coop.stats)]
 
 
 func _run_summary() -> String:
@@ -1015,6 +1022,7 @@ func _physics_process(delta: float) -> void:
 		throw_item(player, "decoy", b.outer_point() + b.normal * 9.0)
 		throw_item(player, "molotov", b.outer_point() + b.normal * 3.0)
 	ping_time_left = maxf(ping_time_left - delta, 0.0)
+	coop.tick(delta)
 	_tick_heal_call(delta)
 	_gas_toast = maxf(_gas_toast - delta, 0.0)
 	if cycle.phase == DayNightCycle.Phase.NIGHT and _wave:
@@ -1049,6 +1057,12 @@ func _unhandled_input(event: InputEvent) -> void:
 	if _settings_key(event):
 		return
 	if in_menu():
+		return
+	if event.is_action_pressed("toggle_goals"):
+		# M: hide or show the mission panels (지금 할 일·오늘의 목표); remembered.
+		settings.show_goals = not settings.show_goals
+		settings.save_file()
+		sfx.play_ui("click")
 		return
 	var inc := supplies.incoming
 	if not inc.is_empty() and float(inc["t"]) > 0.0 and (event.is_action_pressed("trade_yes") or event.is_action_pressed("trade_no")):
@@ -1239,14 +1253,20 @@ func _night_threat() -> float:
 
 
 func _update_camera(delta: float) -> void:
-	var box := Rect2(player.plane_pos(), Vector2.ZERO)
+	var me := player
+	if player.stats.is_dead:
+		# Dead (or turned): watch the nearest teammate still standing.
+		for o in survivors:
+			if not o.stats.is_dead and (me == player or o.plane_pos().distance_to(player.plane_pos()) < me.plane_pos().distance_to(player.plane_pos())):
+				me = o
+	var box := Rect2(me.plane_pos(), Vector2.ZERO)
 	for s in survivors:
 		box = box.expand(s.plane_pos())
 	# Follow the player; widen to keep teammates in view, up to a limit.
 	var spread := maxf(box.size.x * 0.6, box.size.y)
 	var want_dist := clampf(14.0 + spread * 0.6, 17.0, 27.0)
 	want_dist *= float(_args.get("zoom", 1.0))
-	var want := player.plane_pos().lerp(box.get_center(), 0.35 if spread < 26.0 else 0.0)
+	var want := me.plane_pos().lerp(box.get_center(), 0.35 if spread < 26.0 else 0.0)
 	var t := clampf(delta * 3.0, 0.0, 1.0)
 	_cam_target = _cam_target.lerp(want, t)
 	_cam_dist = lerpf(_cam_dist, want_dist, t * 0.5)
@@ -1373,6 +1393,7 @@ func _on_goal_completed(goal: Dictionary) -> void:
 func on_searched(s: Survivor, spot: LootSpot) -> void:
 	guide_did(s, "search")
 	var found := spot.search()
+	coop.on_searched(s)
 	for item in found:
 		goals.on_found(item)
 	if not (spot is SupplyCrate) and rng.randf() < s.profession.bonus("extra_loot_chance"):
@@ -1840,13 +1861,45 @@ func _on_survivor_down(s: Survivor) -> void:
 		s.self_revive_in = balance.f("survivor.adrenaline_seconds", 3.0)
 		toast("%s 쓰러짐! 아드레날린 주사를 놓는다..." % s.display_name)
 		return
-	toast("%s 쓰러짐! 가까이 가서 %s 길게 눌러 살려라" % [s.display_name, key_label("interact")])
+	toast("%s 쓰러짐! %d초 안에 %s 길게 눌러 살리거나 %s로 업어 건물 안으로!" % [s.display_name,
+		int(s.stats.bleed_seconds), key_label("interact"), key_label("coop")])
 	if s.is_bot:
 		s.say("일으켜 줘!", Color("7dff8a"), 3.5)
+	check_team_lost()
+
+
+## Ends the run when nobody is left standing (downed or dead) and no
+## adrenaline shot is coming.
+func check_team_lost() -> void:
+	if ended:
+		return
 	for o in survivors:
-		if not o.stats.is_downed or o.self_revive_in > 0.0:
+		if not o.stats.is_downed or (o.self_revive_in > 0.0 and not o.stats.is_dead):
 			return
 	_end(false)
+
+
+## Spawns the zombie teammate [param s] turned into (변이): tougher than a
+## normal one, with their name over it ("coop" turned_* numbers).
+func spawn_turned(s: Survivor) -> Zombie:
+	var d := balance.dict("coop")
+	var z := _spawn_zombie("normal", s.plane_pos(), true)
+	z.max_hp *= float(d.get("turned_hp_mul", 1.8))
+	z.hp = z.max_hp
+	z.damage *= float(d.get("turned_damage_mul", 1.3))
+	CoopDirector.tag_turned(z, s, font)
+	var near: Survivor = null
+	for o in survivors:
+		if not o.stats.is_downed and (near == null or o.plane_pos().distance_to(s.plane_pos()) < near.plane_pos().distance_to(s.plane_pos())):
+			near = o
+	if near:
+		z.alert(near)
+	return z
+
+
+## Gives weapon [param id] to [param finder] or the teammate it helps most.
+func offer_weapon(finder: Survivor, id: String, source: String = "loot") -> void:
+	_offer_weapon(finder, id, source)
 
 
 ## Why [param s] went down, as {cause, tip} ([DeathReport] with the
@@ -1906,6 +1959,9 @@ func make_ambusher(z: Zombie) -> void:
 func start_grab(z: Zombie, s: Survivor) -> void:
 	if s.grabbed_by != null or s.grab_immune > 0.0 or s.stats.is_downed or z.grabbing != null or z.hp <= 0.0:
 		return
+	if s.carrying:
+		coop.put_down(s)
+	s.boosting = false
 	var defs := balance.dict("grab")
 	s.grabbed_by = z
 	s.grab = GrabHold.from_defs(defs)
@@ -2220,6 +2276,7 @@ func set_ping(pos: Vector2, kind: String = "auto", by: Survivor = null) -> void:
 		return
 	ping_kind = kind
 	ping_by = by
+	ping_heard = coop.reach_mask(by)
 	ping_pos = by.plane_pos() if kind in TeamCall.WITH_CALLER else pos
 	ping_time_left = float(p["seconds"])
 	_ping_mat.albedo_color = Color(col, 0.7)
@@ -2974,6 +3031,12 @@ func travel_on() -> void:
 	var snap: Array = []
 	journey.professions = []
 	for s in survivors:
+		if s.stats.is_dead:
+			# Gone this region: rejoins further on, weak and with nothing.
+			snap.append({"melee": "", "gun": "", "body": "", "grades": {}, "wear": {},
+				"hp_ratio": balance.f("coop.dead_rejoin_hp_ratio", 0.25), "infected": false})
+			journey.professions.append(s.profession.id)
+			continue
 		snap.append({"melee": s.loadout.melee, "gun": s.loadout.gun, "body": s.loadout.body,
 			"grades": s.loadout.grades.duplicate(), "wear": s.loadout.wear.duplicate(),
 			"hp_ratio": s.stats.hp / s.stats.max_hp if not s.stats.is_downed else 0.3, "infected": s.stats.infected})
@@ -3164,6 +3227,8 @@ func apply_action(s: Survivor, action: String, args: Array) -> void:
 		"generator":
 			if not ended:
 				toggle_generator(s)
+		"coop":
+			coop.on_coop_key(s)
 		"flashlight":
 			s.flashlight_on = not s.flashlight_on
 			if not s.is_bot:

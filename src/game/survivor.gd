@@ -11,6 +11,8 @@ extends CharacterBody3D
 
 signal went_down(survivor: Survivor)
 signal stood_up(survivor: Survivor)
+## Bled out or turned (see [SurvivorStats.died]): gone for this region.
+signal died(survivor: Survivor, turned: bool)
 
 const RADIUS := 0.34
 
@@ -158,6 +160,22 @@ var grab_immune := 0.0
 ## Friend: the hold's struggle bar from the host (-1 = not held).
 var net_grab := -1.0
 
+# --- Co-op actions (see [CoopDirector]) ---
+## The downed teammate on my back (업기), or null.
+var carrying: Survivor = null
+## The teammate carrying me while I am downed, or null.
+var carried_by: Survivor = null
+## Standing by a wall with hands cupped (받쳐 주기) for a teammate to climb.
+var boosting := false
+## Waiting to be boosted over the wall I am standing at (담 넘기).
+var want_climb := false
+## Climb over a wall in progress: seconds elapsed (< 0 = none), from, to.
+var climb_t := -1.0
+var _climb_from := Vector2.ZERO
+var _climb_to := Vector2.ZERO
+## My walkie-talkie (무전기).
+var radio: Radio
+
 
 ## Configures the survivor. Call before adding to the tree.
 func setup(p_game: Game, p_index: int, p_name: String, p_color: Color, p_is_bot: bool) -> void:
@@ -181,6 +199,7 @@ func setup(p_game: Game, p_index: int, p_name: String, p_color: Color, p_is_bot:
 	_combat = game.balance.dict("combat")
 	stamina = Stamina.from_defs(_mv)
 	stealth = StealthMeter.from_defs(game.balance.dict("stealth"))
+	radio = Radio.from_defs(game.balance.dict("radio"))
 	collision_layer = World.LAYER_SURVIVOR
 	collision_mask = World.LAYER_WALL
 	var shape := CollisionShape3D.new()
@@ -193,6 +212,7 @@ func setup(p_game: Game, p_index: int, p_name: String, p_color: Color, p_is_bot:
 	_build_model()
 	stats.downed.connect(func() -> void: went_down.emit(self))
 	stats.revived.connect(func() -> void: stood_up.emit(self))
+	stats.died.connect(func(t: bool) -> void: died.emit(self, t))
 
 
 func _make_label(text: String, col: Color, y: float) -> Label3D:
@@ -343,11 +363,45 @@ func plane_pos() -> Vector2:
 	return World.to2(global_position)
 
 
+## Which way the body faces (rig yaw, radians).
+func rig_yaw() -> float:
+	return _rig.rotation.y if _rig else 0.0
+
+
+## Starts a climb over a wall from where I stand to [param to] (see [CoopDirector]).
+func begin_climb(to: Vector2) -> void:
+	_clear_interact()
+	_climb_from = plane_pos()
+	_climb_to = to
+	climb_t = 0.0
+	want_climb = false
+	collision_mask = 0
+
+
+## Moves the climb on by [param k] (0..1). Returns true when it ends.
+func move_climb(k: float) -> bool:
+	var p := _climb_from.lerp(_climb_to, clampf(k, 0.0, 1.0))
+	global_position = World.to3(p)
+	if k >= 1.0:
+		climb_t = -1.0
+		collision_mask = World.LAYER_WALL
+		return true
+	return false
+
+
+## Friend: sets the climb ends seen from the host.
+func net_climb(from: Vector2, to: Vector2, t: float) -> void:
+	_climb_from = from
+	_climb_to = to
+	climb_t = t
+
+
 ## Name and kind of what holding interact would act on now ("" if nothing).
 func interact_label() -> String:
 	var t := _find_interact_target()
 	match t.get("kind", ""):
-		"revive": return "E 길게: %s 살리기" % (t["node"] as Survivor).display_name
+		"revive": return "E 길게: %s 살리기 · %s 업기" % [(t["node"] as Survivor).display_name, game.key_label("coop")]
+		"shutter": return "E 길게: 셔터 같이 들기 (%d/%d명)" % [(t["node"] as ShutterStore).holders(), (t["node"] as ShutterStore).need]
 		"rescue": return "E 길게: 생존자 구하기"
 		"repair": return "E 길게: %s 판자 막기 (판자 %d개)" % [(t["node"] as Barricade).label, game.supplies.have(self, "planks")]
 		"treat": return "E 길게: %s 치료하기 (약 %d개)" % [(t["node"] as Survivor).display_name, game.supplies.have(self, "med")]
@@ -375,6 +429,7 @@ func interact_ratio() -> float:
 		return _net_ratio
 	match _interact_kind:
 		"revive": return (_interact_target as Survivor).stats.revive_progress / stats.revive_seconds
+		"shutter": return (_interact_target as ShutterStore).progress
 		"rescue": return (_interact_target as Stranded).progress / (_interact_target as Stranded).hold_seconds
 		"repair": return _interact_progress / _repair_seconds()
 		"search": return _interact_progress / _search_seconds(_interact_target as LootSpot)
@@ -470,7 +525,7 @@ func _physics_process(delta: float) -> void:
 	if game.net_puppet:
 		_net_tick(delta)
 		return
-	stats.tick(delta)
+	stats.tick(delta, game.coop.bleed_mul(self))
 	_cooldown = maxf(_cooldown - delta, 0.0)
 	_tick_swing(delta)
 	_recoil = maxf(_recoil - delta, 0.0)
@@ -493,6 +548,9 @@ func _physics_process(delta: float) -> void:
 		want_roll = false
 		velocity = Vector3.ZERO
 		_clear_interact()
+		game.coop.drop_coop_state(self)
+		if stats.is_dead:
+			self_revive_in = 0.0
 		if self_revive_in > 0.0:
 			self_revive_in -= delta
 			if self_revive_in <= 0.0:
@@ -506,6 +564,9 @@ func _physics_process(delta: float) -> void:
 	if controller:
 		controller.call("update", self, delta)
 	if grabbed_by and _tick_grabbed(delta):
+		_animate()
+		return
+	if game.coop.step(self, delta):
 		_animate()
 		return
 	if _roll_t > 0.0:
@@ -538,6 +599,8 @@ func _physics_process(delta: float) -> void:
 	if not want_interact:
 		_clear_interact()
 	var mv := Vector2.ZERO if interacting else move_dir.limit_length(1.0) * _speed * stats.speed_multiplier()
+	if carrying:
+		mv *= game.coop.carry_mul()
 	if want_sprint and not interacting and move_dir.length() > 0.1 and stamina.sprint(delta):
 		sprinting = true
 		mv *= float(_mv.get("sprint_mul", 1.5))
@@ -550,6 +613,8 @@ func _physics_process(delta: float) -> void:
 	velocity = Vector3(mv.x, 0.0, mv.y)
 	move_and_slide()
 	global_position.y = 0.0
+	if carrying:
+		game.coop.hold_on_back(self)
 	if interacting:
 		motion = "walk"
 	elif get_real_velocity().length() > 0.3:
@@ -652,11 +717,44 @@ func _animate_pose() -> void:
 		_sick_parts = _body.meshes.size()
 		for m in _body.meshes:
 			m.material_overlay = _sick_mat if sick else null
-	_down_label.visible = stats.is_downed
+	_down_label.visible = stats.is_downed and not stats.turned and carried_by == null
 	_name_label.visible = not stats.is_downed
 	var dt := get_physics_process_delta_time()
 	_anim_t += dt
 	_flinch = maxf(_flinch - dt * 4.0, 0.0)
+	_rig.visible = not stats.turned
+	_ring.visible = not stats.is_dead
+	if stats.is_dead:
+		_down_label.text = "%s · 사망" % display_name
+		_down_label.modulate = Color(0.75, 0.75, 0.75)
+	elif stats.is_downed:
+		var left := int(ceil(stats.bleed_left))
+		_down_label.text = ("쓰러짐! E 살리기 · %s 업기" % game.key_label("coop")) + ("  %d초" % left if stats.bleed_seconds > 0.0 else "")
+		_down_label.modulate = Color(1, 1, 1) if stats.bleed_ratio() > 0.35 else Color(1, 0.6 + 0.4 * sin(_anim_t * 12.0), 0.6)
+	if carried_by and is_instance_valid(carried_by):
+		# Over the carrier's shoulders (소방관 업기), lying across them.
+		var yaw := carried_by.rig_yaw() + PI / 2
+		_rig.rotation = Vector3(-PI / 2, yaw, 0)
+		var along := Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, -PI / 2) * Vector3.UP
+		_rig.position = Vector3(0, 1.35, 0) - along * 0.85
+		_body.pose_walk(0.0, 0.0, _anim_t)
+		_body.arm_l.rotation = Vector3(-0.2 + sin(_anim_t * 6.0) * 0.1, 0, -0.3)
+		_body.arm_r.rotation = Vector3(-0.2 - sin(_anim_t * 6.0) * 0.1, 0, 0.3)
+		_down_anim = 1.0
+		return
+	if climb_t >= 0.0:
+		# Up and over: a hop with the legs tucked.
+		var k := game.coop.climb_progress(self)
+		_rig.rotation = Vector3(0.0, atan2(_climb_to.x - _climb_from.x, _climb_to.y - _climb_from.y), 0)
+		_rig.position = Vector3(0, 1.5 * sin(k * PI), 0)
+		_body.pose_walk(0.0, 0.0, _anim_t)
+		_body.arm_l.rotation = Vector3(-2.6 + k * 1.6, 0, -0.2)
+		_body.arm_r.rotation = Vector3(-2.6 + k * 1.6, 0, 0.2)
+		_body.leg_l.rotation.x = -1.2 * sin(k * PI)
+		_body.leg_r.rotation.x = -0.9 * sin(k * PI)
+		_body.shin_l.rotation.x = 1.6 * sin(k * PI)
+		_body.shin_r.rotation.x = 1.3 * sin(k * PI)
+		return
 	if stats.is_downed:
 		# Collapse onto the back over 0.45 s instead of snapping flat.
 		_down_anim = minf(_down_anim + dt / 0.45, 1.0)
@@ -731,6 +829,27 @@ func _animate_pose() -> void:
 		_pose_swing()
 	else:
 		_pose_ready()
+	if carrying:
+		# Both hands up holding the teammate on my shoulders, bent under the weight.
+		_body.spine.rotation.x += 0.25
+		_body.arm_l.rotation = Vector3(-2.5, 0.3, -0.2)
+		_body.arm_r.rotation = Vector3(-2.5, -0.3, 0.2)
+		_body.fore_l.rotation.x = -1.1
+		_body.fore_r.rotation.x = -1.1
+		_melee_mesh.visible = false
+		_gun_mesh.visible = false
+	elif boosting:
+		# Crouched by the wall, hands cupped low for a foot.
+		_body.hips.position.y -= 0.32
+		_body.spine.rotation.x = 0.55
+		_body.leg_l.rotation.x = -1.0
+		_body.leg_r.rotation.x = -1.0
+		_body.shin_l.rotation.x = 1.6
+		_body.shin_r.rotation.x = 1.6
+		_body.arm_l.rotation = Vector3(-1.0, 0.5, 0)
+		_body.arm_r.rotation = Vector3(-1.0, -0.5, 0)
+		_melee_mesh.visible = false
+		_gun_mesh.visible = false
 	if is_grabbed():
 		# Held: leaning back away from it, twisting, arms shoving at it.
 		var jerk := sin(_anim_t * 31.0)
@@ -872,7 +991,8 @@ func _find_interact_target() -> Dictionary:
 	var me := plane_pos()
 	var r2 := _interact_range * _interact_range
 	for s in game.survivors:
-		if s != self and s.stats.is_downed and me.distance_squared_to(s.plane_pos()) <= r2 * 1.3:
+		if s != self and s.stats.is_downed and not s.stats.is_dead and s.carried_by == null \
+				and me.distance_squared_to(s.plane_pos()) <= r2 * 1.3:
 			return {"kind": "revive", "node": s}
 	for s in game.survivors:
 		if s != self and game.wants_heal(s) and game.supplies.have(self, "med") > 0 \
@@ -889,6 +1009,9 @@ func _find_interact_target() -> Dictionary:
 			if b.state.can_repair() and b.rect.grow(_interact_range).has_point(me):
 				repair = b
 				break
+	for sh in game.coop.shutters:
+		if sh.locked and me.distance_squared_to(sh.plane_pos()) <= r2 * 1.2:
+			return {"kind": "shutter", "node": sh}
 	var search: LootSpot = null
 	for spot in game.all_loot_spots():
 		if spot.has_loot() and me.distance_squared_to(spot.plane_pos()) <= r2:
@@ -924,6 +1047,12 @@ func _handle_interact(delta: float) -> bool:
 				game.sfx.play("revive", other.global_position)
 				game.toast("%s → %s 부활!" % [display_name, other.display_name])
 				_clear_interact()
+		"shutter":
+			var sh := _interact_target as ShutterStore
+			sh.hold(self)
+			if fmod(_interact_progress, 0.6) + delta >= 0.6:
+				game.sfx.play("hammer", global_position, -12.0 if is_bot else -6.0, 0.4)
+			_interact_progress += delta
 		"rescue":
 			if (_interact_target as Stranded).hold(delta):
 				stats.rescues += 1
@@ -1392,9 +1521,9 @@ func _on_hit(killed: bool) -> void:
 
 # --- Online (see NetSync) ----------------------------------------------------
 
-const NET_KINDS := ["", "revive", "rescue", "repair", "search", "craft", "treat"]
+const NET_KINDS := ["", "revive", "rescue", "repair", "search", "craft", "treat", "shutter"]
 ## Numbers in [method net_state].
-const NET_STRIDE := 21
+const NET_STRIDE := 27
 ## Swing styles by number in [method net_state].
 const NET_SWINGS := ["sweep", "heavy_sweep", "thrust", "overhead", "saw"]
 
@@ -1411,7 +1540,16 @@ func net_state() -> Array:
 		snappedf(_roll_t, 0.01), snappedf(_roll_dir.x, 0.01), snappedf(_roll_dir.y, 0.01), _swing_count % 1000,
 		snappedf(_recoil, 0.01), NET_KINDS.find(_interact_kind), snappedf(interact_ratio(), 0.01), snappedf(self_revive_in, 0.1),
 		maxi(NET_SWINGS.find(_swing_style), 0) | (8 if _swing_tired else 0) | (16 if _swing_side < 0.0 else 0),
-		snappedf(grab.progress, 0.01) if grabbed_by and grab else -1.0]
+		snappedf(grab.progress, 0.01) if grabbed_by and grab else -1.0,
+		carrying.index + 1 if carrying else 0, net_coop_flags(), snappedf(stats.bleed_left, 0.1),
+		snappedf(radio.battery, 0.1), snappedf(stats.infected_time, 0.1), snappedf(climb_t, 0.01)]
+
+
+## Co-op flags for [method net_state]: 1 dead, 2 turned, 4 boosting,
+## 8 waiting to climb, 16 climbing.
+func net_coop_flags() -> int:
+	return (1 if stats.is_dead else 0) | (2 if stats.turned else 0) | (4 if boosting else 0) \
+		| (8 if want_climb else 0) | (16 if climb_t >= 0.0 else 0)
 
 
 ## Host: slow-changing state (gear, records) sent a few times a second.
@@ -1471,6 +1609,30 @@ func net_apply(d: Array) -> void:
 	_net_ratio = float(d[17])
 	self_revive_in = float(d[18])
 	net_grab = float(d[20]) if d.size() > 20 and int(d[5]) & 128 != 0 else -1.0
+	if d.size() >= NET_STRIDE:
+		var ci := int(d[21]) - 1
+		var now: Survivor = game.survivors[ci] if ci >= 0 and ci < game.survivors.size() else null
+		if now != carrying:
+			if carrying and carrying.carried_by == self:
+				carrying.carried_by = null
+			carrying = now
+			if carrying:
+				carrying.carried_by = self
+		var cf := int(d[22])
+		stats.is_dead = cf & 1 != 0
+		stats.turned = cf & 2 != 0
+		boosting = cf & 4 != 0
+		want_climb = cf & 8 != 0
+		stats.bleed_left = float(d[23])
+		radio.battery = float(d[24])
+		stats.infected_time = float(d[25])
+		var ct := float(d[26])
+		if cf & 16 != 0:
+			if climb_t < 0.0:
+				net_climb(plane_pos(), plane_pos() + aim_dir, ct)
+			climb_t = ct
+		else:
+			climb_t = -1.0
 
 
 ## Friend: takes [method net_slow].
@@ -1536,9 +1698,12 @@ func _net_tick(delta: float) -> void:
 		if _roll_t > 0.0:
 			_roll_t = maxf(_roll_t - delta, 0.0)
 			mv = _roll_dir * float(_mv.get("roll_distance", 3.6)) / maxf(float(_mv.get("roll_seconds", 0.4)), 0.05)
-		elif not stats.is_downed and net_grab < 0.0 and not (want_interact and _interact_kind != ""):
+		elif not stats.is_downed and net_grab < 0.0 and not (want_interact and _interact_kind != "") \
+				and not boosting and climb_t < 0.0:
 			mv = move_dir.limit_length(1.0) * _speed * stats.speed_multiplier()
-			if want_sprint and move_dir.length() > 0.1 and stamina.value > 1.0 and not stamina.winded:
+			if carrying:
+				mv *= game.coop.carry_mul()
+			elif want_sprint and move_dir.length() > 0.1 and stamina.value > 1.0 and not stamina.winded:
 				mv *= float(_mv.get("sprint_mul", 1.5))
 			elif want_walk and move_dir.length() > 0.1:
 				mv *= game.balance.f("stealth.walk_mul", 0.45)

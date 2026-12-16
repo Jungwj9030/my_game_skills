@@ -415,8 +415,13 @@ func _draw_hud() -> void:
 	var vs := _canvas.get_viewport_rect().size
 	_draw_clock(vs)
 	var y := _draw_team()
-	y = _draw_now(Vector2(10, y + 8), vs)
-	_draw_goals(Vector2(10, y + 6))
+	if game.settings.show_goals:
+		y = _draw_now(Vector2(10, y + 8), vs)
+		_draw_goals(Vector2(10, y + 6))
+	elif not game.in_menu() and not game.ended:
+		# Hidden: one quiet line saying how to bring them back.
+		var kw := _key(Vector2(14, y + 22), game.key_label("toggle_goals"), 13)
+		_text(Vector2(22 + kw, y + 22), "목표 보기", 13, Color(1, 1, 1, 0.55))
 	_draw_bottom_bar(vs)
 	_draw_workbench(vs)
 	_draw_crate_arrow(vs)
@@ -437,12 +442,15 @@ func _draw_hud() -> void:
 		var mark := str(pk.get("text", "핑"))
 		if who and is_instance_valid(who) and who != game.player and game.ping_kind in TeamCall.WITH_CALLER:
 			mark = "%s: %s" % [who.display_name, mark]
-		if not (game.ping_kind in TeamCall.WITH_CALLER and who == game.player):
+		var heard := game.ping_heard & (1 << game.player.index) != 0
+		if heard and not (game.ping_kind in TeamCall.WITH_CALLER and who == game.player):
 			_draw_marker(vs, game.ping_pos, mark, Color(str(pk.get("color", "5fd0ff"))))
-		_draw_order(vs, pk)
+		if heard:
+			_draw_order(vs, pk)
 	if game.heal_time_left > 0.0 and game.heal_by and is_instance_valid(game.heal_by) and game.heal_by != game.player:
 		var hk := game.call_info("heal")
 		_draw_marker(vs, game.heal_by.plane_pos(), "%s: %s" % [game.heal_by.display_name, hk["text"]], Color(str(hk["color"])))
+	_draw_mates(vs)
 	_draw_stealth(vs)
 	_draw_ping_wheel()
 	if game.inventory_open and not game.in_menu() and not game.ended:
@@ -521,13 +529,27 @@ func _draw_team() -> float:
 			if s == game.player:
 				tag += "" if s.display_name == "나" else " (나)"
 		_text(r.position + Vector2(46, 19), tag, 15, s.vest_color.lightened(0.35))
-		if s.stats.is_downed:
+		var far_cut := s != game.player and not game.coop.can_locate(game.player, s)
+		if s.stats.is_dead:
+			_text(r.position + Vector2(46, 19), "변이" if s.stats.turned else "사망", 14,
+				Color("a8e040") if s.stats.turned else Color(0.7, 0.7, 0.7), 180, HORIZONTAL_ALIGNMENT_RIGHT)
+		elif s.stats.is_downed:
 			var blink := 0.6 + 0.4 * sin(_time * 8.0)
-			_text(r.position + Vector2(46, 19), "쓰러짐!", 14, Color(1, 0.4, 0.4, blink), 180, HORIZONTAL_ALIGNMENT_RIGHT)
+			var tag_down := "업혀 감" if s.carried_by else "쓰러짐!"
+			if s.stats.bleed_seconds > 0.0:
+				tag_down += " %d초" % int(ceil(s.stats.bleed_left))
+			_text(r.position + Vector2(46, 19), tag_down, 14, Color(1, 0.4, 0.4, blink), 180, HORIZONTAL_ALIGNMENT_RIGHT)
+		elif far_cut:
+			_text(r.position + Vector2(46, 19), "무전 끊김", 12, Color(1, 0.6, 0.4, 0.8), 180, HORIZONTAL_ALIGNMENT_RIGHT)
+		elif s.carrying:
+			_text(r.position + Vector2(46, 19), "%s 업는 중" % s.carrying.display_name, 12, Color("7dff8a"), 180, HORIZONTAL_ALIGNMENT_RIGHT)
 		elif not s.stats.infected and s.loadout.body == "":
 			_text(r.position + Vector2(46, 19), s.profession.display_name() + (" · BOT" if s.is_bot else ""), 12,
 				Color(1, 1, 1, 0.6), 180, HORIZONTAL_ALIGNMENT_RIGHT)
 		var hp := s.stats.hp / s.stats.max_hp
+		if s.stats.is_downed and not s.stats.is_dead and s.stats.bleed_seconds > 0.0:
+			# Downed: the bar shows the bleed-out clock instead.
+			hp = s.stats.bleed_ratio()
 		_bar(Rect2(r.position + Vector2(46, 26), Vector2(180, 9)), hp,
 			Color("d84a4a") if hp > 0.3 else Color(1, 0.25 + 0.2 * sin(_time * 10.0), 0.25), "hp%d" % s.index)
 		_bar(Rect2(r.position + Vector2(46, 38), Vector2(180, 4)), s.stats.hunger / s.stats.max_hunger, Color("e0a040"))
@@ -535,7 +557,7 @@ func _draw_team() -> float:
 		_bar(Rect2(r.position + Vector2(46, 44), Vector2(180, 3)), s.stamina.ratio(), st_col)
 		var tags: Array[String] = []
 		if s.stats.infected:
-			tags.append("감염")
+			tags.append("감염 %d%%" % int(s.stats.turn_ratio() * 100.0) if s.stats.turn_seconds > 0.0 else "감염")
 		if s.loadout.body != "":
 			tags.append(s.loadout.display_name("body"))
 		if not tags.is_empty() and not s.stats.is_downed:
@@ -620,6 +642,13 @@ func _draw_bottom_bar(vs: Vector2) -> void:
 	if ratio > 0.8:
 		ncol = ncol.lerp(Color.WHITE, 0.3 + 0.3 * sin(_time * 12.0))
 	_bar(nr, ratio, ncol)
+	# My radio (무전기) battery.
+	var rb := game.player.radio.ratio()
+	var rx := nr.end.x + 16
+	_text(Vector2(rx, r.position.y - 10), "무전기", 13, Color(1, 1, 1, 0.75) if rb > 0.0 else Color("ff8a6a"))
+	_bar(Rect2(rx + 46, r.position.y - 20, 90, 10), rb, Color("7ac8ff") if rb > 0.2 else Color("ff8a6a"))
+	if rb <= 0.0:
+		_text(Vector2(rx + 142, r.position.y - 10), "꺼짐: 멀리 있는 동료와 연락 불가", 12, Color("ff8a6a"))
 
 
 func _draw_barricades(vs: Vector2) -> void:
@@ -667,8 +696,16 @@ func _draw_prompt(vs: Vector2) -> void:
 	var p := game.player
 	if game.ended or game.in_menu():
 		return
+	if p.stats.is_dead:
+		_text(Vector2(0, vs.y * 0.5 + 90), "변해 버렸다… 동료를 지켜보자" if p.stats.turned else "숨을 거뒀다. 동료를 지켜보자",
+			20, Color(0.8, 0.8, 0.8), vs.x, HORIZONTAL_ALIGNMENT_CENTER)
+		return
 	if p.stats.is_downed:
-		_text(Vector2(0, vs.y * 0.5 + 90), "쓰러졌다! 동료가 살려주기를 기다려라", 20, Color("ff6b6b"), vs.x, HORIZONTAL_ALIGNMENT_CENTER)
+		var bleed := ""
+		if p.stats.bleed_seconds > 0.0:
+			bleed = " (%d초)" % int(ceil(p.stats.bleed_left)) if game.coop.bleed_mul(p) > 0.0 else " (건물 안: 출혈 멈춤)"
+		_text(Vector2(0, vs.y * 0.5 + 90), ("업혀 가는 중…" if p.carried_by else "쓰러졌다! 동료가 살리거나 업어 가기를 기다려라") + bleed,
+			20, Color("ff6b6b"), vs.x, HORIZONTAL_ALIGNMENT_CENTER)
 		var why := str(game.down_report.get("cause", ""))
 		if why != "":
 			_text(Vector2(0, vs.y * 0.5 + 116), why, 16, Color(1, 1, 1, 0.8), vs.x, HORIZONTAL_ALIGNMENT_CENTER)
@@ -677,6 +714,17 @@ func _draw_prompt(vs: Vector2) -> void:
 		_draw_grab(vs)
 		return
 	var prompt := p.interact_label()
+	var yk := game.key_label("coop")
+	if p.carrying:
+		prompt = "%s 업는 중 · %s 내려놓기 (무기·달리기 불가, 건물 안은 출혈 멈춤)" % [p.carrying.display_name, yk]
+	elif p.boosting:
+		prompt = "받쳐 주는 중 · 동료가 %s로 넘어간다 (움직이면 멈춤)" % yk
+	elif p.want_climb:
+		prompt = "받쳐 줄 동료를 기다리는 중 · %s 취소" % yk
+	elif p.climb_t >= 0.0:
+		prompt = "담을 넘는 중…"
+	elif prompt == "" and game.coop.landing_for(p) != Vector2.INF:
+		prompt = "%s: 담 넘기 · 받쳐 주기 (둘이 해야 한다)" % yk
 	if prompt == "":
 		return
 	# "E 길게: …" → key badge + text.
@@ -1039,7 +1087,7 @@ func now_facts() -> Dictionary:
 			weakest = b.label
 	var mate := ""
 	for s in game.survivors:
-		if s != p and s.stats.is_downed and s.self_revive_in <= 0.0:
+		if s != p and s.stats.is_downed and not s.stats.is_dead and s.carried_by == null and s.self_revive_in <= 0.0:
 			mate = s.display_name
 			break
 	var goal := ""
@@ -1164,6 +1212,24 @@ func _draw_order(vs: Vector2, pk: Dictionary) -> void:
 	var y := vs.y - 150.0
 	_canvas.draw_rect(Rect2(vs.x * 0.5 - w * 0.5, y - 18, w, 24), Color(0.03, 0.04, 0.06, 0.7))
 	_text(Vector2(0, y), t, 14, Color(str(pk.get("color", "ffffff"))), vs.x, HORIZONTAL_ALIGNMENT_CENTER)
+
+
+## Teammates off screen: an arrow at the edge, only for those I can hear
+## or reach by radio. Downed ones blink with their bleed-out time.
+func _draw_mates(vs: Vector2) -> void:
+	var cam := game.camera
+	for s in game.survivors:
+		if s == game.player or s.stats.is_dead or not game.coop.can_locate(game.player, s):
+			continue
+		var wp := World.to3(s.plane_pos(), 1.0)
+		var sp := cam.unproject_position(wp)
+		if not cam.is_position_behind(wp) and Rect2(Vector2(40, 40), vs - Vector2(80, 80)).has_point(sp):
+			continue
+		if s.stats.is_downed:
+			var col := Color(1, 0.35, 0.35, 0.6 + 0.4 * sin(_time * 8.0))
+			_draw_marker(vs, s.plane_pos(), "%s 쓰러짐 %d초" % [s.display_name, int(ceil(s.stats.bleed_left))], col)
+		else:
+			_draw_marker(vs, s.plane_pos(), s.display_name, Color(s.vest_color.lightened(0.3), 0.75))
 
 
 ## Distance label over plane point [param at], or an arrow at the screen edge

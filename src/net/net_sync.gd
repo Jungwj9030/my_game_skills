@@ -104,7 +104,8 @@ func host_tick() -> void:
 		"bar": game.world.all_barricades().map(func(b: Barricade) -> float: return snappedf(b.state.hp, 0.1)),
 		"ping": [game.ping_kind, game.ping_pos.x, game.ping_pos.y, snappedf(game.ping_time_left, 0.1),
 			game.ping_by.index if game.ping_by and is_instance_valid(game.ping_by) else 0,
-			game.heal_by.index if game.heal_by and is_instance_valid(game.heal_by) else -1, snappedf(game.heal_time_left, 0.1)],
+			game.heal_by.index if game.heal_by and is_instance_valid(game.heal_by) else -1, snappedf(game.heal_time_left, 0.1),
+			game.ping_heard],
 	}
 	if game.boss and is_instance_valid(game.boss):
 		snap["boss"] = [game.boss.net_id, game.boss.net_boss_state()]
@@ -186,6 +187,7 @@ func _slow_state() -> Dictionary:
 		if is_instance_valid(b) and b.has_loot():
 			bodies.append([b.body_id, snappedf(b.position.x, 0.01), snappedf(b.position.z, 0.01), b.label, snappedf(b.life, 0.1)])
 	out["bodies"] = bodies
+	out["coop"] = game.coop.net_slow()
 	for key in ["crate", "event_crate"]:
 		var c: SupplyCrate = game.get(key)
 		if c and is_instance_valid(c):
@@ -236,6 +238,8 @@ func apply(snap: Dictionary) -> void:
 		var hb := int(p[5])
 		game.heal_by = game.survivors[hb] if hb >= 0 and hb < game.survivors.size() else null
 		game.heal_time_left = float(p[6]) if game.heal_by else 0.0
+	if p.size() >= 8:
+		game.ping_heard = int(p[7])
 	if snap.has("boss"):
 		var bd: Array = snap["boss"]
 		var bz := _by_id.get(int(bd[0])) as Boss
@@ -287,6 +291,7 @@ func apply_slow(d: Dictionary) -> void:
 	game.event_crate = _mirror_crate(game.event_crate, d.get("event_crate", []), true)
 	_mirror_stranded(d.get("stranded", []))
 	_mirror_bodies(d.get("bodies", []))
+	game.coop.net_apply_slow(d.get("coop", {}), _by_id)
 
 
 ## Friend: the searchable zombie bodies the host has (by id); ones gone from

@@ -50,6 +50,10 @@ func open(tab: int = -1) -> void:
 		_tabs.current_tab = tab
 	_refresh_keys()
 	_note.text = ""
+	# The goals panel may have been switched in game (M) since the menu was built.
+	if _goals_row:
+		for k in _goals_row.get_child_count():
+			(_goals_row.get_child(k) as BaseButton).set_pressed_no_signal(k == (0 if settings.show_goals else 1))
 
 
 ## Hides the screen and saves.
@@ -168,6 +172,9 @@ func _theme() -> Theme:
 	track.content_margin_bottom = 4
 	t.set_stylebox("slider", "HSlider", track)
 	return t
+
+
+var _goals_row: Control
 
 
 func _build() -> void:
@@ -293,6 +300,9 @@ func _graphics_tab() -> Control:
 	_toggle(g, settings.vsync, func(on: bool) -> void: settings.vsync = on)
 	_row_label(g, "전체 화면")
 	_toggle(g, settings.fullscreen, func(on: bool) -> void: settings.fullscreen = on)
+	_row_label(g, "목표 창", "왼쪽 '지금 할 일'·'오늘의 목표' (게임 중 %s로도 켜고 끔)" % OS.get_keycode_string(settings.key_for("toggle_goals")))
+	_toggle(g, settings.show_goals, func(on: bool) -> void: settings.show_goals = on)
+	_goals_row = g.get_child(g.get_child_count() - 1)
 	_row_label(g, "화면 흔들림", "맞거나 터질 때 화면이 흔들리는 정도")
 	_slider(g, "shake", settings.shake, func(v: float) -> void: settings.shake = v)
 	return g
