@@ -17,6 +17,8 @@ const TRACERS := 16
 const NUMBERS := 24
 
 var trauma := 0.0
+## Screen-shake strength from the settings (0 off … 1 full).
+var shake_mul := 1.0
 ## Engine.time_scale outside hit-stop (smoke runs speed the game up).
 var base_time_scale := 1.0
 ## Online host: called as relay(method, args) for every effect friends should
@@ -117,7 +119,7 @@ func _vertex_color_mat(unshaded: bool, rough: float = 0.6) -> StandardMaterial3D
 
 ## Adds screen-shake trauma (clamped to 1; 0.3 is a solid hit).
 func shake(amount: float) -> void:
-	trauma = clampf(trauma + amount, 0.0, 1.0)
+	trauma = clampf(trauma + amount * shake_mul, 0.0, 1.0)
 
 
 ## Freezes the game for [param seconds] of real time.
@@ -130,7 +132,7 @@ func hitstop(seconds: float) -> void:
 func kick(dir: Vector2, amount: float) -> void:
 	# Screen x follows world x; world +z (plane y) is screen-down, so moving the
 	# camera back along -dir raises it by dir.y on screen.
-	_kick += Vector2(-dir.x, dir.y).normalized() * amount
+	_kick += Vector2(-dir.x, dir.y).normalized() * amount * shake_mul
 
 
 ## Current camera offset (metres) from shake and kick.

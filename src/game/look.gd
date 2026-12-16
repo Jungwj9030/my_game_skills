@@ -7,8 +7,9 @@ extends Node3D
 ## [Game] calls [method setup] once and [method update] every frame with how
 ## far into night it is. On the Compatibility renderer (opengl3) the
 ## Forward+-only parts (SSAO, volumetric fog) are simply ignored by Godot.
-## `--gfx=low` turns the costly parts off on slow PCs.
-## Usage: `look.setup(world, low)`, `look.update(k, dusk, fog_mul, focus)`.
+## The graphics level ([GameSettings] preset; `--gfx=low` forces "low") turns
+## the costly parts off on slow PCs, live via [method apply_preset].
+## Usage: `look.setup(world, preset)`, `look.update(k, dusk, fog_mul, focus)`.
 
 ## Day → dusk → night palette (sRGB). "amb" = sky-light energy.
 const DAY := {"top": Color("8a98aa"), "horizon": Color("cbc4b4"), "ground": Color("5a5248"),
@@ -25,6 +26,10 @@ var env: Environment
 var sun: DirectionalLight3D
 var moon: DirectionalLight3D
 var low := false
+## The graphics preset in use ([constant GameSettings.PRESETS]).
+var preset: Dictionary = GameSettings.PRESETS["high"]
+var _world: World
+var _smoke_nodes: Array[Node3D] = []
 var _sky_mat: ProceduralSkyMaterial
 var _sky_k := -1.0
 var _ash: CPUParticles3D
@@ -41,9 +46,12 @@ var _rng := RandomNumberGenerator.new()
 
 
 ## Builds the environment, lights and ambience for [param world].
-## [param p_low] skips SSAO, volumetric fog and smoke columns.
-func setup(world: World, p_low: bool) -> void:
-	low = p_low
+## [param p_preset] (see [constant GameSettings.PRESETS]) decides SSAO,
+## night mist, glow, moon shadows and smoke columns.
+func setup(world: World, p_preset: Dictionary) -> void:
+	_world = world
+	preset = p_preset
+	low = not bool(preset.get("mist", true))
 	env = Environment.new()
 	env.background_mode = Environment.BG_COLOR
 	env.background_color = DAY["bg"]
@@ -64,7 +72,7 @@ func setup(world: World, p_low: bool) -> void:
 	env.fog_enabled = true
 	env.fog_density = 0.004
 	env.fog_sky_affect = 0.0
-	env.ssao_enabled = not low
+	env.ssao_enabled = bool(preset.get("ssao", true))
 	env.ssao_radius = 1.4
 	env.ssao_intensity = 2.6
 	env.ssao_power = 1.6
@@ -108,9 +116,25 @@ func setup(world: World, p_low: bool) -> void:
 	add_child(moon)
 	if not world.indoor:
 		_build_ash()
-		if not low:
+		if bool(preset.get("smoke", true)):
 			_build_smoke(world)
+	apply_preset(preset)
 	_apply_sky(0.0, 0.0)
+
+
+## Switches the graphics parts of [param p] on or off while playing.
+func apply_preset(p: Dictionary) -> void:
+	preset = p
+	low = not bool(p.get("mist", true))
+	env.ssao_enabled = bool(p.get("ssao", true))
+	env.glow_enabled = bool(p.get("glow", true))
+	if _ash:
+		_ash.amount = 220 if not low else 90
+	var smoke := bool(p.get("smoke", true))
+	if smoke and _smoke_nodes.is_empty() and _world and not _world.indoor:
+		_build_smoke(_world)
+	for n in _smoke_nodes:
+		n.visible = smoke
 
 
 ## Per frame: [param k] 0 = day … 1 = night, [param dusk] peaks mid-sunset,
@@ -123,7 +147,7 @@ func update(k: float, dusk: float, fog_mul: float, indoor: bool, focus: Vector3,
 	sun.light_energy = lerpf(1.45, 0.0, k) + dusk * 0.35
 	sun.shadow_enabled = sun.light_energy > 0.05
 	moon.light_energy = lerpf(0.0, 0.34, k)
-	moon.shadow_enabled = k > 0.6 and not low
+	moon.shadow_enabled = k > 0.6 and bool(preset.get("moon_shadows", true))
 	# Night is dark where no lamp reaches: low sky light, so flashlights,
 	# street lamps and fires carry the scene.
 	env.ambient_light_energy = lerpf(0.55, 0.2, k)
@@ -319,6 +343,7 @@ func _build_smoke(world: World) -> void:
 		smoke.local_coords = false
 		smoke.position = at
 		add_child(smoke)
+		_smoke_nodes.append(smoke)
 		var fire := CPUParticles3D.new()
 		var fq := QuadMesh.new()
 		fq.size = Vector2(1.2, 1.2)
@@ -341,9 +366,11 @@ func _build_smoke(world: World) -> void:
 		fire.scale_amount_max = 1.3
 		fire.position = at + Vector3(0, 0.2, 0)
 		add_child(fire)
+		_smoke_nodes.append(fire)
 		var light := OmniLight3D.new()
 		light.light_color = Color("ff7a30")
 		light.omni_range = 7.0
 		light.position = at + Vector3(0, 1.2, 0)
 		add_child(light)
+		_smoke_nodes.append(light)
 		_fires.append(light)

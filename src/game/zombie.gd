@@ -25,6 +25,8 @@ signal died(zombie: Zombie)
 enum State { WANDER, CHASE, BREACH }
 
 const THINK_INTERVAL := 0.3
+## Off screen, the body is posed once every this many physics ticks.
+const OFFSCREEN_POSE_EVERY := 8
 
 var type := "normal"
 var radius := 0.34
@@ -82,6 +84,11 @@ var _leg_l: Node3D
 var _leg_r: Node3D
 var _parts: Array[MeshInstance3D] = []
 var _flash_mat: StandardMaterial3D
+## Whether the hit-flash overlay is on (set only when it changes: setting a
+## material every tick costs a rendering-server call per body part).
+var _flash_on := false
+## Physics ticks since the body was last posed while off screen.
+var _offscreen_ticks := 0
 var _hp_bar: MeshInstance3D
 ## Damage multiplier of the last hit (a boss's weak back shows bigger numbers).
 var last_hit_mul := 1.0
@@ -187,6 +194,8 @@ func _build_model() -> void:
 		body.box(body.head, Vector3(0.12, 0.08, 0.03), Vector3(0.04, 0.22, 0.13), Color("c8c050"))
 		_build_gas_cloud()
 	_dress(body, o)
+	if type != "boss":
+		body.bake()
 	_limp = rng.randf_range(0.0, 0.35)
 	_phase_off = rng.randf() * TAU
 	var s := _scale()
@@ -527,6 +536,13 @@ func _animate() -> void:
 	_rig.rotation.y = _facing
 	var dt := get_physics_process_delta_time()
 	_stagger = maxf(_stagger - dt * 3.0, 0.0)
+	# Off screen nobody sees the limbs swing: pose them only now and then
+	# (a crowded night has dozens of zombies outside the view).
+	if not _on_screen():
+		_offscreen_ticks += 1
+		if _offscreen_ticks < OFFSCREEN_POSE_EVERY:
+			return
+	_offscreen_ticks = 0
 	var v := _net_vel if game.net_puppet else get_real_velocity()
 	var amount := clampf(Vector2(v.x, v.z).length() / maxf(speed, 0.1), 0.25, 1.0)
 	_body.pose_walk(_wobble + _phase_off, amount, _wobble)
@@ -561,12 +577,21 @@ func _animate() -> void:
 		_arm_l.rotation = Vector3(-2.4, 0, -0.5)
 		_arm_r.rotation = Vector3(-2.4, 0, 0.5)
 	var flash := _hit_flash > 0.0
-	for p in _parts:
-		p.material_overlay = _flash_mat if flash else null
+	if flash != _flash_on:
+		_flash_on = flash
+		for p in _parts:
+			p.material_overlay = _flash_mat if flash else null
 	_hp_bar.visible = hp < max_hp
 	if _hp_bar.visible:
 		_hp_bar.scale.x = maxf(hp / max_hp, 0.02)
 	_update_mark(dt)
+
+
+## True when this zombie is (about) inside the camera's view.
+func _on_screen() -> bool:
+	var cam := get_viewport().get_camera_3d()
+	return cam == null or cam.is_position_in_frustum(global_position + Vector3(0, 0.9, 0)) \
+			or cam.is_position_in_frustum(global_position + Vector3(0, 0.1, 0))
 
 
 ## Shows "!" while this zombie hunts the player (popping when it first

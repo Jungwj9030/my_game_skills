@@ -81,6 +81,9 @@ var _leg_r: Node3D
 var _leg_l: Node3D
 var _melee_mesh: MeshInstance3D
 var _gun_mesh: MeshInstance3D
+## Whether the sickness overlay is on, and over how many parts (set only on change).
+var _sick_on := false
+var _sick_parts := 0
 var _light: SpotLight3D
 ## Faint cone of light in the air ahead of the flashlight (also shows on the
 ## Compatibility renderer, which has no volumetric fog).
@@ -189,6 +192,7 @@ func _build_model() -> void:
 	body.box(body.spine, Vector3(0.3, 0.12, 0.05), Vector3(0, 0.22, -0.29), Color("3c3326"))
 	_melee_mesh = body.box(body.hand_r, Vector3(0.07, 0.82, 0.07), Vector3(0, -0.36, 0), Color("c9a26b"), 0.6)
 	_gun_mesh = body.box(body.hand_r, Vector3(0.07, 0.3, 0.1), Vector3(0, -0.1, 0.03), Color("1e1e1e"), 0.4)
+	body.bake([_melee_mesh, _gun_mesh])
 	_arm_r = body.arm_r
 	_arm_l = body.arm_l
 	_leg_r = body.leg_r
@@ -241,6 +245,12 @@ func _build_model() -> void:
 ## Gives this survivor profession [param id] (see [Profession]).
 func set_profession(id: String) -> void:
 	set_profession_data(id, game.balance.dict("professions." + id))
+
+
+## Whether this survivor's flashlight casts shadows (graphics setting).
+func set_flashlight_shadow(on: bool) -> void:
+	if _light:
+		_light.shadow_enabled = on
 
 
 ## Gives this survivor job [param id] with [param data] (the job's numbers
@@ -504,8 +514,11 @@ func _animate() -> void:
 	if sick:
 		var pulse := 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.006)
 		_sick_mat.albedo_color.a = (0.12 + 0.18 * pulse) if stats.infected else 0.25
-	for m in _body.meshes:
-		m.material_overlay = _sick_mat if sick else null
+	if sick != _sick_on or _body.meshes.size() != _sick_parts:
+		_sick_on = sick
+		_sick_parts = _body.meshes.size()
+		for m in _body.meshes:
+			m.material_overlay = _sick_mat if sick else null
 	_down_label.visible = stats.is_downed
 	_name_label.visible = not stats.is_downed
 	var dt := get_physics_process_delta_time()

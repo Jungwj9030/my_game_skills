@@ -22,6 +22,8 @@ var _marker_t := 0.0
 var _marker_kill := false
 var _time := 0.0
 var _lag: Dictionary = {}
+var _hint_line := ""
+var _hint_at := -1
 ## Character whose records the codex screen shows (index in the roster).
 var codex_char := 0
 
@@ -51,6 +53,11 @@ func set_paused(p: bool) -> void:
 func show_alert(msg: String) -> void:
 	_alert_text = msg
 	_alert_t = 7.0
+
+
+## True while the pause overlay is up.
+func is_paused() -> bool:
+	return _paused
 
 
 ## Shows the result screen.
@@ -129,7 +136,7 @@ func _process(delta: float) -> void:
 		m["t"] = float(m["t"]) - delta
 	_messages = _messages.filter(func(m: Dictionary) -> bool: return float(m["t"]) > 0.0)
 	# The crosshair replaces the OS cursor while playing.
-	var aiming := game != null and not game.in_menu() and not _paused and not _results \
+	var aiming := game != null and not game.in_menu() and not _paused and not _results and not game.settings_open \
 			and DisplayServer.get_name() != "headless"
 	var want := Input.MOUSE_MODE_HIDDEN if aiming else Input.MOUSE_MODE_VISIBLE
 	if Input.mouse_mode != want:
@@ -333,6 +340,9 @@ func _draw_hud() -> void:
 		_draw_team_select(vs)
 	elif game.choosing_profession:
 		_draw_profession_select(vs)
+	if game.in_menu() and not game.in_lobby and not game.codex_open:
+		var kw := _key(Vector2(vs.x - 120, vs.y - 24), "O", 14)
+		_text(Vector2(vs.x - 110 + kw, vs.y - 24), "설정", 15, Color(1, 1, 1, 0.75))
 
 
 func _draw_clock(vs: Vector2) -> void:
@@ -450,7 +460,14 @@ func _draw_bottom_bar(vs: Vector2) -> void:
 	if lo.body != "":
 		_text(Vector2(sx + 2, r.position.y + 70), lo.display_name("body"), 13, Color("c8d0a0"))
 		sx += 70
-	_text(Vector2(sx + 4, r.position.y + 70), "Shift 달리기 · Ctrl 걷기 · Space 구르기 · F 먹기 · H 약 · R 해독제 · T 폭죽 · V 화염병 · G 밤 계획 · B 발전기 · Esc", 12, Color(1, 1, 1, 0.6))
+	if _hint_line == "" or _hint_at != game.settings.binds.hash():
+		_hint_at = game.settings.binds.hash()
+		var parts: Array[String] = []
+		for a in [["sprint", "달리기"], ["walk", "걷기"], ["roll", "구르기"], ["eat", "먹기"], ["use_med", "약"], ["use_antidote", "해독제"],
+				["throw_decoy", "폭죽"], ["throw_molotov", "화염병"], ["team_plan", "밤 계획"], ["power", "발전기"]]:
+			parts.append("%s %s" % [game.key_label(a[0]), a[1]])
+		_hint_line = " · ".join(parts) + " · Esc 메뉴·설정"
+	_text(Vector2(sx + 4, r.position.y + 70), _hint_line, 12, Color(1, 1, 1, 0.6))
 	# Noise meter: fills with gunfire; full brings a horde.
 	var ratio := game.noise.ratio()
 	var nr := Rect2(r.position.x + 58, r.position.y - 20, 220, 10)
@@ -524,7 +541,7 @@ func _draw_prompt(vs: Vector2) -> void:
 	var y := vs.y * 0.5 + 96
 	_panel(Rect2(x - 14, y - 26, total + 28, 40 + (10 if p.interact_ratio() > 0.0 else 0)), Color(0, 0, 0, 0), 0.6)
 	if has_key:
-		_key(Vector2(x, y), "E")
+		_key(Vector2(x, y), game.key_label("interact"))
 		x += 40
 	_text(Vector2(x, y), text, 17, Color("f2d14b"))
 	var ratio := p.interact_ratio()
@@ -543,8 +560,8 @@ func _draw_guide(vs: Vector2) -> void:
 	var calm := game.cycle.phase == DayNightCycle.Phase.DAY and not game.cycle.is_dusk()
 	if g and not g.is_done() and calm:
 		var st := g.current()
-		var key := str(st.get("key", ""))
-		var text := str(st.get("text", ""))
+		var key := game.relabel(str(st.get("key", "")))
+		var text := game.relabel(str(st.get("text", "")))
 		var head := "처음 하는 사람을 위한 안내 %d/%d" % [g.index + 1, g.steps.size()]
 		var kw := game.font.get_string_size(key, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x + 22 if key != "" else 0.0
 		var tw := game.font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x
@@ -616,13 +633,19 @@ func _draw_crosshair() -> void:
 
 func _draw_pause(vs: Vector2) -> void:
 	_canvas.draw_rect(Rect2(Vector2.ZERO, vs), Color(0, 0, 0, 0.6))
-	var r := Rect2(vs.x * 0.5 - 300, vs.y * 0.2, 600, 430)
+	var r := Rect2(vs.x * 0.5 - 300, vs.y * 0.2 - 20, 600, 460)
 	_panel(r, Color(0, 0, 0, 0), 0.9)
 	_text(Vector2(r.position.x, r.position.y + 56), "일시정지", 36, Color.WHITE, r.size.x, HORIZONTAL_ALIGNMENT_CENTER)
-	var rows := [["WASD", "이동"], ["클릭", "공격 (마우스로 조준)"], ["E", "길게: 뒤지기 · 판자 막기 · 살리기 · 제작"],
-		["1 / 2", "근접 무기 / 총"], ["F / H / R", "먹기 / 약 / 해독제"], ["Q / 휠 클릭", "핑 (휠 길게: 탄약·위험·도와줘·모여)"], ["Shift / Space", "달리기(기력) / 구르기(잠깐 무적)"],
-		["Ctrl", "걷기: 밤에 '내 소음'이 거의 안 참, 낮엔 덜 보임"],
-		["G", "밤 계획: 동료들이 내 건물로 모일지, 행복상가에 있을지"], ["B", "발전기 켜기/끄기 (기름 1, 소리가 좀비를 부름)"], ["Tab", "작업대 제작법 바꾸기"], ["Esc", "계속하기"]]
+	var kl := func(a: String) -> String: return game.key_label(a)
+	var move: String = kl.call("move_up") + kl.call("move_left") + kl.call("move_down") + kl.call("move_right")
+	var rows := [[move, "이동"], ["클릭", "공격 (마우스로 조준)"], [kl.call("interact"), "길게: 뒤지기 · 판자 막기 · 살리기 · 제작"],
+		["%s / %s" % [kl.call("weapon_melee"), kl.call("weapon_gun")], "근접 무기 / 총"],
+		["%s / %s / %s" % [kl.call("eat"), kl.call("use_med"), kl.call("use_antidote")], "먹기 / 약 / 해독제"],
+		["%s / 휠 클릭" % kl.call("ping"), "핑 (휠 길게: 탄약·위험·도와줘·모여)"],
+		["%s / %s" % [kl.call("sprint"), kl.call("roll")], "달리기(기력) / 구르기(잠깐 무적)"],
+		[kl.call("walk"), "걷기: 밤에 '내 소음'이 거의 안 참, 낮엔 덜 보임"],
+		[kl.call("team_plan"), "밤 계획: 동료들이 내 건물로 모일지, 행복상가에 있을지"], [kl.call("power"), "발전기 켜기/끄기 (기름 1, 소리가 좀비를 부름)"],
+		[kl.call("craft_next"), "작업대 제작법 바꾸기"], ["O", "설정: 그래픽 · 소리 · 키 바꾸기"], ["Esc", "계속하기"]]
 	for k in rows.size():
 		var y := r.position.y + 100 + k * 25
 		var w := _key(Vector2(r.position.x + 90, y), rows[k][0], 13)
@@ -741,7 +764,7 @@ func _draw_workbench(vs: Vector2) -> void:
 		# First run: a one-line sign instead of 21 recipes over the screen.
 		var cr := Rect2(vs.x - 300 - 14, 150, 300, 36)
 		_panel(cr, Color("f2d14b"))
-		var kw := _key(Vector2(cr.position.x + 12, cr.position.y + 24), "Tab", 13)
+		var kw := _key(Vector2(cr.position.x + 12, cr.position.y + 24), game.key_label("craft_next"), 13)
 		_text(Vector2(cr.position.x + 22 + kw, cr.position.y + 24), "작업대: 제작 목록 펼치기", 15, Color("f2d14b"))
 		return
 	var rows := 12
@@ -752,7 +775,7 @@ func _draw_workbench(vs: Vector2) -> void:
 	var first := clampi(sel_i - rows / 2, 0, maxi(book.order.size() - rows, 0))
 	var shown := book.order.slice(first, first + rows)
 	_panel(Rect2(x, y, w, 114 + 24 * rows + 18 * 4), Color("f2d14b"))
-	_text(Vector2(x + 12, y + 26), "작업대 · Tab/C 다음 · X 이전 · E 길게 만들기", 15, Color("f2d14b"))
+	_text(Vector2(x + 12, y + 26), "작업대 · %s 다음 · %s 이전 · %s 길게 만들기" % [game.key_label("craft_next"), game.key_label("craft_prev"), game.key_label("interact")], 15, Color("f2d14b"))
 	_text(Vector2(x + 12, y + 26), "%d/%d" % [sel_i + 1, book.order.size()], 13, Color(1, 1, 1, 0.5), w - 24, HORIZONTAL_ALIGNMENT_RIGHT)
 	var cy := y + 50
 	var last_group := ""
@@ -812,7 +835,7 @@ func _draw_now(at: Vector2, vs: Vector2) -> float:
 		return at.y
 	var f := now_facts()
 	var task := NowTask.pick(f, game.balance.dict("now_task"))
-	var text := str(task.get("text", ""))
+	var text := game.relabel(str(task.get("text", "")))
 	if text == "" or str(task.get("key", "")) == "downed":
 		return at.y
 	if str(task.get("kind", "")) == "shelter":

@@ -29,7 +29,8 @@ extends Node3D
 ## [br]`--boss`  a boss appears right away (testing)
 ## [br]`--blueprints=all`  the demo character knows every weapon blueprint
 ## [br]`--auto-travel`  after winning a region, move on by itself (testing)
-## [br]`--gfx=low`  skip SSAO, night mist and smoke columns (slow PCs)
+## [br]`--gfx=Q`  graphics level low, medium or high for this run (overrides the
+##   saved setting; low skips SSAO, night mist, glow and smoke columns)
 ## [br]`--tutorial`  show the first-run guide and tips even in a demo run
 ## [br]`--event=ID`  today's random event is ID (rescue, heli, horde_pass, roof,
 ##   clerk, checkpoint), early
@@ -38,6 +39,7 @@ extends Node3D
 ## [br]`--join=IP`  join the room at IP at once (testing; normally J)
 ## [br]`--net-wander`  a joined friend walks and swings by itself (testing)
 ## [br]`--name=X`  the demo character's name (testing)
+## [br]`--perf`  print frame and script times every 5 s ([PerfProbe])
 ##
 ## Online co-op (온라인 협동): a listen server. The host's game runs the run;
 ## friends join by IP ([NetSession]), send their input and see the host's
@@ -122,6 +124,17 @@ const WHEEL_ORDER := ["ammo", "danger", "help", "here"]
 var player: Survivor
 var fx: Fx
 var sfx: Sfx
+## The player's settings (graphics, sound, keys), loaded at start.
+var settings: GameSettings
+## True while the settings screen is up (online the game keeps running).
+var settings_open: bool:
+	get:
+		return _settings_menu != null and _settings_menu.is_open()
+var _settings_menu: SettingsMenu
+var _relabel: Dictionary = {}
+## Run time before which no further horde stinger plays.
+var _horde_sting_cd := 0.0
+var _relabel_re: RegEx
 var camera: Camera3D
 ## Today's air-dropped crate, or null.
 var crate: SupplyCrate = null
@@ -244,9 +257,12 @@ var gentle_night := false
 
 func _ready() -> void:
 	InputSetup.ensure_actions()
+	settings = GameSettings.load_file()
 	font = load("res://assets/fonts/NanumSquareRoundB.ttf")
 	balance = Balance.load_file()
 	_args = _parse_args()
+	if str(_args.get("gfx", "")) in GameSettings.QUALITIES:
+		settings.quality = str(_args["gfx"])
 	rng.seed = int(_args.get("seed", Time.get_ticks_usec()))
 	net = NetSession.active(get_tree())
 	if net:
@@ -264,6 +280,10 @@ func _ready() -> void:
 	_autoplay = _args.has("autoplay")
 	sfx = Sfx.new()
 	add_child(sfx)
+	if _args.has("perf"):
+		var probe := PerfProbe.new()
+		probe.game = self
+		add_child(probe)
 	cycle = DayNightCycle.from_balance(balance)
 	stash = TeamStash.from_balance(balance)
 	recipes = RecipeBook.from_defs(balance.dict("recipes"))
@@ -284,6 +304,7 @@ func _ready() -> void:
 	world = World.new()
 	add_child(world)
 	world.build(World.load_map(str(region.get("map", World.MAP_PATH))), balance, rng, font)
+	StaticBatcher.merge(world, world.night_windows())
 	fx = Fx.new()
 	add_child(fx)
 	if _args.has("timescale"):
@@ -590,7 +611,7 @@ func _spawn_survivors() -> void:
 func _setup_environment() -> void:
 	look = Look.new()
 	add_child(look)
-	look.setup(world, str(_args.get("gfx", "")) == "low")
+	look.setup(world, settings.preset())
 	look.flashed.connect(func() -> void:
 		get_tree().create_timer(0.5).timeout.connect(func() -> void: sfx.play_ui("thunder", -3.0)))
 	_env = look.env
@@ -682,6 +703,16 @@ func _setup_view() -> void:
 	lobby.layer = 3
 	lobby.game = self
 	add_child(lobby)
+	_settings_menu = SettingsMenu.new()
+	_settings_menu.setup(self)
+	add_child(_settings_menu)
+	_settings_menu.changed.connect(apply_settings)
+	# A paused tree sends no input to this node: a small always-on listener
+	# handles Esc (resume) and O (settings) while paused or on start screens.
+	var keys := _PausedKeys.new()
+	keys.game = self
+	add_child(keys)
+	apply_settings()
 	_update_camera(1.0)
 
 
@@ -744,9 +775,7 @@ func _process(delta: float) -> void:
 	sfx.set_loop_volume("drone", -8.0 if night else (-16.0 if cycle.is_dusk() else -80.0), delta)
 	sfx.set_loop_volume("heartbeat", -2.0 if low else -80.0, delta)
 	sfx.set_loop_volume("generator", _generator_volume(), delta)
-	var calm := cycle.phase == DayNightCycle.Phase.DAY and not cycle.is_dusk() and not in_menu()
-	sfx.set_loop_volume("music_day", -20.0 if calm and not ended else -80.0, delta * 0.5)
-	sfx.set_loop_volume("music_night", -13.0 if night and not ended else -80.0, delta * 0.5)
+	_mix_music(night, delta)
 	if ping_time_left > 0.0:
 		if ping_kind == "help" and ping_by and is_instance_valid(ping_by):
 			ping_pos = ping_by.plane_pos()
@@ -771,6 +800,26 @@ func _process(delta: float) -> void:
 	if _args.has("quit-at") and _run_time >= float(_args["quit-at"]):
 		print(run_summary())
 		get_tree().quit()
+
+
+## Adaptive music: the day tune in calm daylight; at night a pulse, with
+## drums and brass rising as hunting zombies close in (the hunt layer runs in
+## step with the night bed); the 거인's own track while it lives. Levels are
+## in [code]music[/code] of the balance file.
+func _mix_music(night: bool, delta: float) -> void:
+	var m := balance.dict("music")
+	var calm := cycle.phase == DayNightCycle.Phase.DAY and not cycle.is_dusk() and not in_menu()
+	var live := not ended
+	var boss_on := boss != null and is_instance_valid(boss) and boss.hp > 0.0
+	var hunt := look.threat if look else 0.0
+	var fade := delta * float(m.get("fade_speed", 0.5))
+	var off := -80.0
+	sfx.set_loop_volume("music_day", float(m.get("day_db", -14.0)) if calm and live else off, fade)
+	var night_db := float(m.get("night_db", -12.0)) + (float(m.get("night_under_boss_db", -10.0)) if boss_on else 0.0)
+	sfx.set_loop_volume("music_night", night_db if night and live else off, fade)
+	var hunt_db := lerpf(float(m.get("hunt_min_db", -40.0)), float(m.get("hunt_db", -9.0)), clampf(hunt, 0.0, 1.0))
+	sfx.set_loop_volume("music_hunt", hunt_db if night and live and not boss_on and hunt > 0.05 else off, fade * 2.0)
+	sfx.set_loop_volume("music_boss", float(m.get("boss_db", -8.0)) if boss_on and live else off, fade * 2.0)
 
 
 ## One-line state summary for smoke runs.
@@ -844,10 +893,13 @@ func _physics_process(delta: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if _settings_key(event):
+		return
 	if in_menu():
 		return
 	if net and event.is_action_pressed("pause") and not ended:
-		toast("온라인에서는 멈출 수 없다")
+		# Online nothing pauses: Esc opens the settings over the running game.
+		open_settings()
 	elif net_puppet and (event.is_action_pressed("travel") or event.is_action_pressed("restart")) and ended:
 		toast("다음 판은 방장이 정한다")
 	elif net_puppet and event.is_action_pressed("team_plan") and not ended:
@@ -880,6 +932,94 @@ func _unhandled_input(event: InputEvent) -> void:
 		team_together = not team_together
 		sfx.play_ui("click")
 		toast("밤 계획: %s" % ("동료들이 내가 있는 건물로 모인다" if team_together else "동료들은 %s, 나는 따로" % world.safehouse.name))
+
+
+## Input while the tree is paused (from [_PausedKeys]): O opens the
+## settings, Esc resumes the game from the pause screen.
+func _paused_input(event: InputEvent) -> void:
+	if _settings_key(event) or settings_open or in_menu() or ended:
+		return
+	if event.is_action_pressed("pause") and _hud.is_paused():
+		get_tree().paused = false
+		_hud.set_paused(false)
+		get_viewport().set_input_as_handled()
+
+
+class _PausedKeys extends Node:
+	var game: Game
+
+	func _ready() -> void:
+		process_mode = Node.PROCESS_MODE_WHEN_PAUSED
+
+	func _unhandled_input(event: InputEvent) -> void:
+		game._paused_input(event)
+
+
+## O (on the pause or start screens) opens the settings. True if it did.
+func _settings_key(event: InputEvent) -> bool:
+	if not (event is InputEventKey and event.pressed and not event.echo):
+		return false
+	if (event as InputEventKey).physical_keycode != KEY_O or settings_open:
+		return false
+	if not (get_tree().paused or in_menu() or (net and not in_lobby)):
+		return false
+	open_settings()
+	get_viewport().set_input_as_handled()
+	return true
+
+
+## Shows the settings screen on [param tab] (0 graphics, 1 sound, 2 keys).
+func open_settings(tab: int = -1) -> void:
+	if _settings_menu:
+		sfx.play_ui("click")
+		_settings_menu.open(tab)
+
+
+## Applies [member settings] everywhere: sound buses, window, keys,
+## graphics level, flashlight shadows, screen shake and the key names shown
+## in hints. Called at start and after every change in the settings screen.
+func apply_settings() -> void:
+	SettingsApply.audio(settings)
+	SettingsApply.display(settings, get_viewport())
+	SettingsApply.keys(settings)
+	var p := settings.preset()
+	if look:
+		look.apply_preset(p)
+	RenderingServer.directional_shadow_atlas_set_size(int(p.get("shadow_size", 4096)), true)
+	var fl := str(p.get("flashlight_shadows", "all"))
+	for s in survivors:
+		s.set_flashlight_shadow(fl == "all" or (fl == "mine" and s == player))
+	if fx:
+		fx.shake_mul = settings.shake
+	_relabel.clear()
+	for row in GameSettings.REBINDABLE:
+		var defaults: Array = InputSetup.KEYS.get(row[0], [])
+		if settings.binds.has(row[0]) and not defaults.is_empty():
+			_relabel[SettingsApply.key_name(int(defaults[0]))] = key_label(row[0])
+	_relabel_re = null
+	if not _relabel.is_empty():
+		var alts: Array[String] = []
+		for k: String in _relabel:
+			alts.append(k)
+		_relabel_re = RegEx.create_from_string("(?<![A-Za-z])(%s)(?![A-Za-z])" % "|".join(alts))
+
+
+## The key the player now uses for [param action], as shown on screen.
+func key_label(action: String) -> String:
+	return SettingsApply.key_name(settings.key_for(action)) if settings else action
+
+
+## [param text] with default key names swapped for the player's rebound
+## keys ("E 길게" → "F 길게" after rebinding interact to F).
+func relabel(text: String) -> String:
+	if _relabel_re == null:
+		return text
+	var out := ""
+	var at := 0
+	for m in _relabel_re.search_all(text):
+		out += text.substr(at, m.get_start() - at) + str(_relabel.get(m.get_string(), m.get_string()))
+		at = m.get_end()
+	return out + text.substr(at)
 
 
 func _update_lighting() -> void:
@@ -924,7 +1064,9 @@ func _night_threat() -> float:
 	var p := player.plane_pos()
 	var n := 0.0
 	for z in zombies:
-		if z.target != null and z.plane_pos().distance_squared_to(p) < 100.0:
+		# A friend's mirror has no zombie targets: count the ones close by.
+		var hunting := z.target != null or (net_puppet and z.plane_pos().distance_squared_to(p) < 49.0)
+		if hunting and z.plane_pos().distance_squared_to(p) < 100.0:
 			n += 1.0
 	return clampf(n / 4.0, 0.0, 1.0)
 
@@ -1379,6 +1521,9 @@ func _spawn_wave_zombie(type: String) -> void:
 			Vector2(0, world.size.y * 0.5), Vector2(world.size.x, world.size.y * 0.5)]
 		var toward: Vector2 = (side_pos[_group_side[group]] as Vector2).lerp(player.plane_pos(), 0.6)
 		sfx.play("groan2", World.to3(toward), 4.0, 0.1)
+		if _run_time >= _horde_sting_cd:
+			_horde_sting_cd = _run_time + balance.f("music.horde_sting_gap", 25.0)
+			sfx.play_sting("sting_horde", -3.0)
 	_spawn_zombie(type, world.random_edge_point(rng, _group_side[group]), true)
 
 
@@ -1476,7 +1621,7 @@ func _on_survivor_down(s: Survivor) -> void:
 		s.self_revive_in = balance.f("survivor.adrenaline_seconds", 3.0)
 		toast("%s 쓰러짐! 아드레날린 주사를 놓는다..." % s.display_name)
 		return
-	toast("%s 쓰러짐! 가까이 가서 E 길게 눌러 살려라" % s.display_name)
+	toast("%s 쓰러짐! 가까이 가서 %s 길게 눌러 살려라" % [s.display_name, key_label("interact")])
 	if s.is_bot:
 		s.say("일으켜 줘!", Color("7dff8a"), 3.5)
 	for o in survivors:
@@ -1669,6 +1814,7 @@ func _on_spotted(s: Survivor) -> void:
 	_reveal(s)
 	if not s.is_bot:
 		personal(s, "ui", ["warning", -6.0])
+		personal(s, "sting", ["sting_spotted", -4.0])
 		if world.shelter_at(s.plane_pos()) == null:
 			personal(s, "toast", ["들켰다! 멈춰 서거나 Ctrl로 걸어서 따돌려라"])
 	elif s.is_bot:
@@ -1807,11 +1953,12 @@ func spawn_boss(at: Vector2) -> Boss:
 	boss = b
 	if sync:
 		sync.on_spawned(b)
-	sfx.play_ui("warning", 0.0)
+	sfx.play_ui("warning", -4.0)
+	sfx.play_sting("sting_boss", 0.0)
 	sfx.play("scream", World.to3(at), 8.0, 0.05)
 	alert("[재난문자] 대형 변이체 '%s' 출현! 한 사람만 집요하게 노립니다." % balance.get_value("boss.name", "거인"))
 	toast("거인은 한 명만 노린다(빨간 화살표). 등 뒤 빨간 혹을 치면 2배!")
-	toast("빨간 원·빨간 길이 보이면 Space로 굴러서 피해라")
+	toast("빨간 원·빨간 길이 보이면 %s(으)로 굴러서 피해라" % key_label("roll"))
 	return b
 
 
@@ -2539,6 +2686,11 @@ func _apply_personal(kind: String, args: Array) -> void:
 		"down":
 			down_report = args[0]
 			toast("쓰러진 이유: " + str(down_report.get("cause", "")))
+		"sting":
+			var rs := sfx.relay
+			sfx.relay = Callable()
+			sfx.play_sting(str(args[0]), float(args[1]))
+			sfx.relay = rs
 		"ui":
 			var r := sfx.relay
 			sfx.relay = Callable()
