@@ -2118,7 +2118,129 @@
       "hungry": "배가 고프다. F로 음식을 먹자",
       "event": "사건이 생겼다. 화면 가장자리 화살표가 위치를 가리킨다. 해 지기 전에 다녀오자",
       "boss": "거인은 한 명만 노린다. 노려지면 도망치고, 나머지가 등 뒤에서 때리자",
-      "death": "죽으면서 배운다. 경험치는 남는다. 다음엔 동료와 더 붙어 다니자"
+      "death": "죽으면서 배운다. 경험치는 남는다. 결과 화면에서 쓰러진 원인과 팁을 보자",
+      "gas": "독가스! 악취 좀비 곁은 체력이 계속 깎인다. 멀리서 쏘거나 물러서자",
+      "fire": "내 화염병 불에도 탄다. 불길에서 나오자",
+      "breach": "바리케이드가 뚫렸다! 판자가 있으면 그 앞에서 E로 다시 대고, 없으면 뚫린 곳에서 들어오는 좀비를 같이 막자"
+    },
+    "meet_note": "처음 보는 좀비(도감 codex.zombies)를 meet_radius 안에서 처음 만나면 이름·특징·대처법 카드를 한 번 띄운다(tips_seen에 meet_종류로 기록).",
+    "meet_radius": 13.0,
+    "meet_seconds": 8.0,
+    "meet_after_seconds": 6.0
+  },
+  "now_task": {
+    "_note": "화면 왼쪽 '지금 할 일' 한 줄. 급한 것(동료 쓰러짐·감염·배고픔) → 해질녘·밤 할 일 → 오늘의 목표 순. {name} 쓰러진 동료, {shelter} 밤을 보낼 건물, {opening} 판자 없는 곳, {weakest} 가장 약한 곳, {goal} 첫 목표.",
+    "downed": "쓰러졌다! 동료가 살려 줄 때까지 버티자",
+    "mate_downed": "{name} 쓰러짐! 가서 E를 길게 눌러 살리자",
+    "infected": "감염됐다! 간호사에게 치료받거나 해독제를 찾자",
+    "infected_antidote": "감염됐다! R로 해독제를 쓰자",
+    "starving": "배가 고프다. F로 음식을 먹자",
+    "night_out": "밤이다. Ctrl로 조용히 걸어 {shelter}(으)로 가자",
+    "night_board": "{weakest}이(가) 가장 약하다. 앞에서 E로 판자를 대자",
+    "night_hold": "새벽까지 버티자. 뚫린 곳으로 들어오는 좀비를 막자",
+    "dusk_go": "해가 진다! {shelter}(으)로 돌아가자",
+    "dusk_board": "{opening}에 판자가 없다. 앞에서 E를 길게 눌러 막자",
+    "dusk_ready": "밤 준비: 판자를 더 대고 작업대에서 함정을 만들자",
+    "day_goal": "{goal}",
+    "day_free": "물자를 모으고 은신처를 다지자"
+  },
+  "first_night": {
+    "_note": "첫 밤은 규칙을 배우는 밤. 서울 1번째 밤에만, 내 캐릭터가 판을 beginner_runs번 미만 했을 때 좀비 수 × zombies, types는 종류별로 한 번 더 곱한다. 둘째 밤부터는 원래대로 어렵다.",
+    "beginner_runs": 3,
+    "zombies": 0.75,
+    "types": {
+      "runner": 0.5
     }
+  },
+  "death_report": {
+    "_note": "쓰러진 원인과 다음 판 팁. rules는 위에서부터 when이 모두 맞는 첫 줄. by = 마지막 피해(좀비 종류, boss, gas, fire, infection, hunger). 플래그: night, outside(건물 밖), spotted(들킴), alone(8m 안에 서 있는 동료 없음), breached(밤 은신처 바리케이드 뚫림), had_antidote, had_med. {killer} 이름, {killer_tip} 도감 공략.",
+    "names": {
+      "gas": "독가스",
+      "fire": "불길",
+      "infection": "감염",
+      "hunger": "굶주림"
+    },
+    "alone_radius": 8.0,
+    "rules": [
+      {
+        "when": {
+          "by": "infection",
+          "had_antidote": true
+        },
+        "cause": "감염됐는데 해독제를 쓰지 않아 쓰러졌다",
+        "tip": "해독제가 있었다! 감염되면 바로 R을 누르자"
+      },
+      {
+        "when": {
+          "by": "infection"
+        },
+        "cause": "감염이 퍼져 쓰러졌다",
+        "tip": "체력이 절반 아래일 때 맞으면 감염된다. 해독제를 챙기고 간호사 곁에 있자"
+      },
+      {
+        "when": {
+          "by": "hunger"
+        },
+        "cause": "굶주려 쓰러졌다",
+        "tip": "배가 고프면 F로 먹자. 음식은 편의점·마트·버려진 차에 많다"
+      },
+      {
+        "when": {
+          "by": "fire"
+        },
+        "cause": "화염병 불길 속에서 쓰러졌다",
+        "tip": "불은 나도 태운다. 화염병은 문 밖 좀비 떼에 던지고 물러서자"
+      },
+      {
+        "when": {
+          "by": "gas"
+        },
+        "cause": "악취 좀비의 독가스 속에서 쓰러졌다",
+        "tip": "악취 좀비는 멀리서 총으로 잡자. 소방복을 입으면 가스를 막는다"
+      },
+      {
+        "when": {
+          "by": "boss"
+        },
+        "cause": "거인에게 쓰러졌다",
+        "tip": "{killer_tip} 노려지면 도망치고, 나머지가 등 뒤를 치자"
+      },
+      {
+        "when": {
+          "night": true,
+          "outside": true,
+          "spotted": true
+        },
+        "cause": "밤에 밖에서 들킨 뒤 {killer}에게 쓰러졌다",
+        "tip": "밤엔 Ctrl로 걷고, 들키면 멈춰 '내 소음'을 줄이자. 해 지기 전에 은신처로 돌아가자"
+      },
+      {
+        "when": {
+          "night": true,
+          "breached": true
+        },
+        "cause": "바리케이드가 뚫린 뒤 {killer}에게 쓰러졌다",
+        "tip": "낮에 판자를 모아 문·창문마다 2장 이상 대자. 작업대 함정은 뚫리는 시간을 번다"
+      },
+      {
+        "when": {
+          "alone": true
+        },
+        "cause": "혼자 떨어져 있다가 {killer}에게 쓰러졌다",
+        "tip": "동료가 곁에 있어야 쓰러져도 살려 준다. Q로 핑을 찍어 모이자"
+      },
+      {
+        "when": {
+          "had_med": true
+        },
+        "cause": "약을 아끼다 {killer}에게 쓰러졌다",
+        "tip": "체력이 낮으면 H로 약을 먹자. 아끼다 쓰러지면 소용없다"
+      },
+      {
+        "when": {},
+        "cause": "{killer}에게 쓰러졌다",
+        "tip": "{killer_tip}"
+      }
+    ]
   }
 }

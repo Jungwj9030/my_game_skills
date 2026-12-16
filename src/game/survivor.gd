@@ -46,6 +46,13 @@ var walking := false
 var motion := "still"
 ## Night "내 소음" meter: when it fills, nearby zombies notice this survivor.
 var stealth: StealthMeter
+## What hurt this survivor last ("normal", "runner", "boss", "gas", "fire" ...)
+## and when (seconds, real clock), for the "왜 쓰러졌나" report.
+var last_hurt_by := ""
+var _blocked_at := -100.0
+var last_hurt_at := -100.0
+## {cause, tip} from [DeathReport] the last time this survivor went down.
+var down_report: Dictionary = {}
 ## Workbench recipe this survivor makes when holding interact at the bench.
 var craft_choice := ""
 
@@ -656,6 +663,9 @@ func _handle_interact(delta: float) -> bool:
 					b.state.add_plank(profession.mul("plank_strength"))
 					game.sfx.play("hammer", World.to3(b.center(), 1.0), 2.0, 0.1)
 					game.fx.splinters(World.to3(b.center(), 0.8), 5)
+					if not is_bot:
+						game.personal(self, "dmg", [World.to3(b.center(), 1.8), 0.0, false,
+							"%s 판자 %d/%d" % [b.label, b.state.planks(), b.state.max_planks]])
 					game.on_barricade_changed()
 					game.guide_did(self, "repair")
 		"search":
@@ -667,8 +677,14 @@ func _handle_interact(delta: float) -> bool:
 				_interact_progress = 0.0
 				game.on_searched(self, spot)
 		"craft":
-			if game.craft_blocker(self, craft_choice) != "":
+			var why := game.craft_blocker(self, craft_choice)
+			if why != "":
 				_interact_progress = 0.0
+				var now := Time.get_ticks_msec() / 1000.0
+				if not is_bot and now - _blocked_at > 1.5:
+					_blocked_at = now
+					game.sfx.play("empty", global_position, -2.0)
+					game.personal(self, "dmg", [global_position + Vector3(0, 2.3, 0), 0.0, false, why])
 				return false
 			if fmod(_interact_progress, 0.45) + delta >= 0.45:
 				game.sfx.play("hammer", global_position, -10.0 if is_bot else -4.0, 0.3)
@@ -762,17 +778,36 @@ func use_antidote() -> bool:
 
 ## A zombie's claw for [param amount] from plane direction [param dir]:
 ## body armour cuts the damage and the infection chance.
-func take_zombie_hit(amount: float, dir: Vector2) -> void:
+func take_zombie_hit(amount: float, dir: Vector2, by: String = "normal") -> void:
 	if is_dodging():
 		if not is_bot and _dodge_toast <= 0.0:
 			_dodge_toast = 1.0
 			game.personal(self, "dmg", [global_position + Vector3(0, 2.0, 0), 0.0, false, "회피!"])
 		return
 	var dmg := amount * loadout.stat("body", "damage_taken", 1.0)
+	_hurt_by(by)
 	var infected := stats.zombie_hit(dmg, game.rng.randf(), loadout.stat("body", "infect_mul", 1.0))
 	game.on_survivor_hit(self, dir)
 	if infected:
 		game.on_infected(self)
+
+
+## Remembers what hurt this survivor last (for [DeathReport]).
+func _hurt_by(by: String) -> void:
+	last_hurt_by = by
+	last_hurt_at = Time.get_ticks_msec() / 1000.0
+
+
+## What took this survivor down: the last thing that hurt it, or the slow
+## killers (infection, hunger) when nothing hit it in the last moment.
+func down_cause() -> String:
+	var recent := Time.get_ticks_msec() / 1000.0 - last_hurt_at < 0.6
+	if not recent or last_hurt_by == "":
+		if stats.infected:
+			return "infection"
+		if stats.hunger <= 0.0:
+			return "hunger"
+	return last_hurt_by if last_hurt_by != "" else "normal"
 
 
 ## Shows a speech bubble over the head for [param seconds] ("위험!", "도와줘!").
@@ -805,6 +840,7 @@ func is_rolling() -> bool:
 
 ## Fire (our own 화염병) for [param amount] (this frame's share).
 func take_fire(amount: float) -> void:
+	_hurt_by("fire")
 	stats.take_damage(amount * loadout.stat("body", "damage_taken", 1.0))
 	_fire_flash = 0.3
 	_gas_flash = 0.2
@@ -816,6 +852,7 @@ func take_fire(amount: float) -> void:
 func take_gas(amount: float) -> void:
 	if loadout.stat("body", "gas_immune", 0.0) > 0.0:
 		return
+	_hurt_by("gas")
 	stats.take_damage(amount)
 	_gas_flash = 0.2
 	game.on_gassed(self)

@@ -35,3 +35,12 @@ func test_balance_file_nights_are_valid() -> void:
 	for n in nights:
 		var p := WavePlan.build(n, b.f("cycle.night_seconds"), b.f("night_spawn_fraction"))
 		assert_int(p.count()).is_greater(0)
+
+
+func test_soften_scales_counts_and_keeps_at_least_one() -> void:
+	var c := WavePlan.soften({"normal": 30, "runner": 6, "brute": 0, "screamer": 1},
+		{"zombies": 0.75, "types": {"runner": 0.5}})
+	assert_int(int(c["normal"])).is_equal(23)
+	assert_int(int(c["runner"])).is_equal(2)
+	assert_int(int(c["brute"])).is_equal(0)
+	assert_int(int(c["screamer"])).is_equal(1)

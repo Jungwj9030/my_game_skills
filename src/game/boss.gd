@@ -277,7 +277,7 @@ func _do_slam() -> void:
 	var dmg := float(_b.get("slam_damage", 45.0)) * game.scaling.damage_mul
 	for s in game.survivors:
 		if not s.stats.is_downed and s.plane_pos().distance_to(slam_at) <= r:
-			s.take_zombie_hit(dmg, slam_at.direction_to(s.plane_pos()))
+			s.take_zombie_hit(dmg, slam_at.direction_to(s.plane_pos()), "boss")
 	var p := World.to3(slam_at, 0.2)
 	game.fx.scream_ring(p)
 	game.fx.splinters(p, 14)
@@ -298,7 +298,7 @@ func _charge(delta: float) -> void:
 	for s in game.survivors:
 		if not s.stats.is_downed and not _charge_hit.has(s) and s.plane_pos().distance_to(me) <= radius + 0.7:
 			_charge_hit.append(s)
-			s.take_zombie_hit(float(_b.get("charge_damage", 40.0)) * game.scaling.damage_mul, charge_dir)
+			s.take_zombie_hit(float(_b.get("charge_damage", 40.0)) * game.scaling.damage_mul, charge_dir, "boss")
 			game.shake_at(s.global_position, 0.35)
 	var blocked := get_slide_collision_count() > 0 and get_real_velocity().length() < 2.0
 	if _mode_t <= 0.0 or blocked:

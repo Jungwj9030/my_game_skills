@@ -481,7 +481,7 @@ func _physics_process(delta: float) -> void:
 						_attack_cd = attack_cooldown
 						_lunge = 0.25
 						_swipe_right = not _swipe_right
-						target.take_zombie_hit(damage * _phase_mul("damage"), me.direction_to(target.plane_pos()))
+						target.take_zombie_hit(damage * _phase_mul("damage"), me.direction_to(target.plane_pos()), type)
 				else:
 					dir = me.direction_to(_goal_point())
 				if type == "screamer" and _scream_cd <= 0.0 and dist <= sight:
