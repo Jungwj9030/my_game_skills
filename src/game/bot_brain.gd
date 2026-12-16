@@ -60,7 +60,7 @@ var _rescue := false
 var _rng: RandomNumberGenerator
 ## Shutter this bot is lifting, seconds it has waited alone, and shutters it
 ## gave up on (→ seconds before trying again).
-var _shutter: ShutterStore = null
+var _shutter: ShutterGate = null
 var _shutter_alone := 0.0
 var _shutter_skip: Dictionary = {}
 ## Seconds spent crouched boosting with nobody climbing.
@@ -93,6 +93,16 @@ func update(s: Survivor, delta: float) -> void:
 		_fight = null
 	if _boss_tactics(s):
 		return
+	if _fight and is_instance_valid(_fight) and not sees(s, _fight.global_position):
+		# Behind a wall: never shoot (or swing) at the wall. Walk round to it
+		# by the paths instead, or let it go if it is not worth chasing.
+		if _rescue or _may_leave_to_fight(g, s):
+			var wp := g.world.detour(s.plane_pos(), g.world.next_waypoint(s.plane_pos(), _fight.plane_pos()))
+			s.move_dir = s.plane_pos().direction_to(wp)
+			s.aim_dir = s.move_dir
+			s.want_sprint = _rescue
+			return
+		_fight = null
 	if _fight and is_instance_valid(_fight):
 		var to := _fight.plane_pos() - s.plane_pos()
 		var err := deg_to_rad(g.balance.f("bots.aim_error_degrees", 10.0) * s.profession.mul("aim_error"))
@@ -202,7 +212,7 @@ func _decide(s: Survivor) -> void:
 		if z.type == "stinker" and s.has_ammo("gun"):
 			engage = s.weapon_stat("range", "gun", 15.0) * 0.8
 		var leashed := order != "" and not TeamCall.may_engage(order, _anchor(g), z.plane_pos(), g.balance.f("bots.call_leash", 7.0))
-		if d <= engage and (not leashed or d <= 2.2):
+		if d <= engage and (not leashed or d <= 2.2) and (sees(s, z.global_position) or d <= 2.2):
 			_fight = z
 			return
 	# 3b. Infected with no antidote: go to the nurse (by day).
@@ -540,10 +550,30 @@ func _nearest_grabbed(s: Survivor) -> Survivor:
 	return best
 
 
+## True if nothing solid (a wall, a building, a shut gate) stands between
+## [param s] and [param at] at chest height: bots shoot only what they see.
+static func sees(s: Survivor, at: Vector3) -> bool:
+	var space := s.get_world_3d().direct_space_state
+	var from := s.global_position + Vector3(0, 1.1, 0)
+	var q := PhysicsRayQueryParameters3D.create(from, Vector3(at.x, 1.1, at.z), World.LAYER_WALL | World.LAYER_GATE)
+	return space.intersect_ray(q).is_empty()
+
+
+## The nearest zombie, preferring one this bot can see (a zombie behind a
+## wall wins only when none is in sight).
 func _nearest_zombie(s: Survivor) -> Zombie:
+	var seen := _nearest_zombie_where(s, true)
+	return seen if seen else _nearest_zombie_where(s, false)
+
+
+func _nearest_zombie_where(s: Survivor, visible_only: bool) -> Zombie:
 	var best: Zombie = null
 	var best_d := INF
 	for z in s.game.zombies:
+		if visible_only and s.plane_pos().distance_to(z.plane_pos()) > s.game.balance.f("bots.sight_check_range", 25.0):
+			continue
+		if visible_only and not sees(s, z.global_position):
+			continue
 		var d := s.plane_pos().distance_squared_to(z.plane_pos())
 		if d < best_d:
 			best_d = d
@@ -555,7 +585,7 @@ func _claim_spot(s: Survivor) -> LootSpot:
 	var best: LootSpot = null
 	var best_d := INF
 	for spot in s.game.all_loot_spots():
-		if not spot.has_loot() or (spot.claimed_by != null and spot.claimed_by != s):
+		if not spot.has_loot() or (spot.claimed_by != null and spot.claimed_by != s) or _behind_shutter(s, spot):
 			continue
 		var d := s.plane_pos().distance_to(spot.plane_pos())
 		if d < best_d:
@@ -717,28 +747,43 @@ func _nearest_box(s: Survivor) -> Shelter:
 	return best
 
 
-## Lifting a heavy shutter: join anyone already holding one within
-## "bots.shutter_help_radius"; by day start one within
-## "bots.shutter_start_radius" when a teammate is close enough to help.
-## Gives up after waiting alone a while.
+## Opening a locked building's steel shutter ([ShutterGate]):
+## - inside a sealed building (boosted over the wall): unlatch the nearest
+##   gate from the inside, alone and quietly;
+## - join anyone already lifting one from outside within
+##   "bots.shutter_help_radius";
+## - the team's night shelter is sealed: go lift its gate;
+## - by day start on one within "bots.shutter_start_radius" when a teammate
+##   is close enough to help. Gives up after waiting alone a while.
 func _lift_shutter(s: Survivor) -> bool:
 	var g := s.game
-	var target: ShutterStore = null
+	var me := s.plane_pos()
+	var target: ShutterGate = null
+	var inside := false
+	var here := g.world.shelter_at(me)
+	if here and g.coop.sealed(here):
+		target = g.coop.gate_of(here, me)
+		inside = target != null and target.is_inside(me)
 	var help_r := g.balance.f("bots.shutter_help_radius", 22.0)
-	for sh in g.coop.shutters:
-		if sh.locked and sh.holders() > 0 and sh != _shutter and sh.plane_pos().distance_to(s.plane_pos()) <= help_r:
-			target = sh
+	if target == null:
+		for gt in g.coop.gates:
+			if gt.locked and gt.holders() > 0 and gt != _shutter and gt.plane_pos().distance_to(me) <= help_r:
+				target = gt
 	if target == null and _shutter and _shutter.locked:
 		target = _shutter
+	if target == null:
+		var home := g.night_shelter_for(s)
+		if home and home != here and g.coop.sealed(home):
+			target = g.coop.gate_of(home, me)
 	var day := g.cycle.phase == DayNightCycle.Phase.DAY and not g.cycle.is_dusk()
 	if target == null and day:
 		var start_r := g.balance.f("bots.shutter_start_radius", 12.0)
-		for sh in g.coop.shutters:
-			if not sh.locked or _shutter_skip.has(sh) or sh.plane_pos().distance_to(s.plane_pos()) > start_r:
+		for gt in g.coop.gates:
+			if not gt.locked or _shutter_skip.has(gt) or gt.plane_pos().distance_to(me) > start_r:
 				continue
 			for o in g.survivors:
-				if o != s and not o.stats.is_downed and o.plane_pos().distance_to(sh.plane_pos()) <= start_r:
-					target = sh
+				if o != s and not o.stats.is_downed and o.plane_pos().distance_to(gt.plane_pos()) <= start_r:
+					target = gt
 					break
 			if target:
 				break
@@ -748,12 +793,15 @@ func _lift_shutter(s: Survivor) -> bool:
 	if target != _shutter:
 		_shutter = target
 		_shutter_alone = 0.0
-		if target.holders() == 0:
+		if not inside and target.holders() == 0:
 			s.say("셔터 같이 들자!", Color("8fb4ff"), 2.0)
+		elif inside:
+			s.say("안에서 걸쇠 풀게", Color("8fb4ff"), 2.0)
 	_release_spot()
-	_goal = target.plane_pos() + (s.plane_pos() - target.plane_pos()).normalized() * 0.6
-	_interact = s.plane_pos().distance_to(target.plane_pos()) <= g.balance.f("survivor.interact_range", 1.5) * 0.9
-	if _interact and target.holders() < target.need:
+	_quiet = inside
+	_goal = target.barricade.inner_point() if inside else target.barricade.outer_point()
+	_interact = me.distance_to(target.plane_pos()) <= g.balance.f("survivor.interact_range", 1.5) * 1.2
+	if not inside and _interact and target.holders() < target.need:
 		_shutter_alone += THINK_INTERVAL
 		if _shutter_alone > 9.0:
 			_shutter_skip[target] = 40.0
@@ -761,6 +809,12 @@ func _lift_shutter(s: Survivor) -> bool:
 			_interact = false
 			return false
 	return true
+
+
+## True when [param spot] sits in a sealed building [param s] is not inside.
+static func _behind_shutter(s: Survivor, spot: LootSpot) -> bool:
+	var sh := s.game.world.shelter_at(spot.plane_pos())
+	return sh != null and s.game.coop.sealed(sh) and s.game.world.shelter_at(s.plane_pos()) != sh
 
 
 func _team_size(g: Game) -> int:

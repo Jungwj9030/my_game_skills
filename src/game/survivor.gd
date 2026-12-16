@@ -201,7 +201,7 @@ func setup(p_game: Game, p_index: int, p_name: String, p_color: Color, p_is_bot:
 	stealth = StealthMeter.from_defs(game.balance.dict("stealth"))
 	radio = Radio.from_defs(game.balance.dict("radio"))
 	collision_layer = World.LAYER_SURVIVOR
-	collision_mask = World.LAYER_WALL
+	collision_mask = World.LAYER_WALL | World.LAYER_GATE
 	var shape := CollisionShape3D.new()
 	var cap := CapsuleShape3D.new()
 	cap.radius = RADIUS
@@ -384,7 +384,7 @@ func move_climb(k: float) -> bool:
 	global_position = World.to3(p)
 	if k >= 1.0:
 		climb_t = -1.0
-		collision_mask = World.LAYER_WALL
+		collision_mask = World.LAYER_WALL | World.LAYER_GATE
 		return true
 	return false
 
@@ -401,7 +401,11 @@ func interact_label() -> String:
 	var t := _find_interact_target()
 	match t.get("kind", ""):
 		"revive": return "E 길게: %s 살리기 · %s 업기" % [(t["node"] as Survivor).display_name, game.key_label("coop")]
-		"shutter": return "E 길게: 셔터 같이 들기 (%d/%d명)" % [(t["node"] as ShutterStore).holders(), (t["node"] as ShutterStore).need]
+		"shutter":
+			var gt := t["node"] as ShutterGate
+			if gt.is_inside(plane_pos()):
+				return "E 길게: 셔터 걸쇠 풀기 (안에서는 혼자, 조용히)"
+			return "E 길게: 셔터 같이 들기 (%d/%d명, 시끄럽다)" % [gt.holders(), gt.need]
 		"rescue": return "E 길게: 생존자 구하기"
 		"repair": return "E 길게: %s 판자 막기 (판자 %d개)" % [(t["node"] as Barricade).label, game.supplies.have(self, "planks")]
 		"treat": return "E 길게: %s 치료하기 (약 %d개)" % [(t["node"] as Survivor).display_name, game.supplies.have(self, "med")]
@@ -429,7 +433,7 @@ func interact_ratio() -> float:
 		return _net_ratio
 	match _interact_kind:
 		"revive": return (_interact_target as Survivor).stats.revive_progress / stats.revive_seconds
-		"shutter": return (_interact_target as ShutterStore).progress
+		"shutter": return (_interact_target as ShutterGate).progress
 		"rescue": return (_interact_target as Stranded).progress / (_interact_target as Stranded).hold_seconds
 		"repair": return _interact_progress / _repair_seconds()
 		"search": return _interact_progress / _search_seconds(_interact_target as LootSpot)
@@ -1009,9 +1013,9 @@ func _find_interact_target() -> Dictionary:
 			if b.state.can_repair() and b.rect.grow(_interact_range).has_point(me):
 				repair = b
 				break
-	for sh in game.coop.shutters:
-		if sh.locked and me.distance_squared_to(sh.plane_pos()) <= r2 * 1.2:
-			return {"kind": "shutter", "node": sh}
+	for gt in game.coop.gates:
+		if gt.locked and me.distance_squared_to(gt.plane_pos()) <= r2 * 1.4:
+			return {"kind": "shutter", "node": gt}
 	var search: LootSpot = null
 	for spot in game.all_loot_spots():
 		if spot.has_loot() and me.distance_squared_to(spot.plane_pos()) <= r2:
@@ -1048,8 +1052,8 @@ func _handle_interact(delta: float) -> bool:
 				game.toast("%s → %s 부활!" % [display_name, other.display_name])
 				_clear_interact()
 		"shutter":
-			var sh := _interact_target as ShutterStore
-			sh.hold(self)
+			var gt := _interact_target as ShutterGate
+			gt.hold(self)
 			if fmod(_interact_progress, 0.6) + delta >= 0.6:
 				game.sfx.play("hammer", global_position, -12.0 if is_bot else -6.0, 0.4)
 			_interact_progress += delta

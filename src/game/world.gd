@@ -14,6 +14,8 @@ const LAYER_WALL := 1
 const LAYER_SURVIVOR := 2
 const LAYER_ZOMBIE := 4
 const LAYER_BARRICADE := 8
+## Shut steel shutters of locked buildings ([ShutterGate]): block everyone.
+const LAYER_GATE := 16
 
 var size := Vector2(75, 50)
 var safehouse_rect := Rect2()
@@ -22,9 +24,10 @@ var wall_thickness := 0.5
 ## The safehouse's openings (day goals, traps and the HUD use these).
 var barricades: Array[Barricade] = []
 var loot_spots: Array[LootSpot] = []
-## Heavy shutters (셔터 창고): the last spot of each enterable building with
-## two or more spots, opened only by two people at once ([ShutterStore]).
-var shutters: Array[ShutterStore] = []
+## Steel shutters over the doorways of locked buildings (잠긴 건물,
+## [ShutterGate]). Which buildings are locked comes from the build rng
+## ("coop.locked_ratio"), so a friend's copy of the map matches.
+var gates: Array[ShutterGate] = []
 ## Every shelter; [member safehouse] is the first.
 var shelters: Array[Shelter] = []
 var safehouse: Shelter
@@ -382,18 +385,24 @@ func _build_shelter(d: Dictionary, is_safehouse: bool, balance: Balance, rng: Ra
 			_wall(_side_segment(r, sh.wall, side, cursor, length), height, wall_col, visuals)
 	if not is_safehouse:
 		var rr: Array = balance.get_value("loot.interior_searches", [3, 3])
-		var spots: Array = d.get("spots", [])
 		var coop := balance.dict("coop")
-		for sd in spots:
+		var locked: bool = rng.randf() < float(coop.get("locked_ratio", 0.0)) and not sh.barricades.is_empty()
+		if locked:
+			for b in sh.barricades:
+				var gate := ShutterGate.new()
+				gate.setup(b, sh, coop)
+				add_child(gate)
+				gates.append(gate)
+		for sd in d.get("spots", []):
 			var a: Array = sd.get("pos", [1, 1])
-			var shut: bool = spots.size() >= 2 and sd == spots.back() and int(coop.get("shutter_need", 0)) > 1
-			var spot: LootSpot = ShutterStore.new() if shut else LootSpot.new()
+			var spot := LootSpot.new()
 			var n := rng.randi_range(int(rr[0]), int(rr[1]))
-			spot.setup(str(sd.get("label", "?")) + (" 셔터" if shut else ""), sh.kind,
-				LootTable.new(balance.dict("loot.tables." + sh.kind), rng), n, balance.i("loot.rolls_per_search", 2))
-			if shut:
-				(spot as ShutterStore).setup_shutter(coop)
-				shutters.append(spot)
+			var rolls := balance.i("loot.rolls_per_search", 2)
+			if locked:
+				# Nobody has been in since the outbreak: more, and more per search.
+				n += int(coop.get("locked_extra_searches", 2))
+				rolls += int(coop.get("locked_extra_rolls", 1))
+			spot.setup(str(sd.get("label", "?")), sh.kind, LootTable.new(balance.dict("loot.tables." + sh.kind), rng), n, rolls)
 			add_child(spot)
 			spot.position = to3(r.position + Vector2(float(a[0]), float(a[1])))
 			loot_spots.append(spot)

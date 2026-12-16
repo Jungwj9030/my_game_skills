@@ -96,9 +96,39 @@ func test_map_has_safehouse_and_four_enterable_buildings() -> void:
 
 func test_interior_searches_are_random_within_range() -> void:
 	var w := _world()
+	var extra := int(Balance.load_file().get_value("coop.locked_extra_searches", 2))
 	for sh in w.shelters:
+		var hi := 3 + (extra if _locked(w, sh) else 0)
 		for spot in sh.loot_spots:
-			assert_int(spot.searches_left).is_between(1, 3)
+			assert_int(spot.searches_left).is_between(1, hi)
+
+
+func test_locked_buildings_have_a_shutter_on_every_doorway() -> void:
+	var w := _world()
+	for sh in w.shelters:
+		if not _locked(w, sh):
+			continue
+		assert_bool(sh == w.safehouse).is_false()
+		var n := 0
+		for gt in w.gates:
+			if gt.shelter == sh:
+				n += 1
+				assert_bool(gt.locked).is_true()
+		assert_int(n).is_equal(sh.barricades.size())
+
+
+func test_shutter_knows_inside_from_outside() -> void:
+	var w := _world()
+	for gt in w.gates:
+		assert_bool(gt.is_inside(gt.barricade.inner_point())).is_true()
+		assert_bool(gt.is_inside(gt.barricade.outer_point())).is_false()
+
+
+func _locked(w: World, sh: Shelter) -> bool:
+	for gt in w.gates:
+		if gt.shelter == sh:
+			return true
+	return false
 
 
 func test_shelters_do_not_overlap_buildings_or_each_other() -> void:
