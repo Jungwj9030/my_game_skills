@@ -6,7 +6,7 @@ extends RefCounted
 ##
 ## WASD move · Shift run · Ctrl walk quietly · Space dodge roll · mouse aim · left click attack · hold E interact ·
 ## 1/2 weapon · F eat · H med · R antidote · Q ping · Z (hold) call wheel ·
-## L flashlight · Tab/C next and X previous
+## L flashlight · Tab (or I) bag, box and trades ([InventoryView]) · C next and X previous
 ## workbench recipe · T throw a 폭죽 미끼 · V throw a 화염병 (at the mouse).
 
 
@@ -31,8 +31,13 @@ func update(s: Survivor, _delta: float) -> void:
 	var mouse := s.game.mouse_plane_point()
 	if mouse.distance_to(s.plane_pos()) > 0.15:
 		s.aim_dir = s.plane_pos().direction_to(mouse)
-	s.want_attack = Input.is_action_pressed("attack")
-	s.want_interact = Input.is_action_pressed("interact")
+	var g0 := s.game
+	if Input.is_action_just_pressed("inventory") and not g0.ended:
+		g0.inventory_open = not g0.inventory_open
+		g0.sfx.play_ui("click")
+	# With the bag open the mouse works the screen: no swinging, no searching.
+	s.want_attack = Input.is_action_pressed("attack") and not g0.inventory_open
+	s.want_interact = Input.is_action_pressed("interact") and not g0.inventory_open
 	s.want_sprint = Input.is_action_pressed("sprint")
 	s.want_walk = Input.is_action_pressed("walk")
 	var g := s.game

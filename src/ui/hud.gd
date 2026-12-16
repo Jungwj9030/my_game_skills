@@ -31,6 +31,7 @@ var codex_char := 0
 var _name_edit: LineEdit
 var _name_ok: Button
 var _name_dice: Button
+var _inv: InventoryView
 
 
 func _ready() -> void:
@@ -151,6 +152,12 @@ func show_results(_won: bool) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if game and game.inventory_open and not game.in_menu() and not _paused:
+		if _inv == null:
+			_inv = InventoryView.new(game)
+		if _inv.input(event):
+			get_viewport().set_input_as_handled()
+		return
 	if game == null or not game.in_menu() or game.in_lobby:
 		return
 	if game.naming_character:
@@ -238,6 +245,7 @@ func _process(delta: float) -> void:
 	_messages = _messages.filter(func(m: Dictionary) -> bool: return float(m["t"]) > 0.0)
 	# The crosshair replaces the OS cursor while playing.
 	var aiming := game != null and not game.in_menu() and not _paused and not _results and not game.settings_open \
+			and not game.inventory_open \
 			and DisplayServer.get_name() != "headless"
 	var want := Input.MOUSE_MODE_HIDDEN if aiming else Input.MOUSE_MODE_VISIBLE
 	if Input.mouse_mode != want:
@@ -437,7 +445,14 @@ func _draw_hud() -> void:
 		_draw_marker(vs, game.heal_by.plane_pos(), "%s: %s" % [game.heal_by.display_name, hk["text"]], Color(str(hk["color"])))
 	_draw_stealth(vs)
 	_draw_ping_wheel()
-	_draw_crosshair()
+	if game.inventory_open and not game.in_menu() and not game.ended:
+		if _inv == null:
+			_inv = InventoryView.new(game)
+		_inv.draw(self, vs)
+	elif not game.in_menu():
+		InventoryView.draw_offer(self, game, vs)
+	if not game.inventory_open:
+		_draw_crosshair()
 	if _paused:
 		_draw_pause(vs)
 	if _results:
@@ -531,18 +546,35 @@ func _draw_team() -> float:
 
 
 func _draw_bottom_bar(vs: Vector2) -> void:
+	# My bag; inside a building the shared box's count shows beside it (+N),
+	# since it can be used there too.
 	var st := game.stash
+	var me := game.player
+	var inside := game.supplies.reaches_storage(me)
 	var step := 60.0
 	var r := Rect2(10, vs.y - 92, 30 + step * TeamStash.ITEMS.size(), 82)
 	_panel(r)
+	var bag_line := "가방 %.0f/%.0f" % [me.bag.weight(), me.bag.capacity]
+	var tail := " · 초록 +N = 보관함 (건물 안이라 같이 쓴다)" if inside else " · 밖: 내 가방 것만 쓴다"
+	var bx := r.end.x + 10
+	_panel(Rect2(bx - 4, r.position.y, 300, 46))
+	_text(Vector2(bx + 6, r.position.y + 18), bag_line + " · %s 가방 창" % game.key_label("inventory"), 13,
+		Color("8fe0c0") if inside else Color(1, 1, 1, 0.85))
+	_bar(Rect2(Vector2(bx + 6, r.position.y + 24), Vector2(280, 4)), me.bag.ratio(),
+		Color("ff7a6a") if me.bag.ratio() > 0.9 else Color("8fe0c0"))
+	_text(Vector2(bx + 6, r.position.y + 41), tail.trim_prefix(" · "), 11, Color(1, 1, 1, 0.6), 290)
 	var x := r.position.x + 22
 	for item: String in TeamStash.ITEMS:
-		var n := st.count(item)
-		var faded := n == 0 and item in ["bolts", "parts", "fuel", "molotov", "decoy", "adrenaline", "antidote"]
+		var n := me.bag.count(item)
+		var extra := st.count(item) if inside else 0
+		var faded := n + extra == 0 and item in ["bolts", "parts", "fuel", "molotov", "decoy", "adrenaline", "antidote"]
 		_icon(item, Vector2(x, r.position.y + 22), 18)
-		var low: bool = (item == "ammo" and n <= 3) or (item == "food" and n == 0) or (item == "planks" and n == 0)
+		var low: bool = (item == "ammo" and n + extra <= 3) or (item == "food" and n + extra == 0) or (item == "planks" and n + extra == 0)
 		_text(Vector2(x + 14, r.position.y + 29), str(n), 18,
 			Color("ff7a6a") if low else (Color(1, 1, 1, 0.45) if faded else Color.WHITE))
+		if extra > 0:
+			var nw := game.font.get_string_size(str(n), HORIZONTAL_ALIGNMENT_LEFT, -1, 18).x
+			_text(Vector2(x + 16 + nw, r.position.y + 29), "+%d" % extra, 12, Color("8fe0c0"))
 		_text(Vector2(x - 12, r.position.y + 46), Game.ITEM_NAMES.get(item, item), 10, Color(1, 1, 1, 0.5), step - 2)
 		x += step
 	# Weapon slots.
@@ -560,7 +592,7 @@ func _draw_bottom_bar(vs: Vector2) -> void:
 		var label: String = "%s %s" % [sl[1], lo.graded_name(sl[0])]
 		var ammo := lo.ammo_of(sl[0])
 		if ammo != "":
-			label += " (%d)" % game.stash.count(ammo)
+			label += " (%d)" % game.supplies.have(p, ammo)
 		var gcol := Color(lo.grade_color(lo.grade_of(sl[0])))
 		_text(sr.position + Vector2(8, 16), label, 13, gcol if active else Color(gcol, 0.6), 168)
 		var dur := lo.durability_ratio(sl[0])
@@ -889,7 +921,7 @@ func _draw_team_select(vs: Vector2) -> void:
 
 func _draw_workbench(vs: Vector2) -> void:
 	var p := game.player
-	if game.in_menu() or p.stats.is_downed or game.ended or p.plane_pos().distance_to(game.world.workbench_pos) > 3.2:
+	if game.in_menu() or p.stats.is_downed or game.ended or game.inventory_open or game.supplies.near_bench(p, 3.2) == null:
 		return
 	var book := game.recipes
 	var w := 380.0
@@ -1020,9 +1052,9 @@ func now_facts() -> Dictionary:
 					goal += " (%d/%d)" % [int(g["progress"]), count]
 				break
 	return {"me_downed": p.stats.is_downed, "mate_downed": mate, "infected": p.stats.infected,
-		"antidote": game.stash.count("antidote"), "starving": p.stats.hunger < p.stats.max_hunger * 0.2,
-		"food": game.stash.count("food"), "phase": phase, "in_shelter": here != null and here == sh,
-		"shelter": sh.name, "bare": bare, "planks": game.stash.count("planks"), "weakest": weakest,
+		"antidote": game.supplies.have(p, "antidote"), "starving": p.stats.hunger < p.stats.max_hunger * 0.2,
+		"food": game.supplies.have(p, "food"), "phase": phase, "in_shelter": here != null and here == sh,
+		"shelter": sh.name, "bare": bare, "planks": game.supplies.have(p, "planks"), "weakest": weakest,
 		"goal": goal, "_shelter": sh}
 
 

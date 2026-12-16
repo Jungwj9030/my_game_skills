@@ -21,6 +21,10 @@ var loot_spots: Array[LootSpot] = []
 ## Outfit theme for the zombies that lurk inside (see [Zombie]).
 var zombie_outfit := ""
 var is_safehouse := false
+## Plane spot of this building's storage box (보관함) and workbench (작업대);
+## Vector2.INF when it has none. Placed by [World] in a quiet corner.
+var box_pos := Vector2.INF
+var bench_pos := Vector2.INF
 
 
 ## True when plane point [param p] is inside the walls.

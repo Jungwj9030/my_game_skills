@@ -21,6 +21,9 @@ var index := 0
 var game: Game
 var stats: SurvivorStats
 var loadout: Loadout
+## Own backpack (개인 가방): what this survivor picked up. Only what is put
+## in a storage box is shared (see [Supplies]).
+var bag: Bag
 ## Job before the outbreak; changes how well this survivor does each task.
 var profession: Profession
 var controller: RefCounted
@@ -169,6 +172,7 @@ func setup(p_game: Game, p_index: int, p_name: String, p_color: Color, p_is_bot:
 	gear.erase("_note")
 	loadout = Loadout.new(gear)
 	loadout.configure_grades(game.balance.dict("weapon_grades"))
+	bag = Bag.from_balance(game.balance)
 	profession = Profession.from_defs({}, "")
 	_base_speed = game.balance.f("survivor.move_speed", 5.0)
 	_speed = _base_speed
@@ -295,6 +299,7 @@ func set_flashlight_shadow(on: bool) -> void:
 func set_profession_data(id: String, data: Dictionary) -> void:
 	profession = Profession.from_defs({id: data}, id)
 	_speed = _base_speed * profession.mul("move_speed")
+	bag.capacity = game.balance.f("bag.capacity", 20.0) * profession.mul("bag_capacity")
 	stats.max_hp = game.balance.f("survivor.max_hp", 100.0) + profession.bonus("bonus_max_hp")
 	stats.hp = stats.max_hp
 	stamina = Stamina.from_defs(_mv, profession.bonus("bonus_stamina"), profession.mul("stamina_regen"),
@@ -344,11 +349,13 @@ func interact_label() -> String:
 	match t.get("kind", ""):
 		"revive": return "E 길게: %s 살리기" % (t["node"] as Survivor).display_name
 		"rescue": return "E 길게: 생존자 구하기"
-		"repair": return "E 길게: %s 판자 막기 (판자 %d개)" % [(t["node"] as Barricade).label, game.stash.count("planks")]
-		"treat": return "E 길게: %s 치료하기 (약 %d개)" % [(t["node"] as Survivor).display_name, game.stash.count("med")]
+		"repair": return "E 길게: %s 판자 막기 (판자 %d개)" % [(t["node"] as Barricade).label, game.supplies.have(self, "planks")]
+		"treat": return "E 길게: %s 치료하기 (약 %d개)" % [(t["node"] as Survivor).display_name, game.supplies.have(self, "med")]
 		"search":
 			var spot := t["node"] as LootSpot
 			if spot is BodyLoot:
+				if (spot as BodyLoot).pile or spot.label == "떨어진 짐":
+					return "E 길게: 떨어진 짐 줍기"
 				return "E 길게: %s 몸 뒤지기" % spot.label
 			if spot is SupplyCrate:
 				return "E 길게: %s 열기" % spot.label
@@ -357,8 +364,8 @@ func interact_label() -> String:
 			var why := game.craft_blocker(self, craft_choice)
 			var rname := game.recipes.display_name(craft_choice)
 			if why != "":
-				return "작업대: %s — %s · Tab 다른 것" % [rname, why]
-			return "E 길게: %s 만들기 · Tab 다른 것" % rname
+				return "작업대: %s — %s · %s 다른 것" % [rname, why, game.key_label("craft_next")]
+			return "E 길게: %s 만들기 · %s 다른 것" % [rname, game.key_label("craft_next")]
 	return ""
 
 
@@ -868,7 +875,7 @@ func _find_interact_target() -> Dictionary:
 		if s != self and s.stats.is_downed and me.distance_squared_to(s.plane_pos()) <= r2 * 1.3:
 			return {"kind": "revive", "node": s}
 	for s in game.survivors:
-		if s != self and game.wants_heal(s) and game.stash.count("med") > 0 \
+		if s != self and game.wants_heal(s) and game.supplies.have(self, "med") > 0 \
 				and me.distance_squared_to(s.plane_pos()) <= r2 * 1.3:
 			return {"kind": "treat", "node": s}
 	var st := game.stranded
@@ -877,7 +884,7 @@ func _find_interact_target() -> Dictionary:
 	# Boarding and searching can both be in reach inside a building: the
 	# closer one wins.
 	var repair: Barricade = null
-	if game.stash.count("planks") > 0:
+	if game.supplies.have(self, "planks") > 0:
 		for b in game.world.all_barricades():
 			if b.state.can_repair() and b.rect.grow(_interact_range).has_point(me):
 				repair = b
@@ -895,7 +902,7 @@ func _find_interact_target() -> Dictionary:
 		return {"kind": "repair", "node": repair}
 	if search:
 		return {"kind": "search", "node": search}
-	if craft_choice != "" and me.distance_to(game.world.workbench_pos) <= _interact_range + 0.4:
+	if craft_choice != "" and game.supplies.near_bench(self, _interact_range + 0.4) != null:
 		return {"kind": "craft", "node": game.world}
 	return {}
 
@@ -929,7 +936,7 @@ func _handle_interact(delta: float) -> bool:
 			if _interact_progress >= _repair_seconds():
 				_interact_progress = 0.0
 				var b := _interact_target as Barricade
-				if b.state.can_repair() and game.stash.take("planks"):
+				if b.state.can_repair() and game.supplies.use(self, "planks"):
 					b.state.add_plank(profession.mul("plank_strength"))
 					game.sfx.play("hammer", World.to3(b.center(), 1.0), 2.0, 0.1)
 					game.fx.splinters(World.to3(b.center(), 0.8), 5)
@@ -981,11 +988,11 @@ func _clear_interact() -> void:
 	_interact_progress = 0.0
 
 
-## Eats one food from the stash. Returns true if eaten.
+## Eats one food (storage first inside a building, else the bag). Returns true if eaten.
 func eat() -> bool:
 	if stats.is_downed or stats.hunger >= stats.max_hunger - 5.0:
 		return false
-	if game.stash.take("food"):
+	if game.supplies.use(self, "food"):
 		stats.eat(game.balance.f("survivor.food_hunger", 45.0))
 		return true
 	return false
@@ -1009,7 +1016,7 @@ func cures_with_med() -> bool:
 	return profession.bonus("med_cures_infection") > 0.0
 
 
-## Uses one med from the stash. A nurse's med heals more, also heals
+## Uses one med (see [method Supplies.use]). A nurse's med heals more, also heals
 ## teammates nearby, and cures infection in everyone it reaches.
 ## Returns true if used.
 func use_med() -> bool:
@@ -1019,7 +1026,7 @@ func use_med() -> bool:
 	var self_cure := stats.infected and cures_with_med()
 	if stats.hp >= stats.max_hp - 5.0 and others.is_empty() and not self_cure:
 		return false
-	if game.stash.take("med"):
+	if game.supplies.use(self, "med"):
 		var amount := game.balance.f("survivor.med_heal", 50.0) * profession.mul("med_heal")
 		stats.heal(amount)
 		var cured: Array[String] = []
@@ -1039,14 +1046,14 @@ func use_med() -> bool:
 	return false
 
 
-## Treats teammate [param o] with one med from the stash (치료해줘): heals
+## Treats teammate [param o] with one med of mine (치료해줘): heals
 ## them like a med of mine would (a nurse's also cures infection).
 ## Returns true if a med was used.
 func treat(o: Survivor) -> bool:
 	if stats.is_downed or o == null or o.stats.is_downed:
 		return false
 	var needs := o.stats.hp < o.stats.max_hp - 5.0 or (o.stats.infected and cures_with_med())
-	if not needs or not game.stash.take("med"):
+	if not needs or not game.supplies.use(self, "med"):
 		return false
 	o.stats.heal(game.balance.f("survivor.med_heal", 50.0) * profession.mul("med_heal"))
 	if cures_with_med() and o.stats.cure():
@@ -1057,11 +1064,11 @@ func treat(o: Survivor) -> bool:
 	return true
 
 
-## Takes one antidote (해독제) from the stash if infected. Returns true if used.
+## Takes one antidote (해독제) (see [method Supplies.use]) if infected. Returns true if used.
 func use_antidote() -> bool:
 	if stats.is_downed or not stats.infected:
 		return false
-	if game.stash.take("antidote"):
+	if game.supplies.use(self, "antidote"):
 		stats.cure()
 		game.fx.heal_glow(global_position)
 		game.sfx.play("revive", global_position, -4.0)
@@ -1194,10 +1201,10 @@ func _damage_mul() -> float:
 
 
 ## True when the weapon in [param slot] can be used at full strength: it needs
-## no ammo, or the stash has (or this survivor has credit for) its ammo.
+## no ammo, or this survivor can reach (or this survivor has credit for) its ammo.
 func has_ammo(slot: String) -> bool:
 	var item := loadout.ammo_of(slot)
-	return item == "" or game.stash.count(item) > 0 or float(_ammo_credit.get(item, 0.0)) > 0.0
+	return item == "" or game.supplies.have(self, item) > 0 or float(_ammo_credit.get(item, 0.0)) > 0.0
 
 
 ## Uses one shot of the weapon in [param slot]'s ammo. Weapons with
@@ -1209,7 +1216,7 @@ func _use_ammo(slot: String) -> bool:
 	var per := maxi(int(loadout.stat(slot, "uses_per_ammo", 1.0)), 1)
 	var credit := float(_ammo_credit.get(item, 0.0))
 	if credit <= 0.0:
-		if not game.stash.take(item):
+		if not game.supplies.use(self, item):
 			return false
 		credit += 1.0
 	_ammo_credit[item] = credit - 1.0 / per
@@ -1410,7 +1417,8 @@ func net_state() -> Array:
 ## Host: slow-changing state (gear, records) sent a few times a second.
 func net_slow() -> Array:
 	return [loadout.melee, loadout.gun, loadout.body, loadout.grades.duplicate(), loadout.wear.duplicate(),
-		stats.max_hp, stats.kills, stats.revives_given, stats.rescues, stats.items_crafted, stats.items_found, craft_choice]
+		stats.max_hp, stats.kills, stats.revives_given, stats.rescues, stats.items_crafted, stats.items_found, craft_choice,
+		bag.contents(), bag.capacity, stats.items_given]
 
 
 ## Friend: takes [method net_state]. My own survivor keeps its predicted
@@ -1480,6 +1488,12 @@ func net_apply_slow(d: Array) -> void:
 	stats.items_found = int(d[10])
 	if self != game.player:
 		craft_choice = str(d[11])
+	if d.size() > 14:
+		var have: Dictionary = d[12]
+		for item in bag.counts:
+			bag.counts[item] = int(have.get(item, 0))
+		bag.capacity = float(d[13])
+		stats.items_given = int(d[14])
 
 
 ## Friend: shows a one-off action at once, before the host confirms it

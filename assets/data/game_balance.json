@@ -321,6 +321,49 @@
     "decoy": 0,
     "adrenaline": 0
   },
+  "bag": {
+    "capacity": 20.0,
+    "weights": {
+      "food": 1.0,
+      "med": 0.5,
+      "antidote": 0.5,
+      "planks": 3.0,
+      "ammo": 0.1,
+      "bolts": 0.15,
+      "scrap": 1.5,
+      "cloth": 0.5,
+      "parts": 1.0,
+      "fuel": 2.0,
+      "molotov": 1.0,
+      "decoy": 0.5,
+      "adrenaline": 0.5
+    },
+    "kit": {
+      "med": 2,
+      "food": 2,
+      "antidote": 1
+    },
+    "kit_ammo": {
+      "ammo": 16,
+      "bolts": 10,
+      "fuel": 2
+    },
+    "start_bag": {
+      "food": 1,
+      "med": 1
+    },
+    "box_range": 2.4,
+    "hand_range": 2.6,
+    "throw_range": 12.0,
+    "trade_range": 18.0,
+    "trade_seconds": 20.0,
+    "throw_flight": 0.55,
+    "bot_deposit_ratio": 0.55,
+    "bot_gift_cooldown": 6.0,
+    "bot_ask_cooldown": 45.0,
+    "bot_ask_range": 14.0,
+    "_note": "capacity = 가방 무게 한도, weights = 한 개 무게. 건물 안에서는 보관함 물건도 바로 쓰고, 밖에서는 내 가방 것만 쓴다. kit = 봇이 나갈 때 챙기는 개인 꾸러미(총이 쓰는 탄은 kit_ammo). box_range = 보관함에 넣고 빼는 거리, hand_range = 건네기, throw_range = 던져 주기, trade_range = 거래 제안 거리, trade_seconds = 제안이 사라지는 시간. bot_deposit_ratio = 봇이 가방이 이만큼 차면 보관함으로 돌아감. bot_ask_cooldown = 봇이 사람에게 물건을 부탁하는 간격."
+  },
   "barricade": {
     "hp_per_plank": 60.0,
     "max_planks": 4
@@ -857,12 +900,13 @@
     },
     "courier": {
       "name": "배달기사",
-      "summary": "이동 1.2배, 뒤지기 1.6배 빠름, 뒤질 때 25% 확률로 물건 하나 더, 기력 회복 1.3배·구르기 기력 덜 씀",
+      "summary": "이동 1.2배, 뒤지기 1.6배 빠름, 뒤질 때 25% 확률로 물건 하나 더, 기력 회복 1.3배·구르기 기력 덜 씀, 가방 1.4배",
       "move_speed": 1.2,
       "search_speed": 1.6,
       "extra_loot_chance": 0.25,
       "stamina_regen": 1.3,
-      "roll_cost": 0.8
+      "roll_cost": 0.8,
+      "bag_capacity": 1.4
     },
     "carpenter": {
       "name": "목수",
