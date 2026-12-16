@@ -109,7 +109,8 @@ var ended := false
 var won := false
 var ping_pos := Vector2.ZERO
 var ping_time_left := 0.0
-## Kind of the last ping: "here", "ammo", "danger" or "help" (see [constant PINGS]).
+## The team call bots follow now (see [TeamCall]): "here", "ammo", "danger",
+## "help", "hold" or "follow" while [member ping_time_left] runs.
 var ping_kind := "here"
 ## Who sent the last ping ("help" follows them).
 var ping_by: Survivor = null
@@ -119,14 +120,14 @@ var ping_wheel_center := Vector2.ZERO
 var ping_wheel_world := Vector2.ZERO
 var ping_wheel_choice := ""
 var _ping_mat: StandardMaterial3D
-## Pings: what each says and its colour. The wheel puts them up/right/down/left.
-const PINGS := {
-	"ammo": {"text": "여기 탄약!", "color": "ffd24a", "reply": "챙길게!"},
-	"danger": {"text": "위험!", "color": "ff4a3a", "reply": "조심해!"},
-	"help": {"text": "도와줘!", "color": "7dff8a", "reply": "간다!"},
-	"here": {"text": "여기로 모여!", "color": "5fd0ff", "reply": "알았어!"},
-}
-const WHEEL_ORDER := ["ammo", "danger", "help", "here"]
+## Open heal call (치료해줘): who asked, for how long, and the bot bringing
+## a med (null when only people can answer).
+var heal_by: Survivor = null
+var heal_time_left := 0.0
+var heal_healer: Survivor = null
+## Searchable zombie bodies (좀비 소지품) lying around now.
+var bodies: Array[BodyLoot] = []
+var _body_seq := 0
 var player: Survivor
 var fx: Fx
 var sfx: Sfx
@@ -332,6 +333,7 @@ func _ready() -> void:
 	cycle.run_won.connect(func() -> void: _end(true))
 	cycle.dusk_started.connect(func(_n: int) -> void: _turn_stranded())
 	cycle.dusk_started.connect(func(_n: int) -> void: show_tip("dusk"))
+	cycle.dusk_started.connect(func(_n: int) -> void: show_tip("calls"))
 	if net:
 		sync = NetSync.new()
 		add_child(sync)
@@ -768,6 +770,9 @@ func all_loot_spots() -> Array[LootSpot]:
 		out.append(crate)
 	if event_crate and is_instance_valid(event_crate):
 		out.append(event_crate)
+	for b in bodies:
+		if is_instance_valid(b) and b.has_loot():
+			out.append(b)
 	return out
 
 
@@ -801,7 +806,7 @@ func _process(delta: float) -> void:
 	sfx.set_loop_volume("generator", _generator_volume(), delta)
 	_mix_music(night, delta)
 	if ping_time_left > 0.0:
-		if ping_kind == "help" and ping_by and is_instance_valid(ping_by):
+		if ping_kind in TeamCall.WITH_CALLER and ping_by and is_instance_valid(ping_by):
 			ping_pos = ping_by.plane_pos()
 		_ping_marker.visible = true
 		_ping_marker.position = World.to3(ping_pos, 1.5)
@@ -873,6 +878,7 @@ func run_summary() -> String:
 
 
 func _physics_process(delta: float) -> void:
+	_prune_bodies()
 	if net_puppet:
 		_update_lighting()
 		_tick_guide(delta)
@@ -889,6 +895,7 @@ func _physics_process(delta: float) -> void:
 		throw_item(player, "decoy", b.outer_point() + b.normal * 9.0)
 		throw_item(player, "molotov", b.outer_point() + b.normal * 3.0)
 	ping_time_left = maxf(ping_time_left - delta, 0.0)
+	_tick_heal_call(delta)
 	_gas_toast = maxf(_gas_toast - delta, 0.0)
 	if cycle.phase == DayNightCycle.Phase.NIGHT and _wave:
 		_night_elapsed += delta
@@ -1077,7 +1084,7 @@ func _update_lighting() -> void:
 		_night_windows_on = lights_on
 		world.set_night_lights(lights_on)
 	for s in survivors:
-		s.set_flashlight(lights_on and not s.stats.is_downed)
+		s.set_flashlight(lights_on and s.flashlight_on and not s.stats.is_downed)
 	# At night the edges close in, more so while something hunts nearby.
 	var threat := _night_threat() if k > 0.5 else 0.0
 	look.threat = lerpf(look.threat, threat, 0.05)
@@ -1246,6 +1253,12 @@ func on_searched(s: Survivor, spot: LootSpot) -> void:
 	if not s.is_bot:
 		var got := "빈손" if found.is_empty() else "+" + Game.items_text(found).replace(", ", "  +")
 		personal(s, "dmg", [s.global_position + Vector3(0, 2.3, 0), 0.0, false, got])
+	if spot is BodyLoot:
+		var gear := (spot as BodyLoot).gear
+		toast("%s: %s 몸에서 %s" % [s.display_name, spot.label, Game.items_text(found)])
+		if gear != "":
+			_offer_weapon(s, gear, "body")
+		return
 	if spot is SupplyCrate:
 		goals.on_supply_opened()
 		sfx.play_ui("revive")
@@ -1620,17 +1633,40 @@ func _on_zombie_died(z: Zombie) -> void:
 	if z == boss:
 		_on_boss_died()
 		return
-	var drop := balance.dict("zombie_drops." + z.outfit)
-	if drop.is_empty() or rng.randf() >= float(drop.get("chance", 0.0)):
+	_drop_body(z)
+
+
+## Leaves [param z]'s belongings on its body to be searched (좀비 소지품,
+## see [ZombieLoot]); nothing when it carried nothing.
+func _drop_body(z: Zombie) -> void:
+	var defs := balance.dict("zombie_loot")
+	var loot := ZombieLoot.roll(defs, z.outfit, rng)
+	if not ZombieLoot.has_any(loot):
 		return
-	var items: Dictionary = drop.get("items", {})
-	var parts: Array[String] = []
-	for item in items:
-		stash.add(item, int(items[item]))
-		for k in int(items[item]):
-			parts.append(item)
-	sfx.play("pickup", z.global_position, -6.0)
-	toast("좀비 몸에서 %s" % Game.items_text(parts))
+	_body_seq += 1
+	var b := BodyLoot.new()
+	b.setup_body(_body_seq, "%s 좀비" % ZombieLoot.person(defs, z.outfit), loot, float(defs.get("lifetime", 70.0)))
+	b.position = Vector3(z.global_position.x, 0.0, z.global_position.z)
+	add_child(b)
+	bodies.append(b)
+	if z.last_hit_by == player:
+		show_tip("body")
+	var most := int(defs.get("max_bodies", 14))
+	while bodies.size() > most:
+		var old: BodyLoot = bodies.pop_front()
+		if is_instance_valid(old):
+			old.queue_free()
+
+
+## Drops bodies that were searched or rotted away (host and friends).
+func _prune_bodies() -> void:
+	for k in range(bodies.size() - 1, -1, -1):
+		var b := bodies[k]
+		if not is_instance_valid(b):
+			bodies.remove_at(k)
+		elif b.gone():
+			bodies.remove_at(k)
+			b.queue_free()
 
 
 func _on_survivor_down(s: Survivor) -> void:
@@ -1817,10 +1853,21 @@ func tick_stealth(s: Survivor, delta: float) -> void:
 		return
 	if s == player:
 		_night_out += delta
+	var lit := 0
+	var beam := balance.f("stealth.beam_range", 7.0)
+	var cos_half := cos(deg_to_rad(balance.f("stealth.beam_degrees", 24.0)))
+	var aim := s.aim_dir.normalized()
 	for z in zombies:
 		if absf(z.global_position.x - s.global_position.x) <= r + z.radius and me.distance_to(z.plane_pos()) <= r + z.radius:
 			contacts += 1
-	if s.stealth.tick(delta, s.motion, contacts, weather.mul("fill_mul")):
+		elif s.flashlight_on and absf(z.global_position.x - s.global_position.x) <= beam:
+			var to := z.plane_pos() - me
+			if to.length() <= beam and to.normalized().dot(aim) >= cos_half:
+				lit += 1
+	var motion := s.motion
+	if motion == "still" and s.is_searching():
+		motion = "walk"
+	if s.stealth.tick(delta, motion, contacts, weather.mul("fill_mul"), s.flashlight_on, lit):
 		_on_spotted(s)
 	if s.stealth.spotted:
 		_reveal_cd[s] = float(_reveal_cd.get(s, 0.0)) - delta
@@ -1861,22 +1908,19 @@ func _reveal(s: Survivor) -> void:
 			z.alert(s)
 
 
-## Wheel option for a mouse offset [param off] from the wheel centre
-## (up 탄약, right 위험, down 도와줘, left 모여), or "" inside the dead zone.
-static func wheel_choice(off: Vector2) -> String:
-	if off.length() < 24.0:
-		return ""
-	var a := fposmod(off.angle() + PI / 2.0 + PI / 4.0, TAU)
-	return WHEEL_ORDER[int(a / (PI / 2.0)) % 4]
+## Text, colour, reply and seconds of team call [param kind] ([TeamCall]).
+func call_info(kind: String) -> Dictionary:
+	return TeamCall.info(balance.dict("calls"), kind)
 
 
-## What a quick ping at [param pos] means: 위험 near a zombie, 여기 탄약 near
-## supplies (a loot spot with loot, a supply crate), else 여기로 모여.
+## What a quick ping at [param pos] means: 위험! near a zombie, 여기 물자
+## 있어! near supplies (a loot spot with loot, a body, a supply crate), else
+## 저쪽으로 가자!
 func auto_ping_kind(pos: Vector2) -> String:
 	for z in zombies:
 		if z.plane_pos().distance_to(pos) <= 2.5:
 			return "danger"
-	for spot in world.loot_spots:
+	for spot in all_loot_spots():
 		if spot.has_loot() and spot.plane_pos().distance_to(pos) <= 2.0:
 			return "ammo"
 	for c in [crate, event_crate]:
@@ -1885,30 +1929,91 @@ func auto_ping_kind(pos: Vector2) -> String:
 	return "here"
 
 
-## [param by] pings plane point [param pos] with [param kind] ("auto" picks
-## one, see [method auto_ping_kind]). Bots walk there for a while ("help"
-## follows the pinger), the pinger says it, and a teammate answers.
+## [param by] calls [param kind] at plane point [param pos] ("auto" picks
+## one, see [method auto_ping_kind]; the kinds are [TeamCall]'s). The caller
+## says it, a teammate answers, and bots act on it: walk there, come along,
+## wait, follow, or bring a med for 치료해줘. 각자 움직여 cancels the call.
 func set_ping(pos: Vector2, kind: String = "auto", by: Survivor = null) -> void:
 	if by == null:
 		by = player
 	guide_did(by, "ping")
-	if kind == "auto" or not PINGS.has(kind):
+	if kind == "auto" or not TeamCall.is_call(kind):
 		kind = auto_ping_kind(pos)
-	var p: Dictionary = PINGS[kind]
-	ping_kind = kind
-	ping_by = by
-	ping_pos = by.plane_pos() if kind == "help" else pos
-	ping_time_left = balance.f("bots.ping_follow_seconds", 12.0)
+	var p := call_info(kind)
 	var col := Color(str(p["color"]))
-	_ping_mat.albedo_color = Color(col, 0.7)
 	by.say(str(p["text"]), col)
 	sfx.play_ui("ping", -6.0)
 	toast("%s: %s" % [by.display_name, p["text"]])
 	pings_sent += 1
+	if kind == "heal":
+		_call_heal(by, p)
+		return
+	if kind == "free":
+		ping_time_left = 0.0
+		ping_kind = "free"
+		_bot_reply(by, str(p["reply"]))
+		return
+	ping_kind = kind
+	ping_by = by
+	ping_pos = by.plane_pos() if kind in TeamCall.WITH_CALLER else pos
+	ping_time_left = float(p["seconds"])
+	_ping_mat.albedo_color = Color(col, 0.7)
+	_bot_reply(by, str(p["reply"]))
+
+
+## The first standing bot other than [param by] says [param text].
+func _bot_reply(by: Survivor, text: String) -> void:
 	for s in survivors:
 		if s != by and s.is_bot and not s.stats.is_downed:
-			s.say(str(p["reply"]), Color("dfe6ee"), 1.8)
-			break
+			s.say(text, Color("dfe6ee"), 1.8)
+			return
+
+
+## 치료해줘 from [param by]: the closest standing bot brings a med, or says
+## there is none. People see the call and can treat [param by] by holding
+## interact on them.
+func _call_heal(by: Survivor, p: Dictionary) -> void:
+	heal_by = by
+	heal_time_left = float(p["seconds"])
+	var bots: Array[Survivor] = []
+	var at: Array = []
+	for s in survivors:
+		if s != by and s.is_bot and not s.stats.is_downed:
+			bots.append(s)
+			at.append(s.plane_pos())
+	var k := TeamCall.pick_healer(by.plane_pos(), at, stash.count("med"))
+	heal_healer = bots[k] if k >= 0 else null
+	if heal_healer:
+		heal_healer.say(str(p["reply"]), Color("ffc0e6"), 2.0)
+	elif not bots.is_empty():
+		bots[0].say(str(balance.get_value("calls.no_med_reply", "약이 없어!")), Color("ff9a8a"), 2.2)
+
+
+func _tick_heal_call(delta: float) -> void:
+	if heal_time_left <= 0.0:
+		return
+	heal_time_left = maxf(heal_time_left - delta, 0.0)
+	if heal_by == null or not is_instance_valid(heal_by) or heal_by.stats.is_downed \
+			or (heal_by.stats.hp >= heal_by.stats.max_hp - 5.0 and not heal_by.stats.infected):
+		heal_time_left = 0.0
+	if heal_time_left <= 0.0:
+		heal_by = null
+		heal_healer = null
+
+
+## True while [param s] has an open 치료해줘 call.
+func wants_heal(s: Survivor) -> bool:
+	return heal_time_left > 0.0 and heal_by == s
+
+
+## [param healer] treated [param patient] (see [method Survivor.treat]).
+func on_treated(healer: Survivor, patient: Survivor) -> void:
+	toast("%s → %s 치료했다" % [healer.display_name, patient.display_name])
+	patient.say("고마워!", Color("ffc0e6"), 1.8)
+	if patient == heal_by:
+		heal_time_left = 0.0
+		heal_by = null
+		heal_healer = null
 
 
 ## Shows a short message in the HUD log (online: on everyone's screen).
@@ -2782,6 +2887,11 @@ func apply_action(s: Survivor, action: String, args: Array) -> void:
 		"generator":
 			if not ended:
 				toggle_generator(s)
+		"flashlight":
+			s.flashlight_on = not s.flashlight_on
+			if not s.is_bot:
+				personal(s, "toast", ["손전등 %s" % ("켬: 잘 보이지만 좀비 눈에도 잘 띈다" if s.flashlight_on else "끔: 어둡지만 들키기 어렵다")])
+			sfx.play("click", s.global_position, -10.0)
 		"blueprints":
 			if args.size() > 0 and args[0] is Array:
 				s.blueprints = args[0]

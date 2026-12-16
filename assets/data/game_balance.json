@@ -657,7 +657,11 @@
     "sprint_beyond": 10.0,
     "sprint_min_stamina": 0.5,
     "boss_engage_distance": 16.0,
-    "boss_kite_distance": 6.0
+    "boss_kite_distance": 6.0,
+    "call_leash": 7.0,
+    "follow_gap": 2.4,
+    "body_search_radius": 6.0,
+    "_note_calls": "call_leash = '기다려·따라와·이리 와줘' 중 봇이 싸우러 갈 수 있는 거리(기다리는 곳·부른 사람 기준). follow_gap = 따라갈 때 간격. body_search_radius = 낮에 봇이 좀비 몸을 뒤지러 가는 최대 거리."
   },
   "opening_zombies": 3,
   "day_zombie_cluster_ratio": 0.7,
@@ -1186,45 +1190,6 @@
       "stinker": 1
     }
   ],
-  "zombie_drops": {
-    "_note": "복장별 좀비가 죽을 때 chance 확률로 떨어뜨리는 물건 (팀 보급품으로 바로 들어감).",
-    "police": {
-      "chance": 0.5,
-      "items": {
-        "ammo": 2
-      }
-    },
-    "soldier": {
-      "chance": 0.6,
-      "items": {
-        "ammo": 3
-      }
-    },
-    "doctor": {
-      "chance": 0.35,
-      "items": {
-        "med": 1
-      }
-    },
-    "mart": {
-      "chance": 0.35,
-      "items": {
-        "food": 1
-      }
-    },
-    "firefighter": {
-      "chance": 0.3,
-      "items": {
-        "cloth": 1
-      }
-    },
-    "construction": {
-      "chance": 0.35,
-      "items": {
-        "parts": 1
-      }
-    }
-  },
   "throwables": {
     "_note": "투척물. 던지는 거리 range, 날아가는 시간 flight_seconds.",
     "range": 11.0,
@@ -1302,7 +1267,9 @@
     "fade_seconds": 0.3,
     "inset": 0.25,
     "hide_zombies": true,
-    "roof_color": "4a4a48"
+    "roof_color": "4a4a48",
+    "entrance_color": "7dff8a",
+    "entrance_note": "건물 입구 표시(초록 화살표·'입구' 글씨). 문이 막혀 있으면 판자 수가 함께 보인다."
   },
   "combat": {
     "_note": "타격감·근접 휘두르기. swing: 휘두르기 한 번의 시간(초) — windup(뒤로 젖힘, 이 끝에 맞는다) → strike(휘두름) → follow(끝까지 따라감) → recover(자세 복귀). 무게(무기 피해 heavy_damage 이상)면 heavy_* 값. 무기에 windup을 따로 줄 수 있다. 지친 휘두르기는 windup·recover가 tired_slow배. step_speed: 휘두르는 순간(strike) 앞으로 내딛는 속도(m/s). 0이면 몸만 앞으로 기울고 실제로는 안 움직인다 — 1.8로 해봤더니 좀비 코앞으로 파고들어 봇 팀이 첫날 전멸했다. hit_stun_seconds: 맞은 좀비가 잠깐 멈칫하는 시간(힘 1 기준; 힘 = 피해/force_per_damage, 최소 force_min 최대 force_max). stun_mul: 종류별 배율(덩치 작게, 보스 0). knockback: 맞으면 밀려나는 속도(m/s, 힘 1 기준). kill_fly: 죽을 때 시체가 밀려가는 거리(m, 힘 1 기준). hitstop: 근접 명중 정지(초) normal/heavy/kill — 온라인은 정지 대신 화면 펀치. punch: 카메라가 잠깐 당겨지는 비율.",
@@ -1879,6 +1846,11 @@
         "common": 4,
         "good": 4,
         "best": 1
+      },
+      "body": {
+        "worn": 5,
+        "common": 4,
+        "good": 1
       }
     }
   },
@@ -1895,7 +1867,7 @@
     "zombie_hp_per_level": 0.008
   },
   "stealth": {
-    "_note": "밤의 '내 소음' 게이지(0~1). 밤 좀비는 빠르고 세지만 알아챈 사람만 쫓는다. 가만히 있으면 초당 still_drain만큼 줄고, 걷기(Ctrl)·보통 이동·달리기는 초당 *_fill만큼 찬다. contact_radius 안에 좀비가 있으면 한 마리당 초당 contact_fill씩 매우 빨리 찬다. 근접 공격은 attack_fill, 총·전기톱은 소음 반경/loud_radius만큼 한 번에 찬다. 가득 차면 '들킴': reveal_radius 안 좀비가 쫓아오고 머리에 느낌표. hide_below까지 줄면 다시 숨은 상태. 쫓던 좀비는 숨은 사람과 lose_radius보다 멀어지면 놓친다. 건물 안(바리케이드 은신처)에 있으면 밤 무리는 그대로 몰려온다. day_walk_sight_mul = 낮에 걸으면 좀비 시야 배수.",
+    "_note": "밤의 '내 소음' 게이지(0~1). 밤 좀비는 빠르고 세지만 알아챈 사람만 쫓는다. 가만히 있으면 초당 still_drain만큼 줄고, 걷기(Ctrl)·보통 이동·달리기는 초당 *_fill만큼 찬다. contact_radius 안에 좀비가 있으면 한 마리당 초당 contact_fill씩 매우 빨리 찬다. 근접 공격은 attack_fill, 총·전기톱은 소음 반경/loud_radius만큼 한 번에 찬다. 가득 차면 '들킴': reveal_radius 안 좀비가 쫓아오고 머리에 느낌표. hide_below까지 줄면 다시 숨은 상태. 쫓던 좀비는 숨은 사람과 lose_radius보다 멀어지면 놓친다. 건물 안(바리케이드 은신처)에 있으면 밤 무리는 그대로 몰려온다. day_walk_sight_mul = 낮에 걸으면 좀비 시야 배수. 손전등: 켜고 움직이면 차는 속도 ×light_fill_mul, 켜고 가만히 있으면 줄어드는 속도 ×light_drain_mul, 빛줄기(beam_range m, 좌우 beam_degrees도) 안 좀비 한 마리당 초당 lit_fill_per_second씩 찬다. 끄면 안 보여서 위험하지만 들키기 어렵다.",
     "still_drain_per_second": 0.3,
     "walk_fill_per_second": 0.045,
     "move_fill_per_second": 0.2,
@@ -1909,7 +1881,12 @@
     "lose_radius": 7.0,
     "walk_mul": 0.45,
     "day_walk_sight_mul": 0.6,
-    "ghost_outdoor_seconds": 20.0
+    "ghost_outdoor_seconds": 20.0,
+    "light_fill_mul": 1.6,
+    "light_drain_mul": 0.5,
+    "lit_fill_per_second": 0.22,
+    "beam_range": 7.0,
+    "beam_degrees": 24.0
   },
   "music": {
     "_note": "배경음 크기(dB, 0이 원래 크기, -80은 무음). 설정 메뉴의 음악 크기가 그 위에 곱해짐.",
@@ -2188,7 +2165,7 @@
     ],
     "tips": {
       "dusk": "곧 밤이다. 밤 좀비는 빠르다. 은신처로 돌아가 판자를 대자. G로 동료들이 어디서 밤을 보낼지 정한다",
-      "first_night": "밤엔 들키지 않는 게 먼저다. Ctrl로 걸으면 조용하고, 멈추면 '내 소음'이 줄어든다. 머리에 !가 뜬 좀비는 나를 쫓는다",
+      "first_night": "밤엔 들키지 않는 게 먼저다. Ctrl로 걸으면 조용하고, 멈추면 '내 소음'이 줄어든다. L로 손전등을 끄면 어둡지만 훨씬 덜 들킨다. 머리에 !가 뜬 좀비는 나를 쫓는다",
       "downed": "동료가 쓰러졌다! 옆에서 E를 길게 눌러 살리자. 혼자 다 할 수 없다, 서로 챙겨야 산다",
       "infected": "감염됐다. 시간이 지나면 체력이 깎인다. R로 해독제를 쓰거나 간호사에게 치료받자",
       "hungry": "배가 고프다. F로 음식을 먹자",
@@ -2197,7 +2174,9 @@
       "death": "죽으면서 배운다. 경험치는 남는다. 결과 화면에서 쓰러진 원인과 팁을 보자",
       "gas": "독가스! 악취 좀비 곁은 체력이 계속 깎인다. 멀리서 쏘거나 물러서자",
       "fire": "내 화염병 불에도 탄다. 불길에서 나오자",
-      "breach": "바리케이드가 뚫렸다! 판자가 있으면 그 앞에서 E로 다시 대고, 없으면 뚫린 곳에서 들어오는 좀비를 같이 막자"
+      "breach": "바리케이드가 뚫렸다! 판자가 있으면 그 앞에서 E로 다시 대고, 없으면 뚫린 곳에서 들어오는 좀비를 같이 막자",
+      "body": "좀비 몸에 노란 고리가 있으면 소지품이 있다. E를 길게 눌러 뒤지자. 군인·경찰은 탄약, 의사는 약, 마트 직원은 음식",
+      "calls": "휠(또는 Z)을 길게 누르면 동료를 부를 수 있다: 이리 와줘·치료해줘·기다려·따라와·저쪽으로 가자"
     },
     "meet_note": "처음 보는 좀비(도감 codex.zombies)를 meet_radius 안에서 처음 만나면 이름·특징·대처법 카드를 한 번 띄운다(tips_seen에 meet_종류로 기록).",
     "meet_radius": 13.0,
@@ -2318,5 +2297,253 @@
         "tip": "{killer_tip}"
       }
     ]
+  },
+  "calls": {
+    "_note": "동료 부르기 휠(휠 길게·Z 길게). seconds = 봇이 따르는 시간. heal은 가장 가까운 봇이 약을 가져와 치료(사람은 부른 사람에게 E 길게). free는 지금 명령 취소. treat_seconds = 사람이 동료를 치료하는 데 걸리는 시간.",
+    "help": {
+      "text": "이리 와줘!",
+      "color": "7dff8a",
+      "reply": "간다!",
+      "seconds": 15.0
+    },
+    "heal": {
+      "text": "치료해줘!",
+      "color": "ff8ad0",
+      "reply": "약 가져갈게!",
+      "seconds": 20.0
+    },
+    "danger": {
+      "text": "위험!",
+      "color": "ff4a3a",
+      "reply": "조심해!",
+      "seconds": 12.0
+    },
+    "ammo": {
+      "text": "여기 물자 있어!",
+      "color": "ffd24a",
+      "reply": "챙길게!",
+      "seconds": 15.0
+    },
+    "hold": {
+      "text": "여기서 기다려!",
+      "color": "b8a8ff",
+      "reply": "여기 있을게!",
+      "seconds": 90.0
+    },
+    "follow": {
+      "text": "따라와!",
+      "color": "9fe6ff",
+      "reply": "따라갈게!",
+      "seconds": 120.0
+    },
+    "here": {
+      "text": "저쪽으로 가자!",
+      "color": "5fd0ff",
+      "reply": "알았어!",
+      "seconds": 20.0
+    },
+    "free": {
+      "text": "각자 움직여!",
+      "color": "dfe6ee",
+      "reply": "알아서 할게!",
+      "seconds": 0.0
+    },
+    "no_med_reply": "약이 없어!",
+    "treat_seconds": 1.4
+  },
+  "zombie_loot": {
+    "_note": "좀비 소지품. 죽은 좀비 몸을 E 길게(search_seconds초) 뒤져야 얻는다(lifetime초 뒤 사라짐, 동시에 max_bodies개까지). 복장(직업)별 chance 확률로 뭔가 있고, rolls 범위만큼 items 가중치에서 뽑는다. stack = 한 번 뽑힐 때 개수. gear_chance 확률로 gear 중 무기·방어구 하나(등급은 weapon_grades.drops.body). 예전 zombie_drops(죽으면 자동 지급)를 대신함. 밤엔 몸을 뒤지는 동안 '내 소음'이 걷기만큼 찬다.",
+    "search_seconds": 1.1,
+    "lifetime": 70.0,
+    "max_bodies": 14,
+    "names": {
+      "soldier": "군인",
+      "police": "경찰",
+      "firefighter": "소방관",
+      "doctor": "의사",
+      "patient": "환자",
+      "construction": "공사장 인부",
+      "mart": "마트 직원",
+      "office": "회사원",
+      "student": "학생",
+      "ajumma": "아주머니",
+      "jogger": "조깅하던 사람",
+      "casual": "시민"
+    },
+    "outfits": {
+      "soldier": {
+        "chance": 0.45,
+        "rolls": [
+          1,
+          1
+        ],
+        "items": {
+          "ammo": 6,
+          "food": 2,
+          "med": 1,
+          "cloth": 1
+        },
+        "stack": {
+          "ammo": 3
+        },
+        "gear_chance": 0.03,
+        "gear": {
+          "vest": 3,
+          "rifle": 1,
+          "smg": 1
+        }
+      },
+      "police": {
+        "chance": 0.4,
+        "rolls": [
+          1,
+          1
+        ],
+        "items": {
+          "ammo": 6,
+          "med": 1,
+          "food": 1
+        },
+        "stack": {
+          "ammo": 2
+        },
+        "gear_chance": 0.03,
+        "gear": {
+          "vest": 3,
+          "shotgun": 1
+        }
+      },
+      "firefighter": {
+        "chance": 0.35,
+        "rolls": [
+          1,
+          1
+        ],
+        "items": {
+          "cloth": 3,
+          "fuel": 2,
+          "med": 2,
+          "planks": 1
+        },
+        "gear_chance": 0.03,
+        "gear": {
+          "firesuit": 3,
+          "axe": 2
+        }
+      },
+      "doctor": {
+        "chance": 0.35,
+        "rolls": [
+          1,
+          1
+        ],
+        "items": {
+          "med": 6,
+          "antidote": 1,
+          "cloth": 2
+        }
+      },
+      "patient": {
+        "chance": 0.2,
+        "rolls": [
+          1,
+          1
+        ],
+        "items": {
+          "med": 3,
+          "antidote": 1,
+          "food": 1
+        }
+      },
+      "construction": {
+        "chance": 0.35,
+        "rolls": [
+          1,
+          1
+        ],
+        "items": {
+          "scrap": 4,
+          "parts": 3,
+          "planks": 2,
+          "fuel": 1
+        },
+        "gear_chance": 0.03,
+        "gear": {
+          "crowbar": 2,
+          "sledge": 1
+        }
+      },
+      "mart": {
+        "chance": 0.3,
+        "rolls": [
+          1,
+          1
+        ],
+        "items": {
+          "food": 6,
+          "cloth": 1,
+          "fuel": 1
+        }
+      },
+      "office": {
+        "chance": 0.2,
+        "rolls": [
+          1,
+          1
+        ],
+        "items": {
+          "food": 3,
+          "cloth": 2,
+          "med": 1
+        }
+      },
+      "student": {
+        "chance": 0.15,
+        "rolls": [
+          1,
+          1
+        ],
+        "items": {
+          "food": 4,
+          "cloth": 1
+        }
+      },
+      "ajumma": {
+        "chance": 0.2,
+        "rolls": [
+          1,
+          1
+        ],
+        "items": {
+          "food": 5,
+          "cloth": 2,
+          "med": 1
+        }
+      },
+      "jogger": {
+        "chance": 0.1,
+        "rolls": [
+          1,
+          1
+        ],
+        "items": {
+          "food": 3,
+          "cloth": 1
+        }
+      },
+      "casual": {
+        "chance": 0.15,
+        "rolls": [
+          1,
+          1
+        ],
+        "items": {
+          "food": 3,
+          "cloth": 2,
+          "scrap": 2,
+          "ammo": 1
+        }
+      }
+    }
   }
 }

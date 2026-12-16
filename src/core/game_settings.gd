@@ -36,7 +36,7 @@ const REBINDABLE := [
 	["move_up", "위로 이동"], ["move_down", "아래로 이동"], ["move_left", "왼쪽 이동"], ["move_right", "오른쪽 이동"],
 	["interact", "뒤지기·막기·살리기"], ["sprint", "달리기"], ["walk", "걷기 (조용히)"], ["roll", "구르기"],
 	["weapon_melee", "근접 무기"], ["weapon_gun", "총"], ["eat", "먹기"], ["use_med", "약"],
-	["use_antidote", "해독제"], ["ping", "핑"], ["throw_decoy", "폭죽 미끼"], ["throw_molotov", "화염병"],
+	["use_antidote", "해독제"], ["ping", "핑"], ["call_wheel", "동료 부르기 휠 (길게)"], ["flashlight", "손전등 켜기/끄기"], ["throw_decoy", "폭죽 미끼"], ["throw_molotov", "화염병"],
 	["craft_next", "제작법 다음"], ["craft_prev", "제작법 이전"], ["team_plan", "밤 계획"], ["power", "발전기"],
 ]
 ## Keys that cannot be bound (menus and the guide use them).

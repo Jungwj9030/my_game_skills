@@ -5,7 +5,8 @@ extends RefCounted
 ## (sent to the host when playing online as a friend).
 ##
 ## WASD move · Shift run · Ctrl walk quietly · Space dodge roll · mouse aim · left click attack · hold E interact ·
-## 1/2 weapon · F eat · H med · R antidote · Q ping · Tab/C next and X previous
+## 1/2 weapon · F eat · H med · R antidote · Q ping · Z (hold) call wheel ·
+## L flashlight · Tab/C next and X previous
 ## workbench recipe · T throw a 폭죽 미끼 · V throw a 화염병 (at the mouse).
 
 
@@ -13,6 +14,7 @@ extends RefCounted
 const WHEEL_HOLD := 0.2
 
 var _wheel_held := -1.0
+var _wheel_action := "ping_wheel"
 
 
 ## Called by [Survivor] every physics frame.
@@ -62,27 +64,32 @@ func update(s: Survivor, _delta: float) -> void:
 			g.do_action(s, "throw", [kind, mouse])
 	if Input.is_action_just_pressed("ping"):
 		g.do_action(s, "ping", [mouse, "auto"])
+	if Input.is_action_just_pressed("flashlight"):
+		g.do_action(s, "flashlight")
 	_update_wheel(s, mouse, _delta)
 
 
-## Middle mouse: a quick click pings what is under the cursor (위험 near a
-## zombie, 여기 탄약 near supplies, else 여기로 모여); holding it opens a
-## wheel (위 탄약 · 오른쪽 위험 · 아래 도와줘 · 왼쪽 모여) and releasing
-## toward an option sends it to the spot where the wheel opened.
+## Middle mouse or Z: a quick press pings what is under the cursor (위험!
+## near a zombie, 여기 물자 있어! near supplies, else 저쪽으로 가자!);
+## holding it opens the call wheel ([TeamCall]: 이리 와줘 · 치료해줘 · 위험 ·
+## 물자 · 기다려 · 따라와 · 저쪽으로 가자 · 각자 움직여, clockwise from the
+## top) and releasing toward an option calls it at the spot where the wheel
+## opened.
 func _update_wheel(s: Survivor, mouse: Vector2, delta: float) -> void:
 	var g := s.game
 	var screen := g.get_viewport().get_mouse_position()
-	if Input.is_action_just_pressed("ping_wheel"):
+	if _wheel_held < 0.0 and (Input.is_action_just_pressed("ping_wheel") or Input.is_action_just_pressed("call_wheel")):
 		_wheel_held = 0.0
+		_wheel_action = "ping_wheel" if Input.is_action_just_pressed("ping_wheel") else "call_wheel"
 		g.ping_wheel_center = screen
 		g.ping_wheel_world = mouse
 	if _wheel_held < 0.0:
 		return
-	if Input.is_action_pressed("ping_wheel"):
+	if Input.is_action_pressed(_wheel_action):
 		_wheel_held += delta / maxf(Engine.time_scale, 0.01)
 		g.ping_wheel_open = _wheel_held >= WHEEL_HOLD
 		if g.ping_wheel_open:
-			g.ping_wheel_choice = Game.wheel_choice(screen - g.ping_wheel_center)
+			g.ping_wheel_choice = TeamCall.wheel_choice(screen - g.ping_wheel_center)
 		return
 	# Released.
 	if _wheel_held < WHEEL_HOLD:

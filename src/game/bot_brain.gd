@@ -10,13 +10,21 @@ extends RefCounted
 ## 3. Fight a zombie that is close (bat when adjacent, pistol otherwise;
 ##    by day only above "bots.day_ammo_reserve" ammo). A stinker is always
 ##    shot, backing off to "bots.gas_keep_distance" unless wearing a 소방복.
-## 4. Follow a ping (Q) for "bots.ping_follow_seconds".
+## 4. Answer a team call ([TeamCall], the call wheel): come to the caller,
+##    go to a spot, wait there, follow the caller (walking quietly when they
+##    do), search what was pointed at. Under 기다려/따라와/이리 와줘 a bot
+##    fights only within "bots.call_leash" of the spot or the caller.
+##    치료해줘: the bot picked by [method Game.set_ping] brings a med.
 ## 5. Day: claim a loot spot (outside or inside a building) and search it.
 ##    Dusk/night: go to the night shelter ([method Game.night_shelter_for]),
 ##    board up its most damaged opening, then guard an opening.
 ## The team's crafter (the bot that crafts fastest, usually the 목수) also
 ## makes things at the workbench late in the day and at night
 ## (see [method pick_recipe]); the 간호사 uses a med when a nearby teammate is hurt.
+## By day a bot also searches a zombie body close by ("bots.body_search_radius").
+## Flashlight: on inside a building, in a fight or once spotted; outdoors at
+## night otherwise it matches the nearest person's, so it does not give
+## away a team sneaking in the dark.
 ## The boss 거인 changes everything near it ([method _boss_tactics]): roll out
 ## of a slam circle or charge lane, kite it when it hunts you, otherwise get
 ## behind it and hit its weak back. Bots run (Shift) on long trips.
@@ -31,6 +39,8 @@ var _fight: Zombie = null
 var _spot: LootSpot = null
 var _guard: Barricade = null
 var _home: Shelter = null
+## Walk quietly (Ctrl) toward the goal (following someone sneaking).
+var _quiet := false
 var _rng: RandomNumberGenerator
 
 
@@ -48,6 +58,7 @@ func update(s: Survivor, delta: float) -> void:
 	s.want_interact = _interact
 	s.want_attack = false
 	s.want_sprint = false
+	s.want_walk = false
 	s.move_dir = Vector2.ZERO
 	if _boss_tactics(s):
 		return
@@ -83,12 +94,17 @@ func update(s: Survivor, delta: float) -> void:
 		s.aim_dir = s.move_dir
 		var far := s.plane_pos().distance_to(_goal) > g.balance.f("bots.sprint_beyond", 10.0)
 		s.want_sprint = far and s.stamina.ratio() > g.balance.f("bots.sprint_min_stamina", 0.5)
+		s.want_walk = _quiet and not s.want_sprint
+	else:
+		s.want_walk = false
 
 
 func _decide(s: Survivor) -> void:
 	var g := s.game
 	_interact = false
 	_fight = null
+	_quiet = false
+	_pick_light(s)
 	# 1. Revive.
 	var downed := _nearest_downed(s)
 	if downed:
@@ -107,14 +123,29 @@ func _decide(s: Survivor) -> void:
 			if o.stats.hp < g.balance.f("bots.heal_below_hp", 40.0) or o.stats.infected:
 				s.use_med()
 				break
+	# 2b. 치료해줘: bring the caller a med.
+	if g.heal_healer == s and g.heal_time_left > 0.0 and g.heal_by and is_instance_valid(g.heal_by):
+		var pt := g.heal_by
+		if g.stash.count("med") <= 0:
+			s.say(str(g.balance.get_value("calls.no_med_reply", "약이 없어!")), Color("ff9a8a"), 2.0)
+			g.heal_healer = null
+		elif s.plane_pos().distance_to(pt.plane_pos()) <= g.balance.f("survivor.interact_range", 1.5) + 0.3:
+			s.treat(pt)
+		else:
+			_goal = pt.plane_pos()
+			var near := _nearest_zombie(s)
+			if near == null or near.plane_pos().distance_to(s.plane_pos()) > 2.2:
+				return
 	# 3. Fight.
+	var order := _order(g)
 	var z := _nearest_zombie(s)
 	if z:
 		var d := s.plane_pos().distance_to(z.plane_pos())
 		var engage := s.weapon_stat("range", "gun", 15.0) * 0.6 if _may_shoot(s) else 4.5
 		if z.type == "stinker" and s.has_ammo("gun"):
 			engage = s.weapon_stat("range", "gun", 15.0) * 0.8
-		if d <= engage:
+		var leashed := order != "" and not TeamCall.may_engage(order, _anchor(g), z.plane_pos(), g.balance.f("bots.call_leash", 7.0))
+		if d <= engage and (not leashed or d <= 2.2):
 			_fight = z
 			return
 	# 3b. Infected with no antidote: go to the nurse (by day).
@@ -124,9 +155,9 @@ func _decide(s: Survivor) -> void:
 		if nurse and g.stash.count("med") > 0:
 			_goal = nurse.plane_pos()
 			return
-	# 4. Ping.
-	if g.ping_time_left > 0.0:
-		_goal = g.ping_pos
+	# 4. Team call.
+	if order != "":
+		_follow_order(s, order)
 		return
 	# 5. Day loot or night defence.
 	var night := g.cycle.phase == DayNightCycle.Phase.NIGHT or g.cycle.is_dusk()
@@ -141,6 +172,12 @@ func _decide(s: Survivor) -> void:
 			_interact = s.plane_pos().distance_to(g.world.workbench_pos) <= g.balance.f("survivor.interact_range", 1.5)
 			return
 	if not night:
+		var body := _near_body(s)
+		if body:
+			_release_spot()
+			_goal = body.plane_pos()
+			_interact = s.plane_pos().distance_to(body.plane_pos()) <= g.balance.f("survivor.interact_range", 48.0) * 0.8
+			return
 		if _spot == null or not _spot.has_loot():
 			_release_spot()
 			_spot = _claim_spot(s)
@@ -163,6 +200,114 @@ func _decide(s: Survivor) -> void:
 	if _guard == null or not _home.owns(_guard):
 		_guard = _home.barricades[s.index % _home.barricades.size()]
 	_goal = _guard.inner_point() - _guard.normal * 0.9
+
+
+## The team call bots follow now, or "" (none, or 각자 움직여).
+func _order(g: Game) -> String:
+	if g.ping_time_left <= 0.0 or g.ping_kind == "free":
+		return ""
+	return g.ping_kind
+
+
+## Where a leashed call is anchored: the caller for 따라와/이리 와줘, the
+## called spot otherwise.
+func _anchor(g: Game) -> Vector2:
+	if g.ping_kind in TeamCall.WITH_CALLER and g.ping_by and is_instance_valid(g.ping_by):
+		return g.ping_by.plane_pos()
+	return g.ping_pos
+
+
+## Sets the goal for team call [param order] (see [TeamCall]).
+func _follow_order(s: Survivor, order: String) -> void:
+	var g := s.game
+	var slot := _slot(s)
+	var leader := g.ping_by if g.ping_by and is_instance_valid(g.ping_by) else null
+	match order:
+		"follow", "help":
+			if leader == null or leader == s:
+				_goal = g.ping_pos
+				return
+			var gap := g.balance.f("bots.follow_gap", 1.8)
+			_goal = TeamCall.follow_spot(leader.plane_pos(), leader.aim_dir, slot, gap) if order == "follow" \
+				else TeamCall.around(leader.plane_pos(), slot + 1, gap)
+			if g.world.shelter_at(_goal) == null and g.world.is_blocked(_goal):
+				_goal = leader.plane_pos()
+			# Sneak along when the leader sneaks (or walks dark at night).
+			_quiet = leader.walking or (g.is_night() and not leader.flashlight_on and leader.motion != "sprint")
+		"hold", "here":
+			_goal = TeamCall.around(g.ping_pos, slot)
+			_quiet = g.is_night() and leader != null and not leader.flashlight_on
+		"ammo":
+			var best: LootSpot = null
+			for spot in g.all_loot_spots():
+				if spot.has_loot() and spot.plane_pos().distance_to(g.ping_pos) <= 3.0 \
+						and (best == null or spot.plane_pos().distance_to(g.ping_pos) < best.plane_pos().distance_to(g.ping_pos)):
+					best = spot
+			if best:
+				_goal = best.plane_pos()
+				_interact = s.plane_pos().distance_to(best.plane_pos()) <= g.balance.f("survivor.interact_range", 1.5) * 0.8
+			else:
+				_goal = TeamCall.around(g.ping_pos, slot)
+		_:
+			_goal = g.ping_pos
+
+
+## This bot's place among the standing bots (0, 1, 2), for spreading out.
+func _slot(s: Survivor) -> int:
+	var k := 0
+	for o in s.game.survivors:
+		if o == s:
+			return k
+		if o.is_bot and o != s.game.ping_by:
+			k += 1
+	return k
+
+
+## A zombie body with belongings close by (daytime, no zombie near it).
+func _near_body(s: Survivor) -> BodyLoot:
+	var g := s.game
+	var r := g.balance.f("bots.body_search_radius", 6.0)
+	var best: BodyLoot = null
+	for b in g.bodies:
+		if not is_instance_valid(b) or not b.has_loot():
+			continue
+		var d := s.plane_pos().distance_to(b.plane_pos())
+		if d > r or (best and d >= s.plane_pos().distance_to(best.plane_pos())):
+			continue
+		var z := _nearest_zombie_to(g, b.plane_pos())
+		if z and z.plane_pos().distance_to(b.plane_pos()) < 4.0:
+			continue
+		best = b
+	return best
+
+
+func _nearest_zombie_to(g: Game, p: Vector2) -> Zombie:
+	var best: Zombie = null
+	var best_d := INF
+	for z in g.zombies:
+		var d := p.distance_squared_to(z.plane_pos())
+		if d < best_d:
+			best_d = d
+			best = z
+	return best
+
+
+## Flashlight: on indoors, in a fight or when spotted; outdoors at night it
+## follows the closest person, so a sneaking team stays dark.
+func _pick_light(s: Survivor) -> void:
+	var g := s.game
+	if g.world.shelter_at(s.plane_pos()) != null or s.stealth.spotted:
+		s.flashlight_on = true
+		return
+	var z := _nearest_zombie(s)
+	if z and z.plane_pos().distance_to(s.plane_pos()) <= 3.0 and z.state != Zombie.State.WANDER:
+		s.flashlight_on = true
+		return
+	var person: Survivor = null
+	for o in g.survivors:
+		if not o.is_bot and o != s and (person == null or o.plane_pos().distance_to(s.plane_pos()) < person.plane_pos().distance_to(s.plane_pos())):
+			person = o
+	s.flashlight_on = person.flashlight_on if person else true
 
 
 ## True when planks are in the stash and some opening of [param home]

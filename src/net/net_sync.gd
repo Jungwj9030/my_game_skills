@@ -103,7 +103,8 @@ func host_tick() -> void:
 		"s": _pack_survivors(),
 		"bar": game.world.all_barricades().map(func(b: Barricade) -> float: return snappedf(b.state.hp, 0.1)),
 		"ping": [game.ping_kind, game.ping_pos.x, game.ping_pos.y, snappedf(game.ping_time_left, 0.1),
-			game.ping_by.index if game.ping_by and is_instance_valid(game.ping_by) else 0],
+			game.ping_by.index if game.ping_by and is_instance_valid(game.ping_by) else 0,
+			game.heal_by.index if game.heal_by and is_instance_valid(game.heal_by) else -1, snappedf(game.heal_time_left, 0.1)],
 	}
 	if game.boss and is_instance_valid(game.boss):
 		snap["boss"] = [game.boss.net_id, game.boss.net_boss_state()]
@@ -180,6 +181,11 @@ func _slow_state() -> Dictionary:
 		"event": game.event_id,
 		"kit": game.kit.to_dict(),
 	}
+	var bodies: Array = []
+	for b in game.bodies:
+		if is_instance_valid(b) and b.has_loot():
+			bodies.append([b.body_id, snappedf(b.position.x, 0.01), snappedf(b.position.z, 0.01), b.label, snappedf(b.life, 0.1)])
+	out["bodies"] = bodies
 	for key in ["crate", "event_crate"]:
 		var c: SupplyCrate = game.get(key)
 		if c and is_instance_valid(c):
@@ -221,11 +227,15 @@ func apply(snap: Dictionary) -> void:
 			b.state.hp = float(bh[k])
 			b.state.changed.emit()
 	var p: Array = snap.get("ping", [])
-	if p.size() == 5:
+	if p.size() >= 5:
 		game.ping_kind = str(p[0])
 		game.ping_pos = Vector2(float(p[1]), float(p[2]))
 		game.ping_time_left = float(p[3])
 		game.ping_by = game.survivors[clampi(int(p[4]), 0, game.survivors.size() - 1)]
+	if p.size() >= 7:
+		var hb := int(p[5])
+		game.heal_by = game.survivors[hb] if hb >= 0 and hb < game.survivors.size() else null
+		game.heal_time_left = float(p[6]) if game.heal_by else 0.0
 	if snap.has("boss"):
 		var bd: Array = snap["boss"]
 		var bz := _by_id.get(int(bd[0])) as Boss
@@ -276,6 +286,31 @@ func apply_slow(d: Dictionary) -> void:
 	game.crate = _mirror_crate(game.crate, d.get("crate", []), false)
 	game.event_crate = _mirror_crate(game.event_crate, d.get("event_crate", []), true)
 	_mirror_stranded(d.get("stranded", []))
+	_mirror_bodies(d.get("bodies", []))
+
+
+## Friend: the searchable zombie bodies the host has (by id); ones gone from
+## the list were searched or rotted away.
+func _mirror_bodies(list: Array) -> void:
+	var keep := {}
+	for d: Array in list:
+		keep[int(d[0])] = d
+	for b in game.bodies.duplicate():
+		if not is_instance_valid(b):
+			continue
+		if not keep.has(b.body_id):
+			game.bodies.erase(b)
+			b.queue_free()
+		else:
+			b.life = float(keep[b.body_id][4])
+			keep.erase(b.body_id)
+	for id in keep:
+		var d: Array = keep[id]
+		var b := BodyLoot.new()
+		b.setup_body(int(id), str(d[3]), {"items": ["?"]}, float(d[4]))
+		b.position = Vector3(float(d[1]), 0.0, float(d[2]))
+		game.add_child(b)
+		game.bodies.append(b)
 
 
 func _mirror_crate(c: SupplyCrate, d: Array, heli: bool) -> SupplyCrate:

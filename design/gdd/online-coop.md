@@ -23,6 +23,10 @@ were built for people talking to each other; now the teammates can be people.
 - Shelter furniture, generators (B works for whoever stands in the building),
   event survivors (roof, clerk deadline), checkpoint props and first-run tips
   are mirrored; each person's guide and tips are their own.
+- Team calls (call wheel) go to the host like any action; the call marker,
+  the open 치료해줘 request and searchable zombie bodies are mirrored, and
+  anyone can treat a teammate who called for a med. Flashlight on/off is
+  per person and predicted at once on the friend's side.
 - Pause is disabled online. Travel to the next region and restart are the
   host's keys; friends follow automatically.
 

@@ -18,6 +18,8 @@ const KEYS := {
 	"power": [KEY_B],
 	"guide_skip": [KEY_F1],
 	"ping": [KEY_Q],
+	"call_wheel": [KEY_Z],
+	"flashlight": [KEY_L],
 	"craft_next": [KEY_TAB, KEY_C],
 	"craft_prev": [KEY_X],
 	"throw_decoy": [KEY_T],

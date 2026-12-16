@@ -323,8 +323,17 @@ func _draw_hud() -> void:
 	_draw_guide(vs)
 	_draw_messages(vs)
 	if game.ping_time_left > 0.0:
-		var pk: Dictionary = Game.PINGS.get(game.ping_kind, {})
-		_draw_marker(vs, game.ping_pos, str(pk.get("text", "핑")), Color(str(pk.get("color", "5fd0ff"))))
+		var pk := game.call_info(game.ping_kind)
+		var who := game.ping_by
+		var mark := str(pk.get("text", "핑"))
+		if who and is_instance_valid(who) and who != game.player and game.ping_kind in TeamCall.WITH_CALLER:
+			mark = "%s: %s" % [who.display_name, mark]
+		if not (game.ping_kind in TeamCall.WITH_CALLER and who == game.player):
+			_draw_marker(vs, game.ping_pos, mark, Color(str(pk.get("color", "5fd0ff"))))
+		_draw_order(vs, pk)
+	if game.heal_time_left > 0.0 and game.heal_by and is_instance_valid(game.heal_by) and game.heal_by != game.player:
+		var hk := game.call_info("heal")
+		_draw_marker(vs, game.heal_by.plane_pos(), "%s: %s" % [game.heal_by.display_name, hk["text"]], Color(str(hk["color"])))
 	_draw_stealth(vs)
 	_draw_ping_wheel()
 	_draw_crosshair()
@@ -641,7 +650,9 @@ func _draw_pause(vs: Vector2) -> void:
 	var rows := [[move, "이동"], ["클릭", "공격 (마우스로 조준)"], [kl.call("interact"), "길게: 뒤지기 · 판자 막기 · 살리기 · 제작"],
 		["%s / %s" % [kl.call("weapon_melee"), kl.call("weapon_gun")], "근접 무기 / 총"],
 		["%s / %s / %s" % [kl.call("eat"), kl.call("use_med"), kl.call("use_antidote")], "먹기 / 약 / 해독제"],
-		["%s / 휠 클릭" % kl.call("ping"), "핑 (휠 길게: 탄약·위험·도와줘·모여)"],
+		["%s / 휠 클릭" % kl.call("ping"), "핑: 찍은 곳으로 동료를 부른다"],
+		["휠 / %s 길게" % kl.call("call_wheel"), "부르기: 이리 와줘·치료해줘·기다려·따라와·저쪽으로 가자…"],
+		[kl.call("flashlight"), "손전등 켜기/끄기: 끄면 어둡지만 밤에 잘 안 들킨다"],
 		["%s / %s" % [kl.call("sprint"), kl.call("roll")], "달리기(기력) / 구르기(잠깐 무적)"],
 		[kl.call("walk"), "걷기: 밤에 '내 소음'이 거의 안 참, 낮엔 덜 보임"],
 		[kl.call("team_plan"), "밤 계획: 동료들이 내 건물로 모일지, 행복상가에 있을지"], [kl.call("power"), "발전기 켜기/끄기 (기름 1, 소리가 좀비를 부름)"],
@@ -955,28 +966,49 @@ func _draw_stealth(_vs: Vector2) -> void:
 	_bar(r, st.level, col)
 	var tag := "들킴!" if st.spotted else ("걷는 중" if p.walking else ("내 소음" if st.level > 0.02 else "숨음"))
 	_text(r.position + Vector2(0, 28), tag, 14, col, r.size.x, HORIZONTAL_ALIGNMENT_CENTER)
+	var lt := "손전등 켬 [%s]" % game.key_label("flashlight") if p.flashlight_on else "손전등 끔 [%s]" % game.key_label("flashlight")
+	_text(r.position + Vector2(-40, 46), lt, 13, Color(1, 0.93, 0.7, 0.85) if p.flashlight_on else Color(0.7, 0.8, 1.0, 0.75), r.size.x + 80, HORIZONTAL_ALIGNMENT_CENTER)
 
 
-## The ping wheel while the middle mouse button is held: four options around
-## where it opened, the one under the mouse lit.
+## The call wheel while the middle mouse button (or Z) is held: eight calls
+## around where it opened ([TeamCall]), the one under the mouse lit.
 func _draw_ping_wheel() -> void:
 	if not game.ping_wheel_open:
 		return
 	var c := game.ping_wheel_center
-	_canvas.draw_circle(c, 92, Color(0.04, 0.05, 0.08, 0.72))
-	_canvas.draw_arc(c, 92, 0, TAU, 48, Color(1, 1, 1, 0.25), 2.0)
-	_canvas.draw_circle(c, 20, Color(1, 1, 1, 0.12))
-	var dirs := [Vector2.UP, Vector2.RIGHT, Vector2.DOWN, Vector2.LEFT]
-	for k in 4:
-		var id: String = Game.WHEEL_ORDER[k]
-		var pk: Dictionary = Game.PINGS[id]
+	var n := TeamCall.WHEEL.size()
+	_canvas.draw_circle(c, 150, Color(0.04, 0.05, 0.08, 0.78))
+	_canvas.draw_arc(c, 150, 0, TAU, 64, Color(1, 1, 1, 0.25), 2.0)
+	_canvas.draw_circle(c, 22, Color(1, 1, 1, 0.12))
+	for k in n:
+		# Slice borders.
+		var edge := TeamCall.wheel_dir(k).rotated(PI / n)
+		_canvas.draw_line(c + edge * 26.0, c + edge * 146.0, Color(1, 1, 1, 0.08), 1.5)
+	for k in n:
+		var id: String = TeamCall.WHEEL[k]
+		var pk := game.call_info(id)
 		var col := Color(str(pk["color"]))
 		var lit: bool = game.ping_wheel_choice == id
-		var at: Vector2 = c + dirs[k] * 60.0
+		var at: Vector2 = c + TeamCall.wheel_dir(k) * 96.0
 		if lit:
-			_canvas.draw_circle(at, 30, Color(col, 0.35))
-		_canvas.draw_circle(at, 6, col)
-		_text(at + Vector2(-60, 26 if k != 0 else -12), str(pk["text"]), 17 if lit else 15, col if lit else Color(col, 0.75), 120, HORIZONTAL_ALIGNMENT_CENTER)
+			_canvas.draw_circle(at, 40, Color(col, 0.3))
+		_canvas.draw_circle(at + Vector2(0, -12), 5, col)
+		_text(at + Vector2(-70, 12), str(pk["text"]), 17 if lit else 15, col if lit else Color(col, 0.8), 140, HORIZONTAL_ALIGNMENT_CENTER)
+	_text(c + Vector2(-120, 176), "놓으면 부르기 · 가운데: 취소", 13, Color(1, 1, 1, 0.6), 240, HORIZONTAL_ALIGNMENT_CENTER)
+
+
+## The team call bots are following now, above the bottom bar: what and
+## how long.
+func _draw_order(vs: Vector2, pk: Dictionary) -> void:
+	if game.in_menu():
+		return
+	var who := game.ping_by
+	var by := who.display_name if who and is_instance_valid(who) else ""
+	var t := "동료 명령: %s%s  %d초 · 취소는 휠에서 '각자 움직여'" % ["%s → " % by if by != "" else "", pk.get("text", ""), int(ceil(game.ping_time_left))]
+	var w := game.font.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x + 24
+	var y := vs.y - 150.0
+	_canvas.draw_rect(Rect2(vs.x * 0.5 - w * 0.5, y - 18, w, 24), Color(0.03, 0.04, 0.06, 0.7))
+	_text(Vector2(0, y), t, 14, Color(str(pk.get("color", "ffffff"))), vs.x, HORIZONTAL_ALIGNMENT_CENTER)
 
 
 ## Distance label over plane point [param at], or an arrow at the screen edge
