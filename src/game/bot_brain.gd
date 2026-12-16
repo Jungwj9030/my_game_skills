@@ -31,10 +31,17 @@ extends RefCounted
 ## Co-op ([CoopDirector]): before reviving, a bot carries a downed teammate
 ## into the nearest building when zombies are near them or it is night (a
 ## building stops the bleeding), as long as there is time; it comes to boost
-## or climb when a person asks (Y by a wall); it lifts a heavy shutter with
+## or climb when a person asks (U by a wall); it lifts a heavy shutter with
 ## whoever is holding one, and starts one itself by day when a teammate is
 ## close enough to help. Calls only reach a bot within shouting range or
 ## over the caller's radio ([member Game.ping_heard]).
+## Supplies ([Supplies], [SupplyShare]): a bot carries what it finds in its
+## own bag. It walks to the nearest storage box to empty it when the bag is
+## getting full ("bag.bot_deposit_ratio") and when it settles in for the
+## night, keeping its kit; by day, before heading out from a building, it
+## takes its kit out of the box (only its fair share). It tosses a teammate
+## close by what they have nearly run out of, and asks a person for
+## something it badly lacks (a trade card, "bag.bot_ask_cooldown").
 ## Thresholds come from game_balance.json "bots".
 
 const THINK_INTERVAL := 0.25
@@ -58,6 +65,10 @@ var _shutter_alone := 0.0
 var _shutter_skip: Dictionary = {}
 ## Seconds spent crouched boosting with nobody climbing.
 var _boost_wait := 0.0
+var _gift_cd := 0.0
+var _ask_cd := 0.0
+## True once this bot filled its kit from the box this morning.
+var _stocked := false
 
 
 func _init(rng: RandomNumberGenerator) -> void:
@@ -166,7 +177,7 @@ func _decide(s: Survivor) -> void:
 	# 2b. 치료해줘: bring the caller a med.
 	if g.heal_healer == s and g.heal_time_left > 0.0 and g.heal_by and is_instance_valid(g.heal_by):
 		var pt := g.heal_by
-		if g.stash.count("med") <= 0:
+		if g.supplies.have(s, "med") <= 0:
 			s.say(str(g.balance.get_value("calls.no_med_reply", "약이 없어!")), Color("ff9a8a"), 2.0)
 			g.heal_healer = null
 		elif s.plane_pos().distance_to(pt.plane_pos()) <= g.balance.f("survivor.interact_range", 1.5) + 0.3:
@@ -195,12 +206,14 @@ func _decide(s: Survivor) -> void:
 			_fight = z
 			return
 	# 3b. Infected with no antidote: go to the nurse (by day).
-	if s.stats.infected and g.stash.count("antidote") == 0 and not g.cycle.is_dusk() \
+	if s.stats.infected and g.supplies.have(s, "antidote") == 0 and not g.cycle.is_dusk() \
 			and g.cycle.phase == DayNightCycle.Phase.DAY:
 		var nurse := _nurse(s)
-		if nurse and g.stash.count("med") > 0:
+		if nurse and g.supplies.have(nurse, "med") > 0:
 			_goal = nurse.plane_pos()
 			return
+	# 3c. Hand out what teammates nearby are short of; ask a person for help.
+	_share(s)
 	# 4. Team call.
 	if order != "":
 		_follow_order(s, order)
@@ -212,13 +225,17 @@ func _decide(s: Survivor) -> void:
 	var night := g.cycle.phase == DayNightCycle.Phase.NIGHT or g.cycle.is_dusk()
 	var crafting_time := night or g.cycle.phase_progress() >= g.balance.f("bots.craft_after_day_progress", 0.6)
 	_home = g.night_shelter_for(s)
-	if crafting_time and _is_crafter(s) and _home.is_safehouse and not _board_needed(g, _home):
+	# 5a. Bag and box: empty a full bag, settle the night's supplies in the
+	# box, fill the kit before going out.
+	if _box_errand(s, night):
+		return
+	if crafting_time and _is_crafter(s) and not _board_needed(s, _home) and _home.bench_pos != Vector2.INF:
 		var rid := pick_recipe(s)
 		if rid != "":
 			_release_spot()
 			s.craft_choice = rid
-			_goal = g.world.workbench_pos + Vector2(0, 0.9)
-			_interact = s.plane_pos().distance_to(g.world.workbench_pos) <= g.balance.f("survivor.interact_range", 1.5)
+			_goal = _home.bench_pos + Vector2(0, 0.9)
+			_interact = s.plane_pos().distance_to(_home.bench_pos) <= g.balance.f("survivor.interact_range", 1.5)
 			return
 	if not night:
 		var body := _near_body(s)
@@ -238,7 +255,7 @@ func _decide(s: Survivor) -> void:
 		return
 	_release_spot()
 	var worst: Barricade = null
-	if g.stash.count("planks") > 0:
+	if s.bag.count("planks") + g.stash.count("planks") > 0:
 		for b in _home.barricades:
 			if b.state.can_repair() and (worst == null or b.state.hp < worst.state.hp):
 				worst = b
@@ -410,8 +427,8 @@ func _boss_tactics(s: Survivor) -> bool:
 	return true
 
 
-func _board_needed(g: Game, home: Shelter) -> bool:
-	if g.stash.count("planks") <= 0:
+func _board_needed(s: Survivor, home: Shelter) -> bool:
+	if s.bag.count("planks") + s.game.stash.count("planks") <= 0:
 		return false
 	for b in home.barricades:
 		if b.state.planks() < 2:
@@ -439,9 +456,10 @@ func _is_crafter(s: Survivor) -> bool:
 func pick_recipe(s: Survivor) -> String:
 	var g := s.game
 	var wants: Array[String] = ["trap"]
-	if g.stash.count("planks") < 4:
+	var st := g.supplies.pool(s, true)
+	if st.count("planks") < 4:
 		wants.append("plate")
-	if g.stash.count("adrenaline") == 0 and g.stash.count("med") >= 4:
+	if st.count("adrenaline") == 0 and st.count("med") >= 4:
 		wants.append("adrenaline")
 	wants.append("wire")
 	wants.append_array(["pipe", "nail_bat", "spear"])
@@ -449,14 +467,14 @@ func pick_recipe(s: Survivor) -> String:
 	for o in g.survivors:
 		if o.loadout.gun == "crossbow":
 			crossbows += 1
-	if crossbows > 0 and g.stash.count("bolts") < 6 * crossbows:
+	if crossbows > 0 and st.count("bolts") < 6 * crossbows:
 		wants.append("bolts")
-	if g.stash.count("med") < 3:
+	if st.count("med") < 3:
 		wants.append("bandage")
-	if g.stash.count("ammo") < 20:
+	if st.count("ammo") < 20:
 		wants.append("shells")
 	for id in wants:
-		if g.craft_blocker(s, id) == "":
+		if g.craft_blocker(s, id, true) == "":
 			return id
 	return ""
 
@@ -493,7 +511,7 @@ func _may_shoot(s: Survivor) -> bool:
 		return false
 	if item != "ammo":
 		return true
-	return g.stash.count("ammo") > g.balance.i("bots.day_ammo_reserve", 10)
+	return g.supplies.have(s, "ammo") > g.balance.i("bots.day_ammo_reserve", 10)
 
 
 func _nearest_downed(s: Survivor) -> Survivor:
@@ -639,6 +657,66 @@ func _nearest_shelter(g: Game, p: Vector2) -> Shelter:
 	return best
 
 
+# --- bag and box ([Supplies]) ----------------------------------------------------
+
+## Errands at a storage box. Returns true while on one (the goal is set).
+## - A bag past "bag.bot_deposit_ratio" full: to the nearest box, empty it
+##   down to the kit.
+## - Dusk and night: put everything beyond the kit in the box of the night
+##   shelter (the team defends with it).
+## - By day, once a morning, inside a building: fill the kit from the box.
+func _box_errand(s: Survivor, night: bool) -> bool:
+	var g := s.game
+	var sup := g.supplies
+	var kit := sup.kit_of(s)
+	var full := s.bag.ratio() >= g.balance.f("bag.bot_deposit_ratio", 0.55)
+	var extra := SupplyShare.surplus(s.bag.contents(), kit)
+	var here := sup.building_of(s)
+	if not night:
+		_stocked = _stocked and g.cycle.phase == DayNightCycle.Phase.DAY
+	else:
+		_stocked = false
+	var target: Shelter = null
+	var want := ""
+	if full and not extra.is_empty():
+		target = here if here and here.box_pos != Vector2.INF else _nearest_box(s)
+		want = "put"
+	elif night and not extra.is_empty() and here and here == _home and here.box_pos != Vector2.INF:
+		target = here
+		want = "put"
+	elif not night and not _stocked and here and here.box_pos != Vector2.INF:
+		var plan := SupplyShare.withdraw_plan(s.bag.contents(), g.stash.counts, kit, _team_size(g))
+		if plan.is_empty() and extra.is_empty():
+			_stocked = true
+			return false
+		target = here
+		want = "stock"
+	if target == null:
+		return false
+	_release_spot()
+	_goal = target.box_pos + target.box_pos.direction_to(target.center()) * 0.7
+	if s.plane_pos().distance_to(target.box_pos) > g.balance.f("bag.box_range", 2.4) * 0.8:
+		return true
+	# At the box.
+	sup.deposit_all(s, kit)
+	if want == "stock":
+		var plan := SupplyShare.withdraw_plan(s.bag.contents(), g.stash.counts, kit, _team_size(g))
+		for item in plan:
+			sup.withdraw(s, str(item), int(plan[item]))
+		_stocked = true
+	return false
+
+
+func _nearest_box(s: Survivor) -> Shelter:
+	var best: Shelter = null
+	for sh in s.game.world.shelters:
+		if sh.box_pos == Vector2.INF:
+			continue
+		if best == null or s.plane_pos().distance_to(sh.box_pos) < s.plane_pos().distance_to(best.box_pos):
+			best = sh
+	return best
+
+
 ## Lifting a heavy shutter: join anyone already holding one within
 ## "bots.shutter_help_radius"; by day start one within
 ## "bots.shutter_start_radius" when a teammate is close enough to help.
@@ -683,3 +761,55 @@ func _lift_shutter(s: Survivor) -> bool:
 			_interact = false
 			return false
 	return true
+
+
+func _team_size(g: Game) -> int:
+	var n := 0
+	for o in g.survivors:
+		if not o.stats.is_downed:
+			n += 1
+	return maxi(n, 1)
+
+
+## What [param o] can use of each item in [param kit] right now.
+static func _usable(o: Survivor, kit: Dictionary) -> Dictionary:
+	var out := {}
+	for item in kit:
+		out[item] = o.game.supplies.have(o, str(item))
+	return out
+
+
+## Tosses a teammate within reach what they have nearly run out of (their
+## kit's ammo, meds, food...) from this bot's spare, and now and then asks a
+## person close by for something this bot badly lacks.
+func _share(s: Survivor) -> void:
+	var g := s.game
+	var sup := g.supplies
+	var now := g._run_time
+	if now >= _gift_cd:
+		var mine := s.bag.contents()
+		var my_kit := sup.kit_of(s)
+		for o in g.survivors:
+			if o == s or o.stats.is_downed or sup.pass_mode(s, o) == "":
+				continue
+			var gift := SupplyShare.gift_for(mine, my_kit, _usable(o, sup.kit_of(o)), sup.kit_of(o))
+			for item in gift:
+				if sup.give(s, o, str(item), int(gift[item])) > 0:
+					_gift_cd = now + g.balance.f("bag.bot_gift_cooldown", 6.0)
+					return
+	if now < _ask_cd:
+		return
+	var need := _usable(s, sup.kit_of(s))
+	var my_kit2 := sup.kit_of(s)
+	for o in g.survivors:
+		if o.is_bot or o == s or o.stats.is_downed or o.plane_pos().distance_to(s.plane_pos()) > g.balance.f("bag.bot_ask_range", 14.0):
+			continue
+		var ask := SupplyShare.gift_for(o.bag.contents(), sup.kit_of(o), need, my_kit2)
+		if ask.is_empty():
+			continue
+		_ask_cd = now + g.balance.f("bag.bot_ask_cooldown", 45.0)
+		var item := str(ask.keys()[0])
+		var one := {item: int(ask[item])}
+		if sup.offer(s, o, {}, one) == "":
+			s.say("%s 좀 나눠 줄래?" % Game.ITEM_NAMES.get(item, item), Color("ffe28a"), 3.0)
+		return

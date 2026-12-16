@@ -321,6 +321,49 @@
     "decoy": 0,
     "adrenaline": 0
   },
+  "bag": {
+    "capacity": 20.0,
+    "weights": {
+      "food": 1.0,
+      "med": 0.5,
+      "antidote": 0.5,
+      "planks": 3.0,
+      "ammo": 0.1,
+      "bolts": 0.15,
+      "scrap": 1.5,
+      "cloth": 0.5,
+      "parts": 1.0,
+      "fuel": 2.0,
+      "molotov": 1.0,
+      "decoy": 0.5,
+      "adrenaline": 0.5
+    },
+    "kit": {
+      "med": 2,
+      "food": 2,
+      "antidote": 1
+    },
+    "kit_ammo": {
+      "ammo": 16,
+      "bolts": 10,
+      "fuel": 2
+    },
+    "start_bag": {
+      "food": 1,
+      "med": 1
+    },
+    "box_range": 2.4,
+    "hand_range": 2.6,
+    "throw_range": 12.0,
+    "trade_range": 18.0,
+    "trade_seconds": 20.0,
+    "throw_flight": 0.55,
+    "bot_deposit_ratio": 0.55,
+    "bot_gift_cooldown": 6.0,
+    "bot_ask_cooldown": 45.0,
+    "bot_ask_range": 14.0,
+    "_note": "capacity = 가방 무게 한도, weights = 한 개 무게. 건물 안에서는 보관함 물건도 바로 쓰고, 밖에서는 내 가방 것만 쓴다. kit = 봇이 나갈 때 챙기는 개인 꾸러미(총이 쓰는 탄은 kit_ammo). box_range = 보관함에 넣고 빼는 거리, hand_range = 건네기, throw_range = 던져 주기, trade_range = 거래 제안 거리, trade_seconds = 제안이 사라지는 시간. bot_deposit_ratio = 봇이 가방이 이만큼 차면 보관함으로 돌아감. bot_ask_cooldown = 봇이 사람에게 물건을 부탁하는 간격."
+  },
   "barricade": {
     "hp_per_plank": 60.0,
     "max_planks": 4
@@ -863,12 +906,13 @@
     },
     "courier": {
       "name": "배달기사",
-      "summary": "이동 1.2배, 뒤지기 1.6배 빠름, 뒤질 때 25% 확률로 물건 하나 더, 기력 회복 1.3배·구르기 기력 덜 씀",
+      "summary": "이동 1.2배, 뒤지기 1.6배 빠름, 뒤질 때 25% 확률로 물건 하나 더, 기력 회복 1.3배·구르기 기력 덜 씀, 가방 1.4배",
       "move_speed": 1.2,
       "search_speed": 1.6,
       "extra_loot_chance": 0.25,
       "stamina_regen": 1.3,
-      "roll_cost": 0.8
+      "roll_cost": 0.8,
+      "bag_capacity": 1.4
     },
     "carpenter": {
       "name": "목수",
@@ -2196,7 +2240,7 @@
     "tips": {
       "dusk": "곧 밤이다. 밤 좀비는 빠르다. 은신처로 돌아가 판자를 대자. G로 동료들이 어디서 밤을 보낼지 정한다",
       "first_night": "밤엔 들키지 않는 게 먼저다. Ctrl로 걸으면 조용하고, 멈추면 '내 소음'이 줄어든다. L로 손전등을 끄면 어둡지만 훨씬 덜 들킨다. 머리에 !가 뜬 좀비는 나를 쫓는다",
-      "downed": "동료가 쓰러졌다! 45초 안에 옆에서 E를 길게 눌러 살리자. 좀비가 많으면 Y로 업어 건물 안으로 옮기자. 건물 안에선 피가 멈춘다",
+      "downed": "동료가 쓰러졌다! 45초 안에 옆에서 E를 길게 눌러 살리자. 좀비가 많으면 U로 업어 건물 안으로 옮기자. 건물 안에선 피가 멈춘다",
       "infected": "감염됐다. 체력이 깎이고, 오래 두면 좀비로 변한다! R로 해독제를 쓰거나 간호사에게 치료받자",
       "hungry": "배가 고프다. F로 음식을 먹자",
       "event": "사건이 생겼다. 화면 가장자리 화살표가 위치를 가리킨다. 해 지기 전에 다녀오자",
@@ -2219,7 +2263,7 @@
   "now_task": {
     "_note": "화면 왼쪽 '지금 할 일' 한 줄. 급한 것(동료 쓰러짐·감염·배고픔) → 해질녘·밤 할 일 → 오늘의 목표 순. {name} 쓰러진 동료, {shelter} 밤을 보낼 건물, {opening} 판자 없는 곳, {weakest} 가장 약한 곳, {goal} 첫 목표.",
     "downed": "쓰러졌다! 동료가 살려 줄 때까지 버티자",
-    "mate_downed": "{name} 쓰러짐! E 길게 살리기, 위험하면 Y로 업어 건물 안으로",
+    "mate_downed": "{name} 쓰러짐! E 길게 살리기, 위험하면 U로 업어 건물 안으로",
     "infected": "감염됐다! 간호사에게 치료받거나 해독제를 찾자",
     "infected_antidote": "감염됐다! R로 해독제를 쓰자",
     "starving": "배가 고프다. F로 음식을 먹자",
@@ -2646,7 +2690,7 @@
     "max_length": 8
   },
   "coop": {
-    "_note": "협동 행동. 쓰러지면 bleed_seconds 안에 살리지 못하면 완전히 죽는다(이번 지역 동안). 건물 안(bleed_shelter_mul)에선 출혈이 멈추고, 업혀 있으면 bleed_carried_mul배, 좀비가 bleed_zombie_radius 안에 있으면 마리당 bleed_zombie_mul만큼 빨라짐(최대 3마리). 업으면 carry_speed_mul배로 느리고 무기·달리기 불가. 셔터는 shutter_need명이 동시에 E 길게 눌러야 열림(shutter_seconds), 열 때 소리가 남. 담 넘기는 한 명이 벽 앞에서 받쳐 주고(Y) 다른 한 명이 Y. 감염되고 turn_seconds가 지나면 좀비로 변함(쓰러져 있으면 turn_downed_mul배 빠름). 변한 동료는 turned_hp_mul·turned_damage_mul배 강한 좀비. 죽은 동료는 다음 지역에서 dead_rejoin_hp_ratio 체력으로, 장비 없이 합류.",
+    "_note": "협동 행동. 쓰러지면 bleed_seconds 안에 살리지 못하면 완전히 죽는다(이번 지역 동안). 건물 안(bleed_shelter_mul)에선 출혈이 멈추고, 업혀 있으면 bleed_carried_mul배, 좀비가 bleed_zombie_radius 안에 있으면 마리당 bleed_zombie_mul만큼 빨라짐(최대 3마리). 업으면 carry_speed_mul배로 느리고 무기·달리기 불가. 셔터는 shutter_need명이 동시에 E 길게 눌러야 열림(shutter_seconds), 열 때 소리가 남. 담 넘기는 한 명이 벽 앞에서 받쳐 주고(U) 다른 한 명이 U. 감염되고 turn_seconds가 지나면 좀비로 변함(쓰러져 있으면 turn_downed_mul배 빠름). 변한 동료는 turned_hp_mul·turned_damage_mul배 강한 좀비. 죽은 동료는 다음 지역에서 dead_rejoin_hp_ratio 체력으로, 장비 없이 합류.",
     "bleed_seconds": 45.0,
     "bleed_shelter_mul": 0.0,
     "bleed_carried_mul": 0.5,

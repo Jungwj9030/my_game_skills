@@ -63,6 +63,8 @@ var turned := false
 var kills := 0
 var revives_given := 0
 var items_found := 0
+## Items handed, tossed or traded to teammates this run.
+var items_given := 0
 var items_crafted := 0
 var rescues := 0
 

@@ -68,7 +68,14 @@ var balance: Balance
 ## in (see [InteriorCover]).
 var cover: InteriorCover
 var cycle: DayNightCycle
+## The team's storage (보관함): the shared pool every building's box reaches.
 var stash: TeamStash
+## Bags, boxes, handing over and trading ([Supplies]).
+var supplies: Supplies
+## Trades agreed this run.
+var trades_done := 0
+## True while the player's inventory screen (Tab) is open.
+var inventory_open := false
 var goals: DayGoals
 var recipes: RecipeBook
 ## Difficulty for the team size (zombie counts, toughness). See [TeamScaling].
@@ -314,6 +321,7 @@ func _ready() -> void:
 		add_child(probe)
 	cycle = DayNightCycle.from_balance(balance)
 	stash = TeamStash.from_balance(balance)
+	supplies = Supplies.new(self)
 	recipes = RecipeBook.from_defs(balance.dict("recipes"))
 	noise = NoiseMeter.from_defs(balance.dict("noise"))
 	weather = Weather.of("clear", balance.dict("weather.kinds"))
@@ -419,6 +427,8 @@ func _ready() -> void:
 			profile = _demo_profile(str(_args.get("class", "nurse")))
 			_save_enabled = false
 			choosing_character = false
+			choosing_profession = false
+			making_character = false
 			choosing_team = true
 			if _args.has("host"):
 				open_room.call_deferred()
@@ -437,7 +447,7 @@ func _begin_run() -> void:
 			player.loadout.equip(id, player.loadout.default_grade())
 			var ammo := player.loadout.ammo_of(player.loadout.slot_of(id))
 			if ammo != "":
-				stash.add(ammo, 20)
+				supplies.give_bag_or_box(player, {ammo: 20})
 	if _args.has("night"):
 		cycle.night_index = clampi(int(_args["night"]), 1, cycle.nights_to_win)
 		for b in world.barricades:
@@ -683,10 +693,9 @@ func _apply_professions(first: String, keep: Array = []) -> void:
 ## Fresh-start items: each job's start ammo and the character's perks.
 func _add_start_items() -> void:
 	for s in survivors:
-		stash.add("ammo", int(s.profession.bonus("start_ammo")))
-	var items := profile.start_items(balance.dict("progression"))
-	for item in items:
-		stash.add(str(item), int(items[item]))
+		supplies.give_bag_or_box(s, balance.dict("bag.start_bag"))
+		supplies.give_bag_or_box(s, {"ammo": int(s.profession.bonus("start_ammo"))})
+	supplies.give_bag_or_box(player, profile.start_items(balance.dict("progression")))
 
 
 ## Puts what the team carried from the last region back: stash, weapons,
@@ -896,6 +905,7 @@ func _process(delta: float) -> void:
 			get_tree().reload_current_scene()
 			return
 	_run_time += delta
+	supplies.tick(delta)
 	_hurt_flash = maxf(_hurt_flash - delta * 1.5, 0.0)
 	var low := not player.stats.is_downed and player.stats.hp < player.stats.max_hp * 0.35 and not ended
 	_hurt.modulate.a = maxf(_hurt_flash, (0.35 + 0.15 * sin(_run_time * 6.0)) if low else 0.0)
@@ -974,14 +984,24 @@ func _run_summary() -> String:
 		weapons.append("%s:%s/%s:%s/%s" % [s.loadout.melee, s.loadout.grade_of("melee"), s.loadout.gun, s.loadout.grade_of("gun"), s.loadout.body])
 	var crafted := 0
 	var sick := 0
+	var given := 0
 	for s in survivors:
 		crafted += s.stats.items_crafted
+		given += s.stats.items_given
 		if s.stats.infected:
 			sick += 1
-	return "RUN weather=%s spotted=%d bp=%d region=%s boss=%s boss_kills=%d event=%s team=%d hordes=%d t=%.0f phase=%s night=%d ended=%s won=%s downed=%d infected=%d zombies=%d goals=%d crafted=%d traps=%d stash=%s weapons=%s barricades=%s" % [
+	return "RUN weather=%s spotted=%d bp=%d region=%s boss=%s boss_kills=%d event=%s team=%d hordes=%d t=%.0f phase=%s night=%d ended=%s won=%s downed=%d infected=%d zombies=%d goals=%d crafted=%d traps=%d stash=%s bags=%s given=%d trades=%d weapons=%s barricades=%s" % [
 		weather.id, spotted_count, profile.blueprints.size() if profile else 0, region.get("id", "?"), ("%d/%d" % [int(boss.hp), int(boss.max_hp)]) if boss and is_instance_valid(boss) else "-", boss_kills, event_id,
 		survivors.size(), noise_hordes, _run_time, DayNightCycle.Phase.keys()[cycle.phase], cycle.night_index, ended, won, downed, sick, zombies.size(),
-		goals.done_count() if goals else 0, crafted, traps.size(), stash.counts, ",".join(weapons), ", ".join(bars)]
+		goals.done_count() if goals else 0, crafted, traps.size(), stash.counts, _bags_line(), given, trades_done, ",".join(weapons), ", ".join(bars)]
+
+
+## Everyone's bag as "이름:{item: n}" for the run summary.
+func _bags_line() -> String:
+	var parts: Array[String] = []
+	for s in survivors:
+		parts.append("%s:%s" % [s.index, s.bag.contents()])
+	return " ".join(parts)
 
 
 func _physics_process(delta: float) -> void:
@@ -997,8 +1017,8 @@ func _physics_process(delta: float) -> void:
 	if _args.has("throw-test") and cycle.is_dusk() and not _threw:
 		_threw = true
 		var b := world.barricades[0]
-		stash.add("decoy")
-		stash.add("molotov")
+		player.bag.add("decoy")
+		player.bag.add("molotov")
 		throw_item(player, "decoy", b.outer_point() + b.normal * 9.0)
 		throw_item(player, "molotov", b.outer_point() + b.normal * 3.0)
 	ping_time_left = maxf(ping_time_left - delta, 0.0)
@@ -1037,6 +1057,15 @@ func _unhandled_input(event: InputEvent) -> void:
 	if _settings_key(event):
 		return
 	if in_menu():
+		return
+	var inc := supplies.incoming
+	if not inc.is_empty() and float(inc["t"]) > 0.0 and (event.is_action_pressed("trade_yes") or event.is_action_pressed("trade_no")):
+		# A teammate's offer is up: Y accepts, N refuses (before N's other use).
+		var yes := event.is_action_pressed("trade_yes")
+		do_action(player, "trade_answer", [int(inc["id"]), yes])
+		supplies.incoming = {}
+		sfx.play_ui("click")
+		get_viewport().set_input_as_handled()
 		return
 	if net and event.is_action_pressed("pause") and not ended:
 		# Online nothing pauses: Esc opens the settings over the running game.
@@ -1351,7 +1380,7 @@ func _on_goal_completed(goal: Dictionary) -> void:
 		for k in int(reward[item]):
 			parts.append(item)
 	sfx.play_ui("revive", -2.0)
-	toast("목표 달성: %s → 보상 %s" % [goal.get("text", ""), Game.items_text(parts)])
+	toast("목표 달성: %s → 보상 %s (보관함에 들어갔다)" % [goal.get("text", ""), Game.items_text(parts)])
 
 
 ## A survivor finished one search at [param spot].
@@ -1360,14 +1389,13 @@ func on_searched(s: Survivor, spot: LootSpot) -> void:
 	var found := spot.search()
 	coop.on_searched(s)
 	for item in found:
-		stash.add(item)
 		goals.on_found(item)
 	if not (spot is SupplyCrate) and rng.randf() < s.profession.bonus("extra_loot_chance"):
 		var extra := spot.table.roll()
 		if extra != "":
 			found.append(extra)
-			stash.add(extra)
 			goals.on_found(extra)
+	supplies.pick_up(s, found)
 	s.stats.items_found += found.size()
 	sfx.play("pickup", s.global_position, -2.0 if not s.is_bot else -10.0)
 	if not s.is_bot:
@@ -1375,7 +1403,10 @@ func on_searched(s: Survivor, spot: LootSpot) -> void:
 		personal(s, "dmg", [s.global_position + Vector3(0, 2.3, 0), 0.0, false, got])
 	if spot is BodyLoot:
 		var gear := (spot as BodyLoot).gear
-		toast("%s: %s 몸에서 %s" % [s.display_name, spot.label, Game.items_text(found)])
+		if (spot as BodyLoot).pile:
+			toast("%s: 떨어진 짐에서 %s" % [s.display_name, Game.items_text(found)])
+		else:
+			toast("%s: %s 몸에서 %s" % [s.display_name, spot.label, Game.items_text(found)])
 		if gear != "":
 			_offer_weapon(s, gear, "body")
 		return
@@ -1527,12 +1558,12 @@ func on_gassed(s: Survivor) -> void:
 
 
 ## Why [param s] cannot make recipe [param id] right now ("" when it can).
-func craft_blocker(s: Survivor, id: String) -> String:
+func craft_blocker(s: Survivor, id: String, as_inside: bool = false) -> String:
 	if not recipes.recipes.has(id):
 		return "제작법 없음"
 	if recipes.locked(id, s.blueprints if s.peer_id != 0 else (profile.blueprints if profile else [])):
 		return "설계도 필요"
-	var missing := recipes.missing(stash, id)
+	var missing := recipes.missing(supplies.pool(s, as_inside), id)
 	if not missing.is_empty():
 		var parts: Array[String] = []
 		for item in missing:
@@ -1564,8 +1595,15 @@ func on_crafted(s: Survivor, id: String) -> void:
 	if craft_blocker(s, id) != "":
 		return
 	var made := recipes.output(id, s.profession.id)
-	if not recipes.craft(stash, id, s.profession.id):
+	if not supplies.spend(s, recipes.cost(id)):
 		return
+	# What a person makes goes in their bag (the rest in the box); a bot's
+	# goes straight in the box for everyone.
+	if s.is_bot:
+		for item in made:
+			stash.add(str(item), int(made[item]))
+	else:
+		supplies.give_bag_or_box(s, made)
 	s.stats.items_crafted += 1
 	guide_did(s, "craft")
 	if goals:
@@ -1574,7 +1612,8 @@ func on_crafted(s: Survivor, id: String) -> void:
 	sfx.play("craft", s.global_position, 0.0, 0.1)
 	if not s.is_bot:
 		personal(s, "dmg", [s.global_position + Vector3(0, 2.3, 0), 0.0, true, "+" + recipes.display_name(id)])
-	fx.splinters(World.to3(world.workbench_pos, 1.0), 4)
+	var bench := supplies.near_bench(s, 3.0)
+	fx.splinters(World.to3(bench.bench_pos if bench else s.plane_pos(), 1.0), 4)
 	if r.get("trap", false):
 		var b := trap_slot()
 		var kind := str(r["trap"]) if r["trap"] is String else "nail"
@@ -1798,6 +1837,8 @@ func _prune_bodies() -> void:
 
 
 func _on_survivor_down(s: Survivor) -> void:
+	if s == player:
+		inventory_open = false
 	if s.grabbed_by:
 		end_grab(s, "down")
 	sfx.play("down", s.global_position, 2.0)
@@ -1810,7 +1851,7 @@ func _on_survivor_down(s: Survivor) -> void:
 	if s != player:
 		show_tip("downed")
 	personal(s, "shake", [0.5])
-	if stash.take("adrenaline"):
+	if supplies.use(s, "adrenaline"):
 		s.self_revive_in = balance.f("survivor.adrenaline_seconds", 3.0)
 		toast("%s 쓰러짐! 아드레날린 주사를 놓는다..." % s.display_name)
 		return
@@ -1879,7 +1920,7 @@ func explain_down(s: Survivor) -> Dictionary:
 	var night := cycle.phase == DayNightCycle.Phase.NIGHT
 	var facts := {"by": s.down_cause(), "night": night, "outside": world.shelter_at(me) == null,
 		"spotted": s.stealth.spotted, "alone": alone and survivors.size() > 1, "breached": breached and night,
-		"had_antidote": stash.count("antidote") > 0, "had_med": stash.count("med") > 0}
+		"had_antidote": supplies.have(s, "antidote") > 0, "had_med": supplies.have(s, "med") > 0}
 	return DeathReport.explain(facts, defs.get("rules", []), names, tips)
 
 
@@ -2063,7 +2104,7 @@ func _noise_horde(pos: Vector2, source: Survivor) -> void:
 ## [param s] throws a [param kind] (molotov, decoy) at plane point [param at]
 ## if the stash has one. Returns true when thrown.
 func throw_item(s: Survivor, kind: String, at: Vector2) -> bool:
-	if s.stats.is_downed or not stash.take(kind):
+	if s.stats.is_downed or not supplies.use(s, kind):
 		return false
 	var me := s.plane_pos()
 	var reach := balance.f("throwables.range", 11.0)
@@ -2256,7 +2297,10 @@ func _call_heal(by: Survivor, p: Dictionary) -> void:
 		if s != by and s.is_bot and not s.stats.is_downed:
 			bots.append(s)
 			at.append(s.plane_pos())
-	var k := TeamCall.pick_healer(by.plane_pos(), at, stash.count("med"))
+	var meds := 0
+	for o in bots:
+		meds = maxi(meds, supplies.have(o, "med"))
+	var k := TeamCall.pick_healer(by.plane_pos(), at, meds)
 	heal_healer = bots[k] if k >= 0 else null
 	if heal_healer:
 		heal_healer.say(str(p["reply"]), Color("ffc0e6"), 2.0)
@@ -2414,9 +2458,10 @@ func _on_boss_died() -> void:
 	var drops := balance.dict("boss.drops")
 	var parts: Array[String] = []
 	for item in drops:
-		stash.add(str(item), int(drops[item]))
 		for k in int(drops[item]):
 			parts.append(str(item))
+	# Its belongings stay on the street: someone has to go and pick them up.
+	supplies.drop_pile(boss.plane_pos() if boss and is_instance_valid(boss) else player.plane_pos(), parts)
 	sfx.play_ui("revive", 2.0)
 	fx.shake(0.6)
 	alert("거인을 쓰러뜨렸다! 몸에서 %s" % Game.items_text(parts))
@@ -2644,11 +2689,11 @@ func toggle_generator(s: Survivor = null) -> void:
 		personal(s, "toast", ["발전기는 해 질 무렵부터 켤 수 있다"])
 		return
 	var cost := balance.i("shelter_kit.generator.fuel", 1)
-	var why := kit.power_blocker(sh.name, stash.count("fuel"), cost)
+	var why := kit.power_blocker(sh.name, supplies.have(s, "fuel"), cost)
 	if why != "":
 		personal(s, "toast", ["발전기: " + why])
 		return
-	stash.take("fuel", cost)
+	supplies.use(s, "fuel", cost)
 	kit.power_on(sh.name)
 	sfx.play_ui("craft", 2.0)
 	alert("%s에 불이 들어왔다! 바리케이드에 전기가 흐른다… 그런데 소리가 너무 크다" % sh.name)
@@ -2900,8 +2945,8 @@ func on_rescued(s: Survivor) -> void:
 	var data := balance.dict("events." + (event_id if event_id in ["roof", "clerk"] else "rescue"))
 	var reward: Dictionary = data.get("reward", {})
 	var parts: Array[String] = []
+	supplies.give_bag_or_box(s, reward)
 	for item in reward:
-		stash.add(str(item), int(reward[item]))
 		for k in int(reward[item]):
 			parts.append(str(item))
 	sfx.play_ui("revive", 0.0)
@@ -2993,7 +3038,7 @@ func travel_on() -> void:
 	journey.team_size = survivors.size()
 	journey.mix = team_mix
 	journey.character_id = profile.id if _save_enabled else ""
-	if not journey.travel(stash.counts, snap):
+	if not journey.travel(supplies.everything(), snap):
 		return
 	Journey.current = journey
 	if net and net.is_host():
@@ -3110,6 +3155,12 @@ func _apply_personal(kind: String, args: Array) -> void:
 			sfx.relay = Callable()
 			sfx.play_sting(str(args[0]), float(args[1]))
 			sfx.relay = rs
+		"trade_in":
+			supplies.incoming = {} if args.is_empty() else {"id": args[0], "from": args[1], "give": args[2], "ask": args[3], "t": args[4]}
+			if not args.is_empty():
+				sfx.play_ui("click", 2.0)
+		"trade_out":
+			supplies.outgoing = {} if args.is_empty() else {"id": args[0], "to": args[1], "give": args[2], "ask": args[3], "t": args[4]}
 		"ui":
 			var r := sfx.relay
 			sfx.relay = Callable()
@@ -3180,6 +3231,46 @@ func apply_action(s: Survivor, action: String, args: Array) -> void:
 		"blueprints":
 			if args.size() > 0 and args[0] is Array:
 				s.blueprints = args[0]
+		"inv":
+			_inv_action(s, args)
+		"trade":
+			if ended or args.size() < 3 or not (args[1] is Dictionary) or not (args[2] is Dictionary):
+				return
+			var k := int(args[0])
+			if k < 0 or k >= survivors.size():
+				return
+			var why := supplies.offer(s, survivors[k], args[1], args[2])
+			if why != "":
+				personal(s, "toast", [why])
+		"trade_answer":
+			if args.size() >= 2:
+				supplies.answer(s, int(args[0]), bool(args[1]))
+
+
+## Bag and box moves from the inventory screen: [op, item, count, -1] with
+## op "put" (bag → box), "take" (box → bag) or "put_all".
+func _inv_action(s: Survivor, args: Array) -> void:
+	if ended or args.size() < 3:
+		return
+	var op := str(args[0])
+	var item := str(args[1])
+	var n := clampi(int(args[2]), 0, 999)
+	if op != "put_all" and not item in TeamStash.ITEMS:
+		return
+	if supplies.near_box(s) == null:
+		personal(s, "toast", ["보관함 옆에서만 넣고 뺄 수 있다 (모든 건물 안에 하나씩 있다)"])
+		return
+	match op:
+		"put":
+			supplies.deposit(s, item, n)
+		"take":
+			if supplies.withdraw(s, item, n) <= 0 and stash.count(item) > 0:
+				personal(s, "toast", ["가방에 자리가 없다"])
+		"put_all":
+			var moved := supplies.deposit_all(s)
+			if not moved.is_empty():
+				personal(s, "toast", ["보관함에 넣었다: " + Supplies._text(moved)])
+	sfx.play("pickup", s.global_position, -10.0)
 
 
 func _me_info() -> Dictionary:
@@ -3427,6 +3518,8 @@ func net_on_msg(kind: String, args: Array) -> void:
 		"bp":
 			_grant_blueprint(str(args[0]), int(args[1]))
 			net.send_action("blueprints", [profile.blueprints])
+		"toss":
+			supplies.toss_fx(args[0], args[1], str(args[2]))
 		"throw":
 			var t := Throwable.new()
 			add_child(t)

@@ -1,13 +1,13 @@
 class_name CoopDirector
 extends RefCounted
 ## Team-only actions (협동 행동) on the field, owned by [Game]:
-## - 업기 (carry): Y next to a downed teammate puts them on your shoulders.
-##   You walk slowly with no weapon, no running and no rolling; Y again puts
+## - 업기 (carry): U (action "coop") next to a downed teammate puts them on your shoulders.
+##   You walk slowly with no weapon, no running and no rolling; U again puts
 ##   them down. Downed survivors bleed out ([SurvivorStats], "coop"
 ##   numbers): a building stops the clock, so carrying someone inside buys
 ##   time to revive them.
 ## - 셔터 (shutter): a [ShutterStore] only rises with two people holding E.
-## - 담 넘기 (boost): Y by a building wall. If a teammate already boosts
+## - 담 넘기 (boost): U by a building wall. If a teammate already boosts
 ##   there you climb over; if a bot is near it comes to boost you; otherwise
 ##   you crouch and boost (a teammate, or the nearest bot, climbs over). The
 ##   last one is always left on the near side.
@@ -163,7 +163,7 @@ func put_down(s: Survivor) -> void:
 	c.global_position = World.to3(spot)
 
 
-## Y (협동 행동) for [param s]: put down / pick up / climb / ask for a boost / boost.
+## U (협동 행동) for [param s]: put down / pick up / climb / ask for a boost / boost.
 func on_coop_key(s: Survivor) -> void:
 	if s.stats.is_downed or game.ended:
 		return

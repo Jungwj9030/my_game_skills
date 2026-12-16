@@ -12,6 +12,8 @@ var contents: Array[String] = []
 var gear := ""
 ## Seconds left before the body is gone.
 var life := 70.0
+## True for a pile of dropped things (떨어진 짐), not a zombie.
+var pile := false
 var _glint: MeshInstance3D
 
 

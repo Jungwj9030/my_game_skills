@@ -5,8 +5,8 @@ extends RefCounted
 ## (천), parts (부품) and fuel (기름), and the crafted extras molotov (화염병),
 ## decoy (폭죽 미끼) and adrenaline (아드레날린 주사).
 ##
-## One shared pool keeps the first build simple; per-survivor inventories are
-## a later decision.
+## This is the storage (보관함) every building's box reaches; what a survivor
+## carries is in their own [Bag] (see [Supplies]).
 
 signal changed
 
@@ -28,6 +28,15 @@ static func from_balance(b: Balance) -> TeamStash:
 	for item in ITEMS:
 		s.counts[item] = int(start.get(item, 0))
 	return s
+
+
+## Everything in it as {item: count}, without the zeros.
+func contents_dict() -> Dictionary:
+	var out := {}
+	for item in counts:
+		if int(counts[item]) > 0:
+			out[item] = int(counts[item])
+	return out
 
 
 ## Count of [param item].

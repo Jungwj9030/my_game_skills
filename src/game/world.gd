@@ -99,8 +99,11 @@ func build(map: Dictionary, balance: Balance, rng: RandomNumberGenerator, font: 
 	barricades = safehouse.barricades
 	var wb: Array = sh.get("workbench", [])
 	workbench_pos = Vector2(wb[0], wb[1]) if wb.size() == 2 else safehouse_rect.get_center()
+	safehouse.bench_pos = workbench_pos
+	safehouse.box_pos = _box_beside(safehouse, workbench_pos)
 	if visuals:
 		_build_workbench(workbench_pos)
+		_build_box(safehouse.box_pos)
 	for b in map.get("buildings", []):
 		_build_building(b, balance, rng, visuals)
 	for d in map.get("shelters", []):
@@ -395,6 +398,12 @@ func _build_shelter(d: Dictionary, is_safehouse: bool, balance: Balance, rng: Ra
 			spot.position = to3(r.position + Vector2(float(a[0]), float(a[1])))
 			loot_spots.append(spot)
 			sh.loot_spots.append(spot)
+		# Every building gets a storage box (보관함) and a workbench (작업대).
+		sh.bench_pos = _quiet_corner(sh)
+		sh.box_pos = _box_beside(sh, sh.bench_pos)
+		if visuals:
+			_build_workbench(sh.bench_pos)
+			_build_box(sh.box_pos)
 	return sh
 
 
@@ -504,6 +513,63 @@ func _build_workbench(p: Vector2) -> void:
 	box(Vector3(0.3, 0.2, 0.3), to3(p + Vector2(0.5, -0.15), 0.99), Color("6a6f78"), 0.4)
 	if _font:
 		_label("작업대", to3(p, 1.6), 40, Color("f2d14b"))
+
+
+## How far plane point [param p] is from the busy parts of [param sh] (its
+## doorways and search spots); larger is quieter.
+func _quietness(sh: Shelter, p: Vector2) -> float:
+	var q := INF
+	for b in sh.barricades:
+		q = minf(q, p.distance_to(b.center()))
+	for spot in sh.loot_spots:
+		q = minf(q, p.distance_to(spot.plane_pos()) + 0.5)
+	return q
+
+
+## A spot along the inside walls of [param sh] away from its doors and
+## search spots, for the workbench.
+func _quiet_corner(sh: Shelter) -> Vector2:
+	var inner := sh.rect.grow(-(sh.wall + 0.9))
+	if inner.size.x < 1.0 or inner.size.y < 1.0:
+		return sh.rect.get_center()
+	var e := inner.end
+	var o := inner.position
+	var c := inner.get_center()
+	var best := c
+	var best_q := -1.0
+	for p in [o, Vector2(e.x, o.y), Vector2(o.x, e.y), e, Vector2(c.x, o.y), Vector2(c.x, e.y), Vector2(o.x, c.y), Vector2(e.x, c.y)]:
+		var q := _quietness(sh, p)
+		if q > best_q:
+			best_q = q
+			best = p
+	return best
+
+
+## The storage box goes right next to the workbench at [param bench].
+func _box_beside(sh: Shelter, bench: Vector2) -> Vector2:
+	var inner := sh.rect.grow(-(sh.wall + 0.5))
+	var best := bench + Vector2(0, 1.2)
+	var best_q := -1.0
+	for off in [Vector2(1.6, 0), Vector2(-1.6, 0), Vector2(0, 1.2), Vector2(0, -1.2)]:
+		var p: Vector2 = bench + off
+		if not inner.has_point(p):
+			continue
+		var q := _quietness(sh, p)
+		if q > best_q:
+			best_q = q
+			best = p
+	return best
+
+
+## A metal storage box (보관함) at plane point [param p]: what is put in it
+## is shared by the whole team (every building's box reaches the same store).
+func _build_box(p: Vector2) -> void:
+	box(Vector3(1.0, 0.55, 0.6), to3(p, 0.3), Color("3f5a48"), 0.6)
+	box(Vector3(1.04, 0.08, 0.64), to3(p, 0.6), Color("2e4234"), 0.5)
+	box(Vector3(0.9, 0.06, 0.04), to3(p + Vector2(0, 0.31), 0.42), Color("c8a040"), 0.4)
+	box(Vector3(0.16, 0.12, 0.05), to3(p + Vector2(0, 0.31), 0.5), Color("d8d0b0"), 0.3)
+	if _font:
+		_label("보관함", to3(p, 1.3), 40, Color("8fe0c0"))
 
 
 func _side_segment(r: Rect2, w: float, side: String, from: float, to: float) -> Rect2:
