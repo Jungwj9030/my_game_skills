@@ -9,7 +9,7 @@ extends RefCounted
 ## [codeblock]
 ## var s := GameSettings.load_file()
 ## s.music = 0.5
-## s.set_key("interact", KEY_F)   # swaps with "eat", which had F
+## s.set_key("interact", KEY_F)   # swaps with "flashlight", which had F
 ## s.save_file()
 ## [/codeblock]
 
@@ -36,12 +36,17 @@ const RENDER_SCALES := [0.5, 0.67, 0.75, 0.85, 1.0]
 ## Actions the player may rebind, in menu order, with their Korean names.
 const REBINDABLE := [
 	["move_up", "위로 이동"], ["move_down", "아래로 이동"], ["move_left", "왼쪽 이동"], ["move_right", "오른쪽 이동"],
-	["interact", "뒤지기·막기·살리기"], ["sprint", "달리기"], ["walk", "걷기 (조용히)"], ["roll", "구르기"],
-	["weapon_melee", "근접 무기"], ["weapon_gun", "총"], ["eat", "먹기"], ["use_med", "약"],
-	["use_antidote", "해독제"], ["ping", "핑"], ["call_wheel", "동료 부르기 휠 (길게)"], ["flashlight", "손전등 켜기/끄기"], ["coop", "업기·담 넘기(받쳐 주기)"], ["toggle_goals", "목표 창 켜기/끄기"], ["throw_decoy", "폭죽 미끼"], ["throw_molotov", "화염병"],
-	["inventory", "가방·보관함·거래 창"], ["trade_yes", "거래 수락"], ["trade_no", "거래 거절"],
-	["craft_next", "제작법 다음"], ["craft_prev", "제작법 이전"], ["team_plan", "밤 계획"], ["power", "발전기"],
+	["sprint", "달리기"], ["walk", "걷기 (조용히)"], ["roll", "구르기·뿌리치기"],
+	["interact", "길게: 뒤지기·막기·살리기"], ["coop", "업기·담 넘기·받쳐 주기"], ["ping", "핑 (길게: 부르기 휠)"],
+	["flashlight", "손전등 켜기/끄기"],
+	["weapon_melee", "근접 무기"], ["weapon_gun", "총"], ["eat", "먹기"], ["use_med", "약"], ["use_antidote", "해독제"],
+	["throw_decoy", "폭죽 미끼"], ["throw_molotov", "화염병"],
+	["inventory", "가방·보관함·거래 창"], ["craft_next", "제작법 다음"], ["craft_prev", "제작법 이전"],
+	["trade_yes", "거래 수락"], ["trade_no", "거래 거절"], ["toggle_goals", "목표 창 켜기/끄기"], ["help", "조작 안내 (길게)"],
+	["team_plan", "밤 계획"], ["power", "발전기"],
 ]
+## Bumped when the default layout changes; older saves lose their rebinds.
+const KEYS_VERSION := 2
 ## Keys that cannot be bound (menus and the guide use them).
 const RESERVED := [KEY_ESCAPE, KEY_F1, KEY_ENTER, KEY_KP_ENTER]
 
@@ -65,6 +70,9 @@ var show_goals := true
 var binds: Dictionary = {}
 ## Default keys per action (action → Array of keycodes, first = main key).
 var defaults: Dictionary = InputSetup.KEYS
+## True when this was read from a save made before the current key layout
+## (not saved): the game says once what moved.
+var layout_changed := false
 
 
 ## A settings object read from [param d] (a parsed save); bad or unknown
@@ -87,18 +95,16 @@ static func from_dict(d: Dictionary) -> GameSettings:
 	if rs is int or rs is float:
 		s.render_scale = clampf(float(rs), RENDER_SCALES[0], 1.0)
 	var b: Variant = d.get("binds", {})
-	if b is Dictionary:
+	# Saves from before the key layout changed (KEYS_VERSION) drop their
+	# rebinds: an old swap would now land on a different, surprising key.
+	var v: Variant = d.get("keys_version", 1)
+	s.layout_changed = not d.is_empty() and (not (v is int or v is float) or int(v) < KEYS_VERSION)
+	if b is Dictionary and (v is int or v is float) and int(v) >= KEYS_VERSION:
 		for action in b:
 			var key: Variant = b[action]
 			if (key is int or key is float) and s.is_rebindable(str(action)) and not RESERVED.has(int(key)) and int(key) > 0:
 				s.binds[str(action)] = int(key)
-	# Two actions saved on one key (hand-edited file): keep the first only.
-	var seen := {}
-	for row in REBINDABLE:
-		var k := s.key_for(row[0])
-		if seen.has(k):
-			s.binds.erase(row[0])
-		seen[s.key_for(row[0])] = true
+	s._drop_clashes()
 	return s
 
 
@@ -112,7 +118,7 @@ static func _vol(v: Variant, fallback: float) -> float:
 func to_dict() -> Dictionary:
 	return {"master": master, "music": music, "sfx": sfx, "shake": shake, "quality": quality,
 		"fullscreen": fullscreen, "vsync": vsync, "fps_limit": fps_limit, "render_scale": render_scale,
-		"show_goals": show_goals, "binds": binds.duplicate()}
+		"show_goals": show_goals, "binds": binds.duplicate(), "keys_version": KEYS_VERSION}
 
 
 ## What [member quality] turns on (see [constant PRESETS]).
@@ -164,6 +170,24 @@ func _store(action: String, key: int) -> void:
 		binds.erase(action)
 	else:
 		binds[action] = key
+
+
+## Two actions on one key (a hand-edited file): the rebind that causes the
+## clash goes, so each key does one thing.
+func _drop_clashes() -> void:
+	for _i in REBINDABLE.size():
+		var seen := {}
+		var clash := ""
+		for row in REBINDABLE:
+			var k := key_for(row[0])
+			if seen.has(k):
+				# Undo whichever of the two was rebound (the later one first).
+				clash = row[0] if binds.has(row[0]) else str(seen[k])
+				break
+			seen[k] = row[0]
+		if clash == "" or not binds.has(clash):
+			return
+		binds.erase(clash)
 
 
 ## Puts every key back to its default.

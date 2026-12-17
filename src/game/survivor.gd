@@ -275,7 +275,7 @@ func _build_model() -> void:
 	_bubble.outline_size = 14
 	_bubble.outline_modulate = Color(0.05, 0.06, 0.1, 0.95)
 	_bubble.visible = false
-	_down_label = _make_label("쓰러짐! E로 살리기", Color("ff6b6b"), 1.2)
+	_down_label = _make_label("쓰러짐!", Color("ff6b6b"), 1.2)
 	_down_label.visible = false
 	_sick_label = _make_label("감염", Color("a8e040"), 2.5)
 	_sick_label.font_size = 32
@@ -733,7 +733,7 @@ func _animate_pose() -> void:
 		_down_label.modulate = Color(0.75, 0.75, 0.75)
 	elif stats.is_downed:
 		var left := int(ceil(stats.bleed_left))
-		_down_label.text = ("쓰러짐! E 살리기 · %s 업기" % game.key_label("coop")) + ("  %d초" % left if stats.bleed_seconds > 0.0 else "")
+		_down_label.text = ("쓰러짐! %s 살리기 · %s 업기" % [game.key_label("interact"), game.key_label("coop")]) + ("  %d초" % left if stats.bleed_seconds > 0.0 else "")
 		_down_label.modulate = Color(1, 1, 1) if stats.bleed_ratio() > 0.35 else Color(1, 0.6 + 0.4 * sin(_anim_t * 12.0), 0.6)
 	if carried_by and is_instance_valid(carried_by):
 		# Over the carrier's shoulders (소방관 업기), lying across them.

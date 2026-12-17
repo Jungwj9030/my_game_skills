@@ -69,7 +69,7 @@ func test_extra_keys_drop_ones_taken_by_another_action() -> void:
 
 
 func test_duplicate_keys_in_a_save_keep_only_the_first() -> void:
-	var s := GameSettings.from_dict({"binds": {"interact": KEY_Z, "eat": KEY_Z}})
+	var s := GameSettings.from_dict({"binds": {"interact": KEY_Z, "eat": KEY_Z}, "keys_version": GameSettings.KEYS_VERSION})
 	assert_int(s.key_for("interact")).is_equal(KEY_Z)
 	assert_int(s.key_for("eat")).is_equal(InputSetup.KEYS["eat"][0])
 
@@ -109,3 +109,25 @@ func test_show_goals_round_trips_and_defaults_on() -> void:
 	var s := GameSettings.new()
 	s.show_goals = false
 	assert_bool(GameSettings.from_dict(s.to_dict()).show_goals).is_false()
+
+
+func test_a_rebind_onto_a_default_key_does_not_leave_two_on_one_key() -> void:
+	# interact saved on F, which is now the flashlight's default.
+	var s := GameSettings.from_dict({"binds": {"interact": KEY_F}, "keys_version": GameSettings.KEYS_VERSION})
+	assert_int(s.key_for("interact")).is_not_equal(s.key_for("flashlight"))
+
+
+func test_saves_from_the_old_layout_drop_rebinds_and_say_so() -> void:
+	var old := GameSettings.from_dict({"music": 0.3, "binds": {"roll": KEY_Z}})
+	assert_dict(old.binds).is_empty()
+	assert_bool(old.layout_changed).is_true()
+	assert_float(old.music).is_equal(0.3)
+	var now := GameSettings.from_dict(GameSettings.new().to_dict())
+	assert_bool(now.layout_changed).is_false()
+	assert_bool(GameSettings.new().layout_changed).is_false()
+
+
+func test_rebinds_survive_a_save_round_trip_in_the_new_layout() -> void:
+	var s := GameSettings.new()
+	s.set_key("roll", KEY_Z)
+	assert_int(GameSettings.from_dict(s.to_dict()).key_for("roll")).is_equal(KEY_Z)
