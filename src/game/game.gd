@@ -1,6 +1,6 @@
 class_name Game
 extends Node3D
-## Root of one run of "서울, 세 번의 밤" (low-poly 3D, quarter view): owns the
+## Root of one run of "남쪽으로" (low-poly 3D, quarter view): owns the
 ## clock, the team stash, today's goals, the survivors and zombies, and decides
 ## win (survive night 3) and loss (all four survivors downed).
 ## Design: design/game-brief.md.
@@ -186,6 +186,11 @@ var profile: CharacterProfile
 var roster: CharacterRoster
 ## True while the character screen is up (the game is paused).
 var choosing_character := false
+## True while the title screen (logo, "press any key") is up. Shown once per
+## launch, before the character screen; demo and test runs skip it.
+var at_title := false
+## The title screen has been passed this launch (restarts skip it).
+static var _title_seen := false
 ## True when the profession screen makes a new character.
 var making_character := false
 ## True while the name screen is up (after picking the new character's job,
@@ -419,6 +424,7 @@ func _ready() -> void:
 	else:
 		_save_enabled = true
 		choosing_character = true
+		at_title = not _title_seen and not (_args.has("host") or _args.has("join") or _args.has("team"))
 		if roster.characters.is_empty():
 			# First time: no empty character list, straight to picking a job.
 			choosing_character = false
@@ -493,7 +499,17 @@ func _begin_run() -> void:
 
 ## True while a start screen (character, job, team size) is up.
 func in_menu() -> bool:
-	return choosing_team or choosing_profession or choosing_character or naming_character or in_lobby
+	return at_title or choosing_team or choosing_profession or choosing_character or naming_character or in_lobby
+
+
+## Called by the title screen on any key or click: on to the character (or
+## first job) screen.
+func leave_title() -> void:
+	if not at_title:
+		return
+	at_title = false
+	_title_seen = true
+	sfx.play_ui("click")
 
 
 ## A throwaway character for demo runs (`--class`, `--level`); never saved.
