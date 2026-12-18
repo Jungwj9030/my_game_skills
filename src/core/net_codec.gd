@@ -89,3 +89,47 @@ static func parse_address(text: String, default_port: int) -> Dictionary:
 	if host == "":
 		host = "127.0.0.1"
 	return {"host": host, "port": port}
+
+
+## The lobby id after "+connect_lobby" in [param args] (Steam starts the game
+## that way from an invite, and puts it in "게임 참가" connect strings), or 0.
+static func connect_lobby_arg(args: PackedStringArray) -> int:
+	for k in args.size() - 1:
+		if args[k] == "+connect_lobby" and args[k + 1].is_valid_int():
+			return maxi(int(args[k + 1]), 0)
+	return 0
+
+
+## Where someone joining a run already under way sits.
+## [param key]: who they are (same on every visit, see [method NetSession.player_key]).
+## [param away]: key → seat of people who dropped out this run.
+## [param held]: one bool per survivor, true when a person plays it.
+## Returns, in this order: their own old seat if a bot is minding it; a bot
+## nobody is coming back for; a new seat (= held.size()) while there are
+## fewer than [constant SEATS]; a bot someone else left; else -1 (full).
+static func pick_seat(key: String, away: Dictionary, held: Array) -> int:
+	if key != "" and away.has(key):
+		var own := int(away[key])
+		if own > 0 and own < held.size() and not bool(held[own]):
+			return own
+	var reserved: Array = []
+	for k in away:
+		if str(k) != key:
+			reserved.append(int(away[k]))
+	for k in range(1, held.size()):
+		if not bool(held[k]) and not reserved.has(k):
+			return k
+	if held.size() < SEATS:
+		return held.size()
+	for k in range(1, held.size()):
+		if not bool(held[k]):
+			return k
+	return -1
+
+
+## Seconds to wait before reconnect try [param n] (1, 2, 3...): quick at
+## first, then backing off. -1 once [param n] is past [param tries].
+static func retry_delay(n: int, tries: int) -> float:
+	if n < 1 or n > tries:
+		return -1.0
+	return minf(1.5 * pow(2.0, n - 1), 8.0)

@@ -1,7 +1,10 @@
 class_name LobbyUi
 extends CanvasLayer
-## Online co-op screens: on the team screen H opens a room and J joins one;
-## the lobby lists who is in, and the host starts with Enter.
+## Online co-op screens: on the team screen H opens a room (a Steam lobby
+## when Steam is running, else by IP), K opens one by IP and J joins one by
+## IP; Steam friends come in from invites. The lobby lists who is in, and the
+## host starts with Enter. In a run F2 brings friends in (opens a room around
+## a solo run, or the Steam invite list).
 ## Draws only while [member Game.in_lobby] (or the join box) is up; the rest
 ## of the start screens are the [Hud]'s.
 ## Design: design/gdd/online-coop.md.
@@ -43,10 +46,17 @@ func _unhandled_input(event: InputEvent) -> void:
 	if game == null or not (event is InputEventKey) or not event.pressed or event.echo:
 		return
 	var k := (event as InputEventKey).physical_keycode
+	if k == KEY_F2 and not game.in_menu() and not game.settings_open:
+		get_viewport().set_input_as_handled()
+		game.invite_friends()
+		return
 	if game.choosing_team and not game.codex_open:
 		if k == KEY_H:
 			get_viewport().set_input_as_handled()
-			game.open_room()
+			game.open_room(NetSession.ensure(get_tree()).steam_ready())
+		elif k == KEY_K:
+			get_viewport().set_input_as_handled()
+			game.open_room(false)
 		elif k == KEY_J:
 			get_viewport().set_input_as_handled()
 			_open_join_box()
@@ -64,6 +74,8 @@ func _unhandled_input(event: InputEvent) -> void:
 	if k == KEY_ESCAPE:
 		game.leave_room()
 		return
+	if (k == KEY_F2 or k == KEY_I) and game.net and not game.net.invite() and game.net.is_host():
+		game.toast(game.net.how_to_join())
 	if game.net == null or not game.net.is_host():
 		return
 	if k >= KEY_1 and k <= KEY_4:
@@ -106,12 +118,20 @@ func _draw_lobby() -> void:
 	if game == null or game.font == null:
 		return
 	var vs := _canvas.get_viewport_rect().size
+	var session := NetSession.ensure(get_tree())
 	if game.choosing_team and not game.codex_open:
 		# Hint under the team cards.
-		_text(Vector2(0, vs.y - 34), "온라인:  H 방 만들기  ·  J 친구 방에 들어가기 (IP)", 18, Color("8fe0ff"), vs.x,
-			HORIZONTAL_ALIGNMENT_CENTER)
+		var hint := "온라인:  H 스팀 방 만들기 (친구 초대)  ·  K IP로 방 만들기  ·  J IP로 들어가기" if session.steam_ready() \
+			else "온라인:  H 방 만들기  ·  J 친구 방에 들어가기 (IP)"
+		_text(Vector2(0, vs.y - 34), hint, 18, Color("8fe0ff"), vs.x, HORIZONTAL_ALIGNMENT_CENTER)
+		if not session.steam_ready():
+			_text(Vector2(0, vs.y - 12), session.steam.status, 13,
+				Color(1, 1, 1, 0.45), vs.x, HORIZONTAL_ALIGNMENT_CENTER)
 		return
 	if not game.in_lobby:
+		if not game.in_menu() and not game.ended and game.net and game.net.is_host():
+			_text(Vector2(0, vs.y - 12), "F2 친구 부르기 · 사람 %d명" % game.net.humans(), 14, Color(0.56, 0.88, 1.0, 0.55),
+				vs.x - 16, HORIZONTAL_ALIGNMENT_RIGHT)
 		return
 	_canvas.draw_rect(Rect2(Vector2.ZERO, vs), Color(0.02, 0.03, 0.05, 0.9))
 	if _joining:
@@ -125,13 +145,19 @@ func _draw_lobby() -> void:
 		return
 	var host := net.is_host()
 	_text(Vector2(0, vs.y * 0.14), "온라인 방" if host else "친구 방", 34, Color.WHITE, vs.x, HORIZONTAL_ALIGNMENT_CENTER)
-	if host:
+	if host and net.transport == "steam":
+		_text(Vector2(0, vs.y * 0.14 + 40), "F2 또는 I: 스팀 친구 초대", 22, Color("f2d14b"), vs.x,
+			HORIZONTAL_ALIGNMENT_CENTER)
+		_text(Vector2(0, vs.y * 0.14 + 68), "주소도 포트도 필요 없다. 친구는 초대를 수락하거나 친구 목록에서 '게임 참가'를 누르면 된다 · 시작한 뒤에도 들어올 수 있다",
+			14, Color(1, 1, 1, 0.65), vs.x, HORIZONTAL_ALIGNMENT_CENTER)
+	elif host:
 		_text(Vector2(0, vs.y * 0.14 + 40), "친구에게 알려줄 주소: " + net.address_text(), 20, Color("f2d14b"), vs.x,
 			HORIZONTAL_ALIGNMENT_CENTER)
 		_text(Vector2(0, vs.y * 0.14 + 68), "같은 집·와이파이면 그대로, 다른 곳이면 공유기에서 UDP %d 포트를 열거나 Tailscale·ZeroTier 같은 가상 랜을 써라" % NetSession.PORT,
 			14, Color(1, 1, 1, 0.65), vs.x, HORIZONTAL_ALIGNMENT_CENTER)
 	elif net.seats.is_empty():
-		_text(Vector2(0, vs.y * 0.14 + 40), "%s 에 연결하는 중…" % net.last_address, 20, Color("8fe0ff"), vs.x,
+		var where := "스팀 방" if net.transport == "steam" else net.last_address
+		_text(Vector2(0, vs.y * 0.14 + 40), "%s에 연결하는 중…" % where, 20, Color("8fe0ff"), vs.x,
 			HORIZONTAL_ALIGNMENT_CENTER)
 	else:
 		_text(Vector2(0, vs.y * 0.14 + 40), "들어왔다! 방장이 시작하기를 기다리는 중…", 20, Color("9fe08a"), vs.x,

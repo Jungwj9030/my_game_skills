@@ -325,7 +325,13 @@ func set_profession_data(id: String, data: Dictionary) -> void:
 	stamina = Stamina.from_defs(_mv, profession.bonus("bonus_stamina"), profession.mul("stamina_regen"),
 		profession.mul("roll_cost"))
 	_dress(id)
-	if _name_label:
+	refresh_label()
+
+
+## Updates the name tag over the head (name, job, [BOT]) after the name,
+## job or who controls this survivor changed.
+func refresh_label() -> void:
+	if _name_label and profession:
 		_name_label.text = "%s · %s%s" % [display_name, profession.display_name(), " [BOT]" if is_bot else ""]
 
 
