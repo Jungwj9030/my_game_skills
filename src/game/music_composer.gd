@@ -1,22 +1,29 @@
 class_name MusicComposer
 extends RefCounted
 ## Writes the game's music in code (no audio files, nothing to license): a
-## few small synthesized instruments (Karplus-Strong pluck, detuned-saw pad,
-## sine bass, drums, brass stab) placed on a timeline by note lists, rendered
-## into seamless loops. Notes running past the end wrap to the start, so each
-## loop joins without a click.
+## few small synthesized instruments (Karplus-Strong pluck, detuned-saw pad
+## with optional tremolo, short bowed-string strokes, sine bass, drums, brass)
+## placed on a timeline by note lists, rendered into seamless loops. Notes
+## running past the end wrap to the start, so each loop joins without a click.
+##
+## The score is written to feel hunted: a running ostinato on 3-3-2 accents,
+## a heartbeat kick, a ticking clock and minor-second clusters that never
+## resolve. Night and boss beds rise through their last bar into the loop.
 ##
 ## Beds ([method build_all]):
-## [br]- music_day: lonely A-minor guitar over a soft pad (72 BPM, 8 bars)
-## [br]- music_night: D-minor pulse with a slow dissonant swell (92 BPM, 8 bars)
-## [br]- music_hunt: taiko drums and brass for the same 8 night bars, layered
+## [br]- music_day: A-minor guitar ostinato with a heartbeat and a clock tick,
+##   strings creeping in over the second half (100 BPM, 8 bars)
+## [br]- music_night: D-minor running strings, heartbeat and tremolo clusters
+##   (120 BPM, 8 bars)
+## [br]- music_hunt: taiko, snare and brass for the same 8 night bars, layered
 ##   on top of music_night as zombies close in (same length, so they stay in step)
-## [br]- music_boss: driving drums and a heavy riff for the 거인 (110 BPM, 8 bars)
+## [br]- music_boss: double kick, a 16th-note riff and braams for the 거인
+##   (138 BPM, 8 bars)
 ## [br]Stingers: sting_boss (the 거인 appears), sting_horde (a group arrives),
 ## sting_spotted (I was seen at night).
 ##
-## Usage: `var streams := MusicComposer.build_all()` (≈1 s of work: run it on
-## a worker thread, see [Sfx]).
+## Usage: `var streams := MusicComposer.build_all()` (a few seconds of work:
+## run it on a worker thread, see [Sfx]).
 
 const RATE := 22050
 
@@ -60,16 +67,22 @@ func _put(i: int, v: float) -> void:
 		_buf[i] += v
 
 
-## Normalises to [param peak] and packs into a 16-bit WAV.
-func _finish(peak: float = 0.85) -> AudioStreamWAV:
+## Normalises to [param peak] and packs into a 16-bit WAV. [param drive]
+## above 1 squeezes the loudest hits through a soft clip first (tanh), so the
+## whole piece sits louder and denser at the same peak.
+func _finish(peak: float = 0.85, drive: float = 1.0) -> AudioStreamWAV:
 	var top := 0.0001
 	for v in _buf:
 		top = maxf(top, absf(v))
-	var g := peak / top
+	var g := 1.0 / top
+	var shape := 1.0 / tanh(drive) if drive > 1.0 else 1.0
 	var data := PackedByteArray()
 	data.resize(_len * 2)
 	for i in _len:
-		data.encode_s16(i * 2, int(clampf(_buf[i] * g, -1.0, 1.0) * 30000.0))
+		var x := _buf[i] * g
+		if drive > 1.0:
+			x = tanh(x * drive) * shape
+		data.encode_s16(i * 2, int(clampf(x * peak, -1.0, 1.0) * 30000.0))
 	var w := AudioStreamWAV.new()
 	w.format = AudioStreamWAV.FORMAT_16_BITS
 	w.mix_rate = RATE
@@ -107,7 +120,9 @@ func pluck(t: float, m: float, dur: float, vol: float, bright: float = 0.5) -> v
 
 
 ## Soft pad: three detuned saws through a low-pass, slow swell in and out.
-func pad(t: float, m: float, dur: float, vol: float, attack: float = 0.8, cutoff: float = 0.08) -> void:
+## [param trem_hz] above 0 chops it into bowed tremolo at that many strokes a
+## second (strings shivering).
+func pad(t: float, m: float, dur: float, vol: float, attack: float = 0.8, cutoff: float = 0.08, trem_hz: float = 0.0) -> void:
 	var f := freq(m) / RATE
 	var start := int(t * RATE)
 	var total := int(dur * RATE)
@@ -125,6 +140,8 @@ func pad(t: float, m: float, dur: float, vol: float, attack: float = 0.8, cutoff
 		p2 -= floorf(p2)
 		y += ((p0 + p1 + p2) * 0.6667 - 1.0 - y) * cutoff
 		var env := minf(minf(i / att, (total - i) / att), 1.0)
+		if trem_hz > 0.0:
+			env *= 0.3 + 0.7 * absf(sin(PI * trem_hz * float(i) / RATE))
 		_put(start + i, y * vol * env)
 
 
@@ -211,124 +228,238 @@ func swell(t: float, dur: float, vol: float) -> void:
 		_put(start + i, y * k * k * vol)
 
 
+## Short bowed-string stroke (spiccato): two detuned saws with a bright bite
+## that closes fast. Played in runs, it drives the night bed.
+func spic(t: float, m: float, dur: float, vol: float, bright: float = 0.3) -> void:
+	var f := freq(m) / RATE
+	var start := int(t * RATE)
+	var total := int(dur * RATE)
+	var p0 := 0.0
+	var p1 := 0.5
+	var y := 0.0
+	for i in total:
+		var tt := float(i) / RATE
+		p0 += f
+		p1 += f * 1.007
+		p0 -= floorf(p0)
+		p1 -= floorf(p1)
+		y += (p0 + p1 - 1.0 - y) * (0.04 + bright * exp(-tt * 30.0))
+		var env := minf(tt / 0.004, 1.0) * pow(maxf(1.0 - tt / dur, 0.0), 2.0)
+		_put(start + i, y * env * vol)
+
+
+## Snare: a crack of filtered noise over a short tone.
+func snare(t: float, vol: float, length: float = 0.2) -> void:
+	var start := int(t * RATE)
+	var y := 0.0
+	for i in int(length * RATE):
+		var tt := float(i) / RATE
+		y += (_rng.randf_range(-1.0, 1.0) - y) * 0.55
+		var tone := sin(TAU * 185.0 * tt) * exp(-tt * 35.0)
+		_put(start + i, (y * exp(-tt * 18.0) + tone * 0.6) * vol)
+
+
+## A saw sliding from note [param m0] to [param m1] while it grows louder:
+## the rise that pulls a loop back to its start.
+func sweep(t: float, dur: float, m0: float, m1: float, vol: float) -> void:
+	var start := int(t * RATE)
+	var total := int(dur * RATE)
+	var ph := 0.0
+	var y := 0.0
+	for i in total:
+		var k := float(i) / total
+		ph += freq(lerpf(m0, m1, k)) / RATE
+		ph -= floorf(ph)
+		y += (ph * 2.0 - 1.0 - y) * lerpf(0.03, 0.2, k)
+		_put(start + i, y * k * k * vol)
+
+
 # --- Pieces ------------------------------------------------------------------
 
+## 3-3-2 accents for a bar of 16ths: strong on 1, the "and" of 2, and 4.
+const ACCENT := [1.0, 0.45, 0.55, 0.9, 0.45, 0.55, 0.9, 0.45, 0.55, 0.45, 0.6, 0.9, 0.45, 0.55, 0.9, 0.5]
+
+
+## A heartbeat: lub-dub on the kick.
+func _heart(t: float, vol: float) -> void:
+	kick(t, vol, 42.0)
+	kick(t + 0.17, vol * 0.7, 46.0)
+
+
 func _day() -> AudioStreamWAV:
-	var beat := 60.0 / 72.0
+	var beat := 60.0 / 100.0
 	var bar := beat * 4.0
 	_begin(bar * 8.0, true)
-	# Am | Am | F | F | C | C | G | E  (chord tones as MIDI notes)
-	var chords := [[57, 60, 64], [57, 60, 64], [53, 57, 60], [53, 57, 60], [48, 55, 60], [48, 55, 60], [55, 59, 62], [52, 56, 59]]
-	var roots := [45, 45, 41, 41, 48, 48, 43, 40]
+	# Am | Am | F | F | Dm | Dm | E | E  — roots, and the guitar's 8-note cell
+	# over each (a flat second on the 5th eighth keeps it from settling).
+	var roots := [45, 45, 41, 41, 38, 38, 40, 40]
+	var cell := [12, 12, 15, 12, 13, 12, 19, 12]
 	for b in 8:
-		for m in chords[b]:
-			pad(b * bar, float(m), bar + 0.6, 0.18, 1.0, 0.05)
-		bass(b * bar, roots[b], beat * 2.0, 0.35)
-		bass(b * bar + beat * 2.0, roots[b], beat * 2.0, 0.22)
-		# A quiet broken chord on the guitar under the tune.
-		for k in 3:
-			pluck(b * bar + beat * (0.5 + k), float(chords[b][k]) + 12.0, beat * 2.0, 0.12, 0.3)
-	# The tune: [beat, note, length in beats]. Sparse, with room to breathe.
-	var tune := [[0, 76, 1], [1, 72, 1], [2, 69, 2], [6, 72, 0.5], [6.5, 74, 1.5],
-		[8, 77, 1], [9, 76, 1], [10, 72, 2], [14, 69, 2],
-		[16, 67, 1], [17, 72, 1], [18, 76, 2], [21, 74, 1], [22, 72, 2],
-		[24, 74, 1], [25, 71, 1], [26, 67, 2], [28, 68, 2], [30, 71, 2]]
+		var t0 := b * bar
+		var r: int = roots[b]
+		for e in 8:
+			var acc := 1.0 if e == 0 or e == 3 or e == 6 else 0.6
+			pluck(t0 + e * beat * 0.5, float(r + cell[e]), beat * 0.7, 0.16 * acc, 0.2)
+		bass(t0, r - 12, beat * 1.4, 0.38)
+		bass(t0 + beat * 1.5, r - 12, beat * 1.0, 0.22)
+		bass(t0 + beat * 3.0, r - 12, beat * 1.0, 0.25)
+		_heart(t0, 0.32 if b < 4 else 0.42)
+		for q in 4:
+			tick(t0 + q * beat, 0.06 if q % 2 == 0 else 0.1, 0.025)
+		if b >= 4:
+			tick(t0 + beat * 2.5, 0.05, 0.02)
+			tick(t0 + beat * 3.5, 0.05, 0.02)
+	# A low A that never lets go, two halves overlapping through the loop.
+	for half in 2:
+		for m in [33, 45]:
+			pad(half * bar * 4.0, float(m), bar * 4.0 + 1.5, 0.14, 1.2, 0.04)
+	# Strings creep in: a minor-second shiver over the second half.
+	pad(bar * 4.0, 69.0, bar * 2.0, 0.08, bar, 0.06, 6.67)
+	pad(bar * 4.0, 70.0, bar * 2.0, 0.07, bar, 0.06, 6.67)
+	pad(bar * 6.0, 68.0, bar * 2.0, 0.09, bar * 0.5, 0.07, 6.67)
+	pad(bar * 6.0, 71.0, bar * 2.0, 0.08, bar * 0.5, 0.07, 6.67)
+	# The tune: [beat, note, length in beats]. Few notes, each one leaning.
+	var tune := [[0, 76, 2], [2.5, 77, 1.5], [4, 76, 3], [8, 72, 1.5], [9.5, 73, 2.5],
+		[16, 74, 2], [18.5, 75, 1.5], [20, 74, 3], [24, 71, 1], [25, 72, 1], [26, 68, 4]]
 	for n in tune:
-		pluck(float(n[0]) * beat, float(n[1]), float(n[2]) * beat + 1.2, 0.3, 0.6)
-	return _finish(0.8)
+		pluck(float(n[0]) * beat, float(n[1]), float(n[2]) * beat + 1.0, 0.24, 0.6)
+	swell(bar * 7.0 + beat * 2.0, beat * 2.0, 0.12)
+	return _finish(0.8, 2.0)
+
+
+## Night: D | D | Bb | Bb | G | G | A | A, in 16ths at 120 BPM.
+const NIGHT_BPM := 120.0
+const NIGHT_ROOTS := [50, 50, 46, 46, 43, 43, 45, 45]
 
 
 func _night() -> AudioStreamWAV:
-	var beat := 60.0 / 92.0
+	var beat := 60.0 / NIGHT_BPM
 	var bar := beat * 4.0
+	var s16 := beat * 0.25
 	_begin(bar * 8.0, true)
+	# Running strings: the root, its octave and the flat second on a 3-3-2 grid.
+	var cell := [0, 0, 12, 0, 0, 12, 0, 0, 1, 0, 12, 0, 0, 10, 0, 7]
 	for b in 8:
-		var root := 38 if b < 4 else (34 if b < 6 else 37)
+		var t0 := b * bar
+		var r: int = NIGHT_ROOTS[b]
+		for e in 16:
+			spic(t0 + e * s16, float(r + cell[e]), s16 * 1.6, 0.2 * ACCENT[e], 0.25 + 0.2 * ACCENT[e])
+		bass(t0, r - 12, beat * 1.4, 0.42)
+		bass(t0 + beat * 1.5, r - 12, beat * 1.4, 0.32)
+		bass(t0 + beat * 3.0, r - 12, beat * 0.9, 0.3)
+		_heart(t0, 0.5)
+		if b >= 4:
+			_heart(t0 + beat * 2.0, 0.4)
 		for e in 8:
-			var acc := 1.0 if e % 4 == 0 else (0.7 if e % 2 == 0 else 0.45)
-			bass(b * bar + e * beat * 0.5, root, beat * 0.45, 0.32 * acc)
-		tick(b * bar + beat * 1.5, 0.15)
-		tick(b * bar + beat * 3.5, 0.12)
-	# A slow dissonant swell: D–Eb–A, then Bb–B over the second half.
-	for m in [50, 51, 57]:
-		pad(0.0, m, bar * 4.0, 0.16, bar * 1.6, 0.04)
-	for m in [46, 47, 53]:
-		pad(bar * 4.0, m, bar * 4.0, 0.16, bar * 1.6, 0.04)
-	# Glassy high notes, far apart.
-	for pick in [[3, 86], [11, 85], [19, 81], [27, 87]]:
-		pluck(float(pick[0]) * beat, float(pick[1]), 3.0, 0.08, 0.9)
-	return _finish(0.75)
+			tick(t0 + (e + 0.5) * beat * 0.5, 0.09, 0.025)
+	# Dark low clusters underneath, and high strings shivering a half step apart.
+	for half in 2:
+		var lo: Array = [38, 39, 45] if half == 0 else [31, 32, 38]
+		for m in lo:
+			pad(half * bar * 4.0, float(m), bar * 4.0 + 1.0, 0.12, bar, 0.04)
+		var hi: Array = [74, 75] if half == 0 else [79, 80]
+		for m in hi:
+			pad(half * bar * 4.0, float(m), bar * 4.0, 0.06 + 0.02 * half, bar * 1.5, 0.05, 8.0)
+	sweep(bar * 7.0, bar, 50.0, 62.0, 0.12)
+	swell(bar * 7.0, bar, 0.18)
+	return _finish(0.8, 2.0)
 
 
 func _hunt() -> AudioStreamWAV:
-	var beat := 60.0 / 92.0
+	var beat := 60.0 / NIGHT_BPM
 	var bar := beat * 4.0
+	var s16 := beat * 0.25
 	_begin(bar * 8.0, true)
 	for b in 8:
 		var t0 := b * bar
-		taiko(t0, 0.9, 62.0)
-		taiko(t0 + beat * 2.5, 0.6, 70.0)
-		taiko(t0 + beat * 3.0, 0.5, 80.0)
-		for e in 8:
-			tick(t0 + e * beat * 0.5, 0.12 if e % 2 == 0 else 0.07, 0.03)
+		# Taiko on the 3-3-2 grid, a snare on 2 and 4, hats running in 16ths.
+		taiko(t0, 1.0, 58.0)
+		taiko(t0 + s16 * 6.0, 0.7, 66.0)
+		taiko(t0 + s16 * 11.0, 0.75, 62.0)
+		taiko(t0 + s16 * 14.0, 0.6, 72.0)
+		snare(t0 + beat, 0.4)
+		snare(t0 + beat * 3.0, 0.45)
+		for e in 16:
+			tick(t0 + e * s16, 0.1 if e % 4 == 2 else 0.05, 0.02)
 		if b % 4 == 3:
-			for s in 4:
-				taiko(t0 + beat * (3.0 + s * 0.25), 0.35 + s * 0.12, 90.0 - s * 6.0)
-	brass(0.0, [38, 45, 50], beat * 3.0, 0.45)
-	brass(bar * 4.0, [34, 41, 46], beat * 3.0, 0.45)
-	brass(bar * 6.0, [37, 44, 49], beat * 3.0, 0.5)
-	return _finish(0.85)
+			for s in 8:
+				snare(t0 + beat * 2.0 + s * s16, 0.15 + s * 0.05, 0.12)
+	# Brass hits on every chord change, and a scream of strings above.
+	var stabs := [[38, 45, 50, 51], [34, 41, 46, 47], [31, 38, 43, 44], [33, 40, 45, 46]]
+	for k in 4:
+		brass(k * bar * 2.0, stabs[k], beat * 1.5, 0.4)
+		brass(k * bar * 2.0 + bar + beat * 2.5, stabs[k].slice(0, 3), beat * 0.5, 0.3)
+	for m in [86, 87]:
+		pad(0.0, float(m), bar * 8.0, 0.05, bar * 2.0, 0.06, 12.0)
+	return _finish(0.85, 2.0)
 
 
 func _boss() -> AudioStreamWAV:
-	var beat := 60.0 / 110.0
+	var beat := 60.0 / 138.0
 	var bar := beat * 4.0
+	var s16 := beat * 0.25
 	_begin(bar * 8.0, true)
-	var riff := [26, 26, 29, 26, 27, 26, 31, 30]
+	var riff := [0, 0, 12, 0, 0, 13, 0, 0, 12, 0, 0, 13, 3, 1, 0, -1]
+	var shift := [0, 0, 0, 0, 1, 1, -2, 3]
 	for b in 8:
 		var t0 := b * bar
-		kick(t0, 0.9, 40.0)
-		kick(t0 + beat * 1.5, 0.6, 40.0)
-		kick(t0 + beat * 2.0, 0.8, 40.0)
-		taiko(t0 + beat * 1.0, 0.55, 95.0)
-		taiko(t0 + beat * 3.0, 0.65, 95.0)
+		var r: int = 38 + shift[b]
+		# Double kick in eighths (16ths in the last two bars), snare on 2 and 4.
+		var kicks := 8 if b < 6 else 16
+		for e in kicks:
+			kick(t0 + e * bar / kicks, 0.75 if e % 2 == 0 else 0.55, 38.0)
+		snare(t0 + beat, 0.55)
+		snare(t0 + beat * 3.0, 0.6)
+		taiko(t0, 0.7, 60.0)
 		for e in 8:
-			tick(t0 + e * beat * 0.5, 0.1, 0.03)
-		# Heavy low riff: eighth notes on a dirty saw.
-		for e in 8:
-			var m: float = riff[e] + (0 if b < 6 else (1 if b == 6 else 3))
-			brass(t0 + e * beat * 0.5, [m, m + 12.0], beat * 0.45, 0.32)
-		if b % 2 == 1:
-			brass(t0 + beat * 2.0, [50, 53, 57], beat * 1.5, 0.3)
-	for b in [0, 4]:
-		for m in [62, 63]:
-			pad(b * bar, m, bar * 4.0, 0.1, bar, 0.12)
-	return _finish(0.9)
+			tick(t0 + e * beat * 0.5, 0.09, 0.03)
+		# The riff: 16th notes in octaves on a dirty saw.
+		for e in 16:
+			var m := float(r + riff[e])
+			brass(t0 + e * s16, [m, m + 12.0], s16 * 0.9, 0.24 * ACCENT[e] + 0.06)
+		if b == 7:
+			for s in 8:
+				snare(t0 + beat * 2.0 + s * s16, 0.2 + s * 0.06, 0.1)
+	# Braams at the top of each half, strings screaming above.
+	for half in 2:
+		brass(half * bar * 4.0, [26, 33, 38, 39], bar * 1.5, 0.45)
+		for m in [74, 75, 81]:
+			pad(half * bar * 4.0, float(m), bar * 4.0 + 0.5, 0.05, bar * 0.5, 0.1, 9.2)
+	sweep(bar * 7.0, bar, 38.0, 62.0, 0.1)
+	return _finish(0.9, 2.5)
 
 
 func _sting_boss() -> AudioStreamWAV:
-	_begin(4.0, false)
-	swell(0.0, 1.0, 0.35)
-	kick(1.0, 1.0, 32.0)
-	taiko(1.0, 0.8, 55.0)
-	brass(1.0, [26, 33, 38, 39], 2.8, 0.7)
+	_begin(4.5, false)
+	swell(0.0, 1.2, 0.4)
+	sweep(0.0, 1.2, 38.0, 62.0, 0.2)
+	kick(1.2, 1.0, 30.0)
+	taiko(1.2, 0.9, 50.0)
+	snare(1.2, 0.5, 0.3)
+	brass(1.2, [26, 33, 38, 39], 3.2, 0.75)
+	for m in [86, 87]:
+		pad(1.2, float(m), 2.6, 0.08, 0.05, 0.08, 12.0)
 	return _finish(0.95)
 
 
 func _sting_horde() -> AudioStreamWAV:
-	_begin(3.0, false)
+	_begin(3.2, false)
 	for m in [62, 63, 69]:
-		pad(0.0, m, 2.0, 0.2, 1.6, 0.06)
-	swell(0.4, 1.6, 0.25)
-	taiko(2.0, 0.9, 60.0)
-	brass(2.0, [38, 45], 0.9, 0.35)
-	return _finish(0.85)
+		pad(0.0, float(m), 1.9, 0.14, 1.4, 0.06, 10.0)
+	sweep(0.2, 1.6, 45.0, 63.0, 0.2)
+	swell(0.4, 1.4, 0.25)
+	taiko(1.8, 1.0, 56.0)
+	taiko(2.05, 0.7, 64.0)
+	brass(1.8, [38, 45, 50, 51], 1.2, 0.45)
+	return _finish(0.9)
 
 
 func _sting_spotted() -> AudioStreamWAV:
 	_begin(1.4, false)
-	brass(0.0, [74, 75], 0.5, 0.35)
-	pluck(0.0, 86.0, 1.2, 0.25, 0.9)
-	pluck(0.02, 87.0, 1.2, 0.2, 0.9)
-	taiko(0.0, 0.5, 75.0)
-	return _finish(0.7)
+	brass(0.0, [74, 75, 80], 0.45, 0.4)
+	snare(0.0, 0.4, 0.15)
+	taiko(0.0, 0.6, 70.0)
+	for m in [86, 87]:
+		pad(0.0, float(m), 1.2, 0.08, 0.02, 0.1, 14.0)
+	pluck(0.0, 86.0, 1.2, 0.2, 0.9)
+	return _finish(0.75)
