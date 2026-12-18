@@ -120,6 +120,8 @@ func build(map: Dictionary, balance: Balance, rng: RandomNumberGenerator, font: 
 				_decor.ceiling_light(streetlights.back())
 			else:
 				_build_lamp(streetlights.back())
+	for p in map.get("props", []):
+		KoreaProps.block(self, p)
 	if visuals:
 		for p in map.get("props", []):
 			_build_prop(p)
@@ -276,6 +278,30 @@ func _label(text: String, pos: Vector3, px: int, col: Color) -> Label3D:
 	return l
 
 
+## A shop or place sign: always in Hangul (it is part of the place). When
+## the game is in another language a smaller translated line hangs under it.
+func sign_label(text: String, pos: Vector3, px: int, col: Color, billboard: bool = false) -> Label3D:
+	var l := _label(text, pos, px, col)
+	l.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+	if billboard:
+		l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	var en := Lang.t(text)
+	if en != text and Lang.has_korean(text):
+		var sub := Label3D.new()
+		sub.text = en
+		sub.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+		sub.font = _font
+		sub.font_size = maxi(int(px * 0.42), 18)
+		sub.pixel_size = 0.01
+		sub.modulate = Color(col, col.a * 0.9)
+		sub.outline_size = 6
+		sub.outline_modulate = Color(0, 0, 0, 0.6)
+		sub.billboard = l.billboard
+		sub.position = Vector3(0, -px * 0.0075, 0.01)
+		l.add_child(sub)
+	return l
+
+
 # --- Map pieces -------------------------------------------------------------
 
 func _add_bounds() -> void:
@@ -355,7 +381,7 @@ func _build_shelter(d: Dictionary, is_safehouse: bool, balance: Balance, rng: Ra
 		box(Vector3(0.15, 2.4, 0.15), to3(Vector2(r.get_center().x + r.size.x * 0.2, sign_z), 1.2), Color("444444"))
 		box(Vector3(r.size.x * 0.5, 0.9, 0.12), to3(Vector2(r.get_center().x, sign_z), 2.3), sign_col)
 		if _font:
-			_label(sh.name, to3(Vector2(r.get_center().x, sign_z + 0.08), 2.3), 72, Color("f0e6c8"))
+			sign_label(sh.name, to3(Vector2(r.get_center().x, sign_z + 0.08), 2.3), 72, Color("f0e6c8"))
 		if not is_safehouse:
 			_build_interior(sh)
 	var gaps := {"north": [], "south": [], "west": [], "east": []}
@@ -623,6 +649,9 @@ func _draw_building(r: Rect2, h: float, b: Dictionary) -> void:
 	if WorldDecor.draws(kind):
 		_decor.building(kind, r, h, b)
 		return
+	if KoreaProps.draws(kind):
+		KoreaProps.building(self, r, h, b)
+		return
 	var base := Color(b.get("color", "cccccc"))
 	var sign_col := Color(b.get("sign_color", "333333"))
 	if kind == "car":
@@ -675,7 +704,9 @@ func _draw_building(r: Rect2, h: float, b: Dictionary) -> void:
 		wx += 1.6
 	box(Vector3(r.size.x * 0.9, 0.7, 0.12), Vector3(r.get_center().x, h - 0.45, fz + 0.04), sign_col, 0.5)
 	if _font:
-		_label(b.get("name", ""), Vector3(r.get_center().x, h - 0.45, fz + 0.12), 56, Color.WHITE)
+		sign_label(str(b.get("name", "")), Vector3(r.get_center().x, h - 0.45, fz + 0.12), 56, Color.WHITE)
+	if kind == "apartment":
+		KoreaProps.apartment(self, r, h, b)
 	match kind:
 		"convenience":
 			for k in 8:
@@ -746,7 +777,7 @@ func _draw_car(r: Rect2, h: float, b: Dictionary, base: Color) -> void:
 		box(sz.call(_deco_rng.randf_range(0.3, 0.7), 0.25, 0.02), rp + Vector3(0, lift + body_h * 0.35, 0), Color("6a3a1e"))
 	if _font and is_bus:
 		var lp := Vector2(c.x, r.end.y + 0.02) if along_x else Vector2(r.end.x + 0.02, c.y)
-		var lbl := _label(str(b.get("text", "마을버스 02")), to3(lp, lift + body_h * 0.6), 40, Color.WHITE)
+		var lbl := sign_label(str(b.get("text", "마을버스 02")), to3(lp, lift + body_h * 0.6), 40, Color.WHITE)
 		if not along_x:
 			lbl.rotation.y = PI * 0.5
 
@@ -1061,6 +1092,9 @@ func _build_prop(p: Dictionary) -> void:
 			box(Vector3(0.9, 0.9, 0.9), to3(pos, 0.45), Color("8a6a40"))
 		"counter":
 			box(Vector3(3.8, 1.0, 0.8), to3(pos, 0.5), Color("6b6156"))
+		var other:
+			if KoreaProps.has(str(other)):
+				KoreaProps.build(self, p)
 
 
 # --- Queries (plane coordinates) -------------------------------------------

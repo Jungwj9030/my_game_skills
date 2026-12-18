@@ -191,7 +191,7 @@ func draw(h: Hud, vs: Vector2) -> void:
 			continue
 		n += 1
 		var label := "%d %s" % [n, s.display_name]
-		var tw := game.font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x + 14
+		var tw := game.font.get_string_size(game.relabel(label), HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x + 14
 		var tr := Rect2(tx, top + 2, tw, 22)
 		var sb := StyleBoxFlat.new()
 		sb.bg_color = Color(0.56, 0.88, 0.75, 0.3) if s == t else Color(1, 1, 1, 0.07)
@@ -220,7 +220,7 @@ func draw(h: Hud, vs: Vector2) -> void:
 	elif t and not SupplyShare.is_none(ask):
 		send_label = "%s에게 거래 제안 (Enter)" % t.display_name
 	for b in [[send_label, "send"], ["비우기 (Backspace)", "clear"], ["전부 보관함에 (Q)", "put_all"], ["닫기", "close"]]:
-		var bw := game.font.get_string_size(str(b[0]), HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x + 22
+		var bw := game.font.get_string_size(game.relabel(str(b[0])), HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x + 22
 		var br := Rect2(bx, by + 30, bw, 28)
 		var on: bool = b[1] != "put_all" or box != null
 		var sb := StyleBoxFlat.new()
@@ -274,13 +274,13 @@ func _rows(h: Hud, at: Vector2, w: float, items: Dictionary, kind: String, bag: 
 ## "줄 것: [탄약 10 ×] …" chips; clicking one removes it. Returns the end x.
 func _chips(h: Hud, at: Vector2, title: String, d: Dictionary, kind: String) -> float:
 	h._text(at, title + ":", 14, Color(1, 1, 1, 0.75))
-	var x := at.x + game.font.get_string_size(title + ":", HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x + 8
+	var x := at.x + game.font.get_string_size(game.relabel(title + ":"), HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x + 8
 	if SupplyShare.is_none(d):
 		h._text(Vector2(x, at.y), "없음", 14, Color(1, 1, 1, 0.4))
 		return x + 40
 	for item in d:
 		var label := "%s %d ×" % [Game.ITEM_NAMES.get(item, item), int(d[item])]
-		var cw := game.font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x + 14
+		var cw := game.font.get_string_size(game.relabel(label), HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x + 14
 		var cr := Rect2(x, at.y - 15, cw, 21)
 		var sb := StyleBoxFlat.new()
 		sb.bg_color = Color(1, 0.88, 0.54, 0.22)

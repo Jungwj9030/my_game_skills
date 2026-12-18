@@ -459,6 +459,48 @@
         57,
         21
       ]
+    },
+    {
+      "kind": "pojangmacha",
+      "pos": [
+        24.0,
+        37.0
+      ],
+      "text": "꼼장어 · 회"
+    },
+    {
+      "kind": "pojangmacha",
+      "pos": [
+        52.5,
+        37.2
+      ],
+      "text": "어묵 · 소주"
+    },
+    {
+      "kind": "parasol_table",
+      "pos": [
+        27.5,
+        29.6
+      ],
+      "color": "c8281e",
+      "chair": "2a6ab0"
+    },
+    {
+      "kind": "shelter_sign",
+      "pos": [
+        40.8,
+        32.55
+      ],
+      "y": 1.8
+    },
+    {
+      "kind": "banner",
+      "pos": [
+        37.5,
+        36.2
+      ],
+      "length": 5.0,
+      "text": "피난선 승선 대기 — 승선권을 준비하세요"
     }
   ],
   "roads": {

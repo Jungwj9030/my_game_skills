@@ -281,6 +281,13 @@ func _toggle(g: Control, on: bool, on_set: Callable) -> void:
 
 func _graphics_tab() -> Control:
 	var g := _grid("그래픽")
+	_row_label(g, "언어 · Language", "글자가 바로 바뀐다 · Text changes right away")
+	var ln: Array = []
+	for code in Lang.LANGS:
+		ln.append(Lang.LANG_NAMES[code])
+	_choice(g, ln, Lang.LANGS.find(Lang.locale), func(i: int) -> void:
+		settings.language = Lang.LANGS[i]
+		Lang.use(settings.language))
 	_row_label(g, "그래픽 품질", "낮음: 그림자·안개·연기를 줄여 느린 PC에서 부드럽게")
 	var qn: Array = []
 	for q in GameSettings.QUALITIES:

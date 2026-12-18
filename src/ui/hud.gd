@@ -133,6 +133,7 @@ func _sync_name_box(vs: Vector2) -> void:
 ## Adds [param msg] to the message log ("{k:action}" tokens become this
 ## player's keys, so a host's message names each friend's own keys).
 func push_message(msg: String) -> void:
+	_chime(msg)
 	_messages.append({"text": game.relabel(msg) if game else msg, "t": MESSAGE_SECONDS})
 	while _messages.size() > MAX_MESSAGES:
 		_messages.pop_front()
@@ -145,8 +146,22 @@ func set_paused(p: bool) -> void:
 
 ## Shows a 재난문자-style banner for a few seconds.
 func show_alert(msg: String) -> void:
+	_chime(msg)
 	_alert_text = game.relabel(msg) if game else msg
 	_alert_t = 7.0
+
+
+## Seconds the alert banner stays on screen.
+func alert_left() -> float:
+	return _alert_t
+
+
+## The 재난문자 alarm or a place's announcement chime for [param msg].
+func _chime(msg: String) -> void:
+	if game and game.sfx and game.balance:
+		var snd := Broadcasts.sound_for(msg, game.balance)
+		if snd != "":
+			game.sfx.play_ui(snd, -3.0)
 
 
 ## True while the pause overlay is up.
@@ -272,7 +287,12 @@ func hit_marker(killed: bool) -> void:
 
 func _text(pos: Vector2, s: String, size: int, col: Color = Color.WHITE, width: float = -1,
 		align: HorizontalAlignment = HORIZONTAL_ALIGNMENT_LEFT) -> void:
-	s = game.relabel(s)  # "{k:eat}" → the player's key
+	s = game.relabel(s)  # "{k:eat}" → the player's key (and the chosen language)
+	if width > 0.0:
+		# Longer translations shrink to fit their box instead of running off it.
+		var full := game.font.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
+		if full > width:
+			size = maxi(int(size * width / full), 9)
 	_canvas.draw_string_outline(game.font, pos, s, align, width, size, 4, Color(0, 0, 0, 0.8))
 	_canvas.draw_string(game.font, pos, s, align, width, size, col)
 
@@ -656,7 +676,7 @@ func _draw_bottom_bar(vs: Vector2) -> void:
 	for h in _hints:
 		var hw := _key(Vector2(hx, r.position.y + 72), game.key_label(h[0]), 11)
 		_text(Vector2(hx + hw + 4, r.position.y + 71), h[1], 12, Color(1, 1, 1, 0.7))
-		hx += hw + 12 + game.font.get_string_size(h[1], HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x
+		hx += hw + 12 + game.font.get_string_size(game.relabel(h[1]), HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x
 	# Noise meter: fills with gunfire; full brings a horde.
 	var ratio := game.noise.ratio()
 	var nr := Rect2(r.position.x + 58, r.position.y - 20, 220, 10)
@@ -814,7 +834,7 @@ func _draw_prompt(vs: Vector2) -> void:
 	# "E 길게: …" → key badge + text.
 	var text := prompt.trim_prefix("E 길게: ")
 	var has_key := text != prompt
-	var tw := game.font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 17).x
+	var tw := game.font.get_string_size(game.relabel(text), HORIZONTAL_ALIGNMENT_LEFT, -1, 17).x
 	var total := tw + (40 if has_key else 0)
 	var x := vs.x * 0.5 - total * 0.5
 	var y := vs.y * 0.5 + 96
@@ -838,7 +858,7 @@ func _draw_grab(vs: Vector2) -> void:
 	_text(Vector2(0, y) + jit, "붙잡혔다!", 26, Color("ff6a5a"), vs.x, HORIZONTAL_ALIGNMENT_CENTER)
 	var key := game.key_label("roll")
 	var line := "연타해서 뿌리치기 · 동료가 때려도 풀린다"
-	var tw := game.font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
+	var tw := game.font.get_string_size(game.relabel(line), HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
 	var x := vs.x * 0.5 - (tw + 40 + 6 * key.length()) * 0.5
 	var kw := _key(Vector2(x, y + 24), key, 15)
 	_text(Vector2(x + kw + 8, y + 24), line, 15, Color(1, 1, 1, 0.9))
@@ -1310,7 +1330,7 @@ func _draw_order(vs: Vector2, pk: Dictionary) -> void:
 	var who := game.ping_by
 	var by := who.display_name if who and is_instance_valid(who) else ""
 	var t := "동료 명령: %s%s  %d초 · 취소는 휠에서 '각자 움직여'" % ["%s → " % by if by != "" else "", pk.get("text", ""), int(ceil(game.ping_time_left))]
-	var w := game.font.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x + 24
+	var w := game.font.get_string_size(game.relabel(t), HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x + 24
 	var y := vs.y - 150.0
 	_canvas.draw_rect(Rect2(vs.x * 0.5 - w * 0.5, y - 18, w, 24), Color(0.03, 0.04, 0.06, 0.7))
 	_text(Vector2(0, y), t, 14, Color(str(pk.get("color", "ffffff"))), vs.x, HORIZONTAL_ALIGNMENT_CENTER)
@@ -1360,7 +1380,9 @@ func _draw_alert(vs: Vector2) -> void:
 	var a := clampf(_alert_t, 0.0, 1.0)
 	var slide := clampf((7.0 - _alert_t) / 0.3, 0.0, 1.0)
 	var w := minf(720.0, vs.x - 40)
-	var r := Rect2(Vector2(vs.x * 0.5 - w * 0.5, lerpf(20.0, 76.0, ease(slide, 0.4))), Vector2(w, 62))
+	# Long lines (English runs longer than Korean) wrap onto more lines.
+	var lines := maxi(ceili(game.font.get_string_size(_alert_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x / (w - 74)), 1)
+	var r := Rect2(Vector2(vs.x * 0.5 - w * 0.5, lerpf(20.0, 76.0, ease(slide, 0.4))), Vector2(w, 62 + 19 * (lines - 1)))
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(0.13, 0.13, 0.15, 0.94 * a)
 	sb.set_corner_radius_all(14)
@@ -1372,7 +1394,13 @@ func _draw_alert(vs: Vector2) -> void:
 	_text(ic + Vector2(-4, 7), "!", 20, Color(1, 1, 1, a))
 	_text(r.position + Vector2(54, 22), "긴급재난문자", 13, Color(1, 0.5, 0.45, a))
 	_text(r.position + Vector2(r.size.x - 70, 22), "지금", 12, Color(1, 1, 1, 0.5 * a))
-	_text(r.position + Vector2(54, 46), _alert_text, 15, Color(1, 1, 1, a), w - 70)
+	if lines == 1:
+		_text(r.position + Vector2(54, 46), _alert_text, 15, Color(1, 1, 1, a), w - 70)
+	else:
+		_canvas.draw_multiline_string_outline(game.font, r.position + Vector2(54, 46), _alert_text,
+			HORIZONTAL_ALIGNMENT_LEFT, w - 70, 15, -1, 4, Color(0, 0, 0, 0.8 * a))
+		_canvas.draw_multiline_string(game.font, r.position + Vector2(54, 46), _alert_text,
+			HORIZONTAL_ALIGNMENT_LEFT, w - 70, 15, -1, Color(1, 1, 1, a))
 
 
 func _draw_results(vs: Vector2) -> void:
