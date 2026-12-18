@@ -1,6 +1,9 @@
 {
   "_note": "부산항: 컨테이너 부두. 남쪽은 바다, 피난선이 떠 있다. tools/maps/make_region_maps.py가 만든다.",
   "theme": "port",
+  "mirror": [
+    "x"
+  ],
   "size": [
     75.0,
     50.0

@@ -21,6 +21,9 @@ var loot_spots: Array[LootSpot] = []
 ## Outfit theme for the zombies that lurk inside (see [Zombie]).
 var zombie_outfit := ""
 var is_safehouse := false
+## True for this run's 구호물자 stash ([RunTwist] "relief"): more to find,
+## more zombies inside.
+var stash := false
 ## Plane spot of this building's storage box (보관함) and workbench (작업대);
 ## Vector2.INF when it has none. Placed by [World] in a quiet corner.
 var box_pos := Vector2.INF

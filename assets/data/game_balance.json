@@ -2753,5 +2753,28 @@
       "watch": "다음 무리가 어느 쪽에서 오는지 미리 외친다",
       "power": "곁에 있어야 발전기가 안 꺼진다"
     }
+  },
+  "map_shuffle": {
+    "_note": "매판 다른 맵. 판마다(시드) 들어갈 건물끼리 자리를 바꾸고(swap_shelters, 슬롯보다 swap_slack m 넘게 큰 건물은 안 들어감), 맵 파일의 mirror 축마다 mirror_chance 확률로 좌우·위아래를 뒤집는다. 차·트럭·컨테이너·전동차는 뒤질 수 있는 것과 색이 섞인다. richness = 건물마다 뒤질 곳당 검색 횟수 +N의 가중치(-1 털림, 0 보통, 1 넉넉). stash = 구호물자 창고(run_twists relief)의 검색 +searches, 뽑기 +rolls, 안에 숨은 좀비 +lurkers. 테스트 인자 --layout=fixed로 끔.",
+    "swap_shelters": true,
+    "swap_slack": 2.5,
+    "mirror_chance": 0.5,
+    "richness": {"-1": 1, "0": 2, "1": 1},
+    "stash": {"searches": 3, "rolls": 1, "lurkers": 3}
+  },
+  "run_twists": {
+    "_note": "이번 판 사정. 지역마다 시드로 하나(weight 가중치). 시작할 때 재난문자로 알림({place} 지역 장소, {stash} 구호물자 건물). street_lights/indoor_lights/subway_lights = 밤 가로등·발전기 없는 건물 불빛·지하철 조명 배수(발전기 돌린 건물은 밝음), window_lights=false면 창문 불 꺼짐, loot_delta = 모든 뒤질 곳 검색 횟수 +N, deck_mul = 낮 사건 가중치 배수, day_zombies = 낮 거리 좀비 배수. 테스트 인자 --twist=ID 또는 --twist=none.",
+    "kinds": {
+      "blackout": {"weight": 2, "name": "정전", "street_lights": 0.0, "indoor_lights": 0.45, "subway_lights": 0.3, "window_lights": false, "day_zombies": 0.85, "deck_mul": {"heli": 1.5},
+        "alert": "[재난문자] 한국전력: {place} 일대 대규모 정전. 복구 일정 미정. 밤에는 불빛 없이 혼자 이동하지 마십시오."},
+      "relief": {"weight": 2, "name": "구호물자", "stash": true,
+        "alert": "[재난문자] {stash}에 정부 구호물자가 남아 있습니다. 감염자가 몰려 있으니 단독 접근을 삼가십시오."},
+      "looted": {"weight": 2, "name": "털린 동네", "loot_delta": -1, "day_zombies": 0.9, "deck_mul": {"rescue": 2.0, "clerk": 2.0, "roof": 2.0},
+        "alert": "[재난문자] {place} 일대 약탈 신고 다수. 남은 물자가 거의 없습니다. 고립된 생존자를 도우면 나눠 받을 수 있습니다."},
+      "horde": {"weight": 2, "name": "떠도는 무리", "day_zombies": 0.8, "deck_mul": {"horde_pass": 4.0},
+        "alert": "[재난문자] {place} 인근에 대규모 감염자 무리가 배회 중입니다. 소리를 내지 말고 무리가 지나갈 때까지 숨으십시오."},
+      "military": {"weight": 2, "name": "군 작전 지역", "day_zombies": 1.15, "deck_mul": {"checkpoint": 3.0, "heli": 2.0},
+        "alert": "[재난문자] {place} 일대는 국군 작전 지역입니다. 군 보급품이 남아 있으나 감염된 장병에 주의하십시오."}
+    }
   }
 }

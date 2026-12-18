@@ -27,6 +27,10 @@ extends Node3D
 ## [br]`--level=N`  the demo character's level (perks and bonuses)
 ## [br]`--mix=M`  teammate jobs: balanced, same, random
 ## [br]`--region=N`  start the journey at region N (1 = 서울)
+## [br]`--layout=fixed`  build the region map as authored (no [MapShuffle]);
+##   `noswap` only mirrors, `nomirror` only swaps buildings (balance checks)
+## [br]`--twist=ID`  force this run's [RunTwist] (blackout, relief, looted,
+##   horde, military; none = no twist)
 ## [br]`--boss`  a boss appears right away (testing)
 ## [br]`--at=X,Z`  the player starts at plane point X,Z (testing)
 ## [br]`--tired`  the player starts with no stamina (testing the tired swing)
@@ -262,6 +266,10 @@ var in_lobby := false
 var lobby_team := 4
 ## The random seed this run's map was built with (sent to friends).
 var run_seed := 0
+## What is going on in this region this run (정전, 구호물자 ...).
+var twist := RunTwist.new()
+## The map as built this run (after [MapShuffle]); "layout" says how.
+var map_data: Dictionary = {}
 var _next_zid := 0
 var _net_quit_t := 0.0
 var _wander_t := 0.0
@@ -332,7 +340,6 @@ func _ready() -> void:
 	weather = Weather.of("clear", balance.dict("weather.kinds"))
 	_phase_muls = balance.dict("day_night.day")
 	scaling = TeamScaling.from_defs(balance.dict("team_scaling"), 4)
-	_event_deck = EventDeck.new(balance.dict("events.deck"), rng)
 	journey = Journey.current if not net_puppet else null
 	if journey == null:
 		journey = Journey.from_defs(balance.dict("journey"))
@@ -344,7 +351,9 @@ func _ready() -> void:
 	roster = SaveStore.load_roster()
 	world = World.new()
 	add_child(world)
-	world.build(World.load_map(str(region.get("map", World.MAP_PATH))), balance, rng, font)
+	map_data = _roll_layout()
+	_event_deck = EventDeck.new(twist.deck(balance.dict("events.deck")), rng)
+	world.build(map_data, balance, rng, font)
 	StaticBatcher.merge(world, world.night_windows())
 	cover = InteriorCover.new()
 	add_child(cover)
@@ -469,6 +478,7 @@ func _begin_run() -> void:
 			_spawn_zombie("normal", b.outer_point() + b.normal * rng.randf_range(4.0, 7.0), true)
 		alert(str(region.get("intro", balance.get_value("alerts.start", ""))))
 		toast("여정 %d/%d: %s · %s" % [journey.index + 1, journey.regions.size(), region.get("name", ""), region.get("place", "")])
+		_announce_twist()
 	if _args.has("boss"):
 		spawn_boss(player.plane_pos() + Vector2(0, -12))
 	if _args.has("at"):
@@ -974,7 +984,18 @@ func _mix_music(night: bool, delta: float) -> void:
 
 ## One-line state summary for smoke runs.
 func run_summary() -> String:
-	return _run_summary() + " fear=%s coop=%s posts=%s" % [JSON.stringify(fear_stats), JSON.stringify(coop.stats), JSON.stringify(posts.stats)]
+	return _run_summary() + " fear=%s coop=%s posts=%s twist=%s layout=%s" % [JSON.stringify(fear_stats),
+		JSON.stringify(coop.stats), JSON.stringify(posts.stats), twist.id, layout_key()]
+
+
+## Short fingerprint of this run's map (which building is where, mirrors,
+## stash): equal on the host and every friend.
+func layout_key() -> String:
+	var names: Array[String] = []
+	for sh in world.shelters:
+		names.append("%s@%d,%d%s" % [sh.name, int(sh.rect.position.x), int(sh.rect.position.y), "*" if sh.stash else ""])
+	var lay: Dictionary = map_data.get("layout", {})
+	return "%s|x%s|z%s" % [",".join(names), lay.get("mirror_x", false), lay.get("mirror_z", false)]
 
 
 func _run_summary() -> String:
@@ -1209,17 +1230,21 @@ func _update_lighting() -> void:
 		world.set_wet(_wet)
 	var lights_on := k > 0.5 or world.indoor
 	var flicker := 0.4 + 0.6 * float(int(_run_time * 7.0) % 9 != 0)
+	# A blackout (정전) leaves only what a generator powers.
+	var street := twist.f("subway_lights" if world.indoor else "street_lights", twist.f("street_lights"))
+	var unpowered := twist.f("indoor_lights")
 	for i in _street_lights.size():
-		_street_lights[i].light_energy = (2.2 * (flicker if i == 3 else 1.0)) if lights_on else 0.0
+		_street_lights[i].light_energy = (2.2 * street * (flicker if i == 3 else 1.0)) if lights_on else 0.0
 	var gen_light := balance.f("shelter_kit.generator.light", 2.8)
-	_safehouse_light.light_energy = (gen_light if kit.is_powered(world.safehouse.name) else 1.0) if lights_on else 0.0
+	_safehouse_light.light_energy = (gen_light if kit.is_powered(world.safehouse.name) else unpowered) if lights_on else 0.0
 	_safehouse_light.light_color = Color("ffe2b0") if kit.is_powered(world.safehouse.name) else Color("d8f0ff")
 	for i in _shelter_lights.size():
 		var on := kit.is_powered(str(_shelter_lights[i].get_meta("shelter", "")))
-		_shelter_lights[i].light_energy = (gen_light if on else 1.0) if lights_on else 0.0
-	if lights_on != _night_windows_on:
-		_night_windows_on = lights_on
-		world.set_night_lights(lights_on)
+		_shelter_lights[i].light_energy = (gen_light if on else unpowered) if lights_on else 0.0
+	var windows_on := lights_on and twist.flag("window_lights", true)
+	if windows_on != _night_windows_on:
+		_night_windows_on = windows_on
+		world.set_night_lights(windows_on)
 	for s in survivors:
 		s.set_flashlight(lights_on and s.flashlight_on and not s.stats.is_downed)
 	# At night the edges close in, more so while something hunts nearby.
@@ -1768,6 +1793,7 @@ func _spawn_wave_zombie(type: String) -> void:
 func _spawn_day_zombies() -> void:
 	var counts: Array = balance.get_value("day_zombies", [6])
 	var n := scaling.count(int(counts[mini(cycle.night_index - 1, counts.size() - 1)]))
+	n = int(round(n * twist.f("day_zombies")))
 	var specials: Array = balance.get_value("day_specials", [])
 	if not specials.is_empty():
 		var today: Dictionary = specials[mini(cycle.night_index - 1, specials.size() - 1)]
@@ -1785,6 +1811,8 @@ func _spawn_day_zombies() -> void:
 		if occupied:
 			continue
 		var lurkers := rng.randi_range(int(lurk[0]), int(lurk[1]))
+		if sh.stash:
+			lurkers += balance.i("map_shuffle.stash.lurkers", 3)
 		var amb := balance.dict("ambush")
 		var extra: Array = amb.get("extra_per_building", [0, 0])
 		var hidden := rng.randi_range(int(extra[0]), int(extra[1])) if extra.size() == 2 else 0
@@ -3416,7 +3444,10 @@ func _net_cfg(seed: int) -> Dictionary:
 		jobs.append(s.profession.id)
 		levels.append(s.level if s.level > 0 else (profile.level(prog) if profile else 1))
 		bots.append(s.is_bot)
+	# Only forced test layouts travel: the twist and map follow from the seed.
 	return {"seed": seed, "region": journey.index, "team": survivors.size(),
+		"twist": str(_args.get("twist", "")) if _args.get("twist", "") is String else "",
+		"layout": str(_args.get("layout", "")) if _args.get("layout", "") is String else "",
 		"names": names, "jobs": jobs, "levels": levels, "bots": bots, "mix": team_mix}
 
 
@@ -3446,6 +3477,44 @@ func _net_seat_friends() -> void:
 	var extra := balance.dict("team_scaling.per_extra_person")
 	scaling.zombie_mul *= 1.0 + float(extra.get("zombies", 0.0)) * (people - 1)
 	scaling.hp_mul *= 1.0 + float(extra.get("zombie_hp", 0.0)) * (people - 1)
+
+
+## Rolls this region's twist and shuffles its map ([RunTwist], [MapShuffle])
+## from the run seed and region alone, with an RNG of their own, so the main
+## RNG keeps its sequence and a friend with the same seed builds the same.
+func _roll_layout() -> Dictionary:
+	var layout_rng := RandomNumberGenerator.new()
+	layout_rng.seed = hash([run_seed, journey.index, "layout"])
+	var cfg: Dictionary = net.start_cfg if net_puppet else _args
+	var forced := str(cfg.get("twist", "")) if cfg.get("twist", "") is String else ""
+	var mode := str(cfg.get("layout", ""))
+	twist = RunTwist.roll(balance.dict("run_twists"), layout_rng, forced)
+	var map := World.load_map(str(region.get("map", World.MAP_PATH)))
+	if mode == "fixed":
+		return map
+	var defs := balance.dict("map_shuffle").duplicate()
+	if mode == "noswap":
+		defs["swap_shelters"] = false
+		defs["richness"] = {"0": 1}
+	elif mode == "nomirror":
+		defs["mirror_chance"] = 0.0
+	return MapShuffle.apply(map, defs, layout_rng, twist.data)
+
+
+## The twist's 재난문자 for this region ("" without one).
+func twist_alert() -> String:
+	return twist.alert_text(str(region.get("name", "")), str(map_data.get("stash_name", "")))
+
+
+## Shows this run's twist: a toast now, its 재난문자 once the region's
+## intro alert has had its time.
+func _announce_twist() -> void:
+	if twist.id == "":
+		return
+	toast("이번 판: %s" % twist.label())
+	var msg := twist_alert()
+	if msg != "":
+		get_tree().create_timer(7.5, false).timeout.connect(func() -> void: alert(msg))
 
 
 ## Friend: builds the mirror of the host's run from [member NetSession.start_cfg].
@@ -3485,6 +3554,8 @@ func _begin_puppet() -> void:
 	net.send_ready()
 	toast("방장의 게임에 들어왔다. %s 자리" % player.display_name)
 	alert(str(region.get("intro", balance.get_value("alerts.start", ""))))
+	if twist.id != "":
+		toast("이번 판: %s" % twist.label())
 
 
 ## Host: a friend finished loading; send them the zombies already out there.
