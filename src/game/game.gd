@@ -42,6 +42,11 @@ extends Node3D
 ##   (default 2). Testing; players normally use H on the team screen
 ## [br]`--join=IP`  join the room at IP at once (testing; normally J)
 ## [br]`--net-wander`  a joined friend walks and swings by itself (testing)
+## [br]`--net-key=K`  who this game is to hosts (testing two friends on one computer)
+## [br]`--net-log`  print toasts and alerts (checking joins and comebacks)
+## [br]`--invite-at=S`  press F2 at S seconds (solo run: open a room around it)
+## [br]`--net-drop-at=S`  a friend's connection breaks once at S seconds (testing reconnect)
+## [br]`--via=steam`  with --host, open a Steam lobby instead of an IP room
 ## [br]`--name=X`  the demo character's name (testing)
 ## [br]`--dev`  F9 skips to the next day or night (testing)
 ## [br]`--perf`  print frame and script times every 5 s ([PerfProbe])
@@ -304,6 +309,10 @@ func _ready() -> void:
 	if str(_args.get("gfx", "")) in GameSettings.QUALITIES:
 		settings.quality = str(_args["gfx"])
 	rng.seed = int(_args.get("seed", Time.get_ticks_usec()))
+	# Starts Steam once per launch (lobbies and invites); harmless without it.
+	var session := NetSession.ensure(get_tree())
+	if not session.invite_accepted.is_connected(_on_invite_accepted):
+		session.invite_accepted.connect(_on_invite_accepted)
 	net = NetSession.active(get_tree())
 	if net:
 		net.game = self
@@ -374,8 +383,7 @@ func _ready() -> void:
 		sync = NetSync.new()
 		add_child(sync)
 		sync.setup(self, net)
-		net.friend_left.connect(_on_friend_left)
-		net.failed.connect(_on_net_failed)
+		_wire_net()
 	if net_puppet:
 		_begin_puppet()
 		return
@@ -427,6 +435,7 @@ func _ready() -> void:
 		if _args.has("team"):
 			team_mix = str(_args.get("mix", team_mix))
 		get_tree().paused = true
+		var lobby: int = session.steam.pending_lobby if session.steam_ready() else 0
 		if _args.has("host") or _args.has("join"):
 			# Test shortcut: a throwaway character (--class, --level, --name),
 			# straight to the room.
@@ -437,9 +446,22 @@ func _ready() -> void:
 			making_character = false
 			choosing_team = true
 			if _args.has("host"):
-				open_room.call_deferred()
+				open_room.call_deferred(str(_args.get("via", "ip")) == "steam")
 			else:
 				join_room.call_deferred(str(_args["join"]))
+		elif lobby != 0:
+			# Started from a Steam invite (or accepted one in a run): the last
+			# character goes straight into the friend's room.
+			var last := roster.find(roster.last_id)
+			if last == null and not roster.characters.is_empty():
+				last = roster.characters[0]
+			if last != null:
+				profile = last
+				choosing_character = false
+				choosing_profession = false
+				making_character = false
+				choosing_team = true
+				join_room_steam.call_deferred(lobby)
 
 
 ## Starts the clock: night (with --night) or the first day.
@@ -736,17 +758,24 @@ func _spawn_survivors() -> void:
 	var center := world.safehouse_rect.get_center()
 	var offsets := [Vector2(-1.3, -0.7), Vector2(1.3, -0.7), Vector2(-1.3, 1.0), Vector2(1.3, 1.0)]
 	for k in 4:
-		var s := Survivor.new()
-		s.setup(self, k, NAMES[k], VEST_COLORS[k], k != 0)
+		var s := _make_survivor(k, center + offsets[k])
 		s.controller = BotBrain.new(rng) if (k != 0 or _autoplay) else PlayerController.new()
 		if k == 0 and _args.has("idle"):
 			s.controller = null
-		s.position = World.to3(center + offsets[k])
-		s.went_down.connect(_on_survivor_down)
-		s.died.connect(func(who: Survivor, t: bool) -> void: coop.on_died(who, t))
-		add_child(s)
-		survivors.append(s)
 	player = survivors[0]
+
+
+## Makes survivor [param k] (a bot until someone takes it) at plane point
+## [param at] and adds it to the team.
+func _make_survivor(k: int, at: Vector2) -> Survivor:
+	var s := Survivor.new()
+	s.setup(self, k, NAMES[k], VEST_COLORS[k], k != 0)
+	s.position = World.to3(at)
+	s.went_down.connect(_on_survivor_down)
+	s.died.connect(func(who: Survivor, t: bool) -> void: coop.on_died(who, t))
+	add_child(s)
+	survivors.append(s)
+	return s
 
 
 func _setup_environment() -> void:
@@ -947,6 +976,16 @@ func _process(delta: float) -> void:
 			print(run_summary())
 			travel_on()
 			return
+	if _args.has("invite-at") and net == null and not net_puppet and _run_time >= float(_args["invite-at"]) \
+			and not has_meta("invited"):
+		# Testing: F2 in a solo run (opens a room around it).
+		set_meta("invited", true)
+		invite_friends()
+	if _args.has("net-drop-at") and net_puppet and net and net.live() and _run_time >= float(_args["net-drop-at"]) \
+			and not net.has_meta("dropped"):
+		# Testing: the connection breaks here once (the friend should get back in).
+		net.set_meta("dropped", true)
+		net.drop_for_test()
 	if _args.has("quit-at") and _run_time >= float(_args["quit-at"]):
 		print(run_summary())
 		get_tree().quit()
@@ -2378,6 +2417,8 @@ func on_treated(healer: Survivor, patient: Survivor) -> void:
 
 ## Shows a short message in the HUD log (online: on everyone's screen).
 func toast(msg: String) -> void:
+	if _args.has("net-log"):
+		print("[toast] ", msg)
 	if net and net.is_host() and _running():
 		net.send_msg("toast", [msg])
 	if _hud:
@@ -2386,6 +2427,8 @@ func toast(msg: String) -> void:
 
 ## Shows a 재난문자-style alert banner (online: on everyone's screen).
 func alert(msg: String) -> void:
+	if _args.has("net-log") and msg != "":
+		print("[alert] ", msg)
 	if net and net.is_host() and _running() and msg != "":
 		net.send_msg("alert", [msg])
 	if _hud and msg != "":
@@ -3322,26 +3365,33 @@ func _inv_action(s: Survivor, args: Array) -> void:
 
 func _me_info() -> Dictionary:
 	var prog := balance.dict("progression")
-	if profile == null:
-		return {"name": "생존자", "job": "nurse", "xp": 0, "level": 1, "blueprints": []}
-	return {"id": profile.id, "name": profile.name, "job": profile.profession, "xp": profile.xp,
-		"level": profile.level(prog), "blueprints": profile.blueprints}
+	var out := {"name": "생존자", "job": "nurse", "xp": 0, "level": 1, "blueprints": []}
+	if profile != null:
+		out = {"id": profile.id, "name": profile.name, "job": profile.profession, "xp": profile.xp,
+			"level": profile.level(prog), "blueprints": profile.blueprints}
+	# Who I am to the host, so I get my survivor back after dropping out.
+	var session := NetSession.ensure(get_tree())
+	out["key"] = str(_args.get("net-key", session.player_key(str(out.get("id", out["name"])))))
+	return out
 
 
 func _wire_net() -> void:
 	net.game = self
 	if not net.friend_left.is_connected(_on_friend_left):
 		net.friend_left.connect(_on_friend_left)
+	if not net.friend_joined_midrun.is_connected(_on_friend_joined_midrun):
+		net.friend_joined_midrun.connect(_on_friend_joined_midrun)
 	if not net.failed.is_connected(_on_net_failed):
 		net.failed.connect(_on_net_failed)
 
 
-## Team screen, H: opens an online room; friends join with this computer's
-## address. The lobby shows who is in; Enter starts.
-func open_room() -> void:
+## Team screen, H: opens an online room, over Steam when [param via_steam]
+## (friends are invited from the Steam overlay) or by IP (friends type this
+## computer's address). The lobby shows who is in; Enter starts.
+func open_room(via_steam: bool = false) -> void:
 	net = NetSession.ensure(get_tree())
 	net.me = _me_info()
-	var err := net.host()
+	var err := net.host_steam() if via_steam else net.host()
 	if err != "":
 		net = null
 		toast(err)
@@ -3351,10 +3401,14 @@ func open_room() -> void:
 	in_lobby = true
 	sfx.play_ui("click")
 	if _args.has("host"):
+		# Test shortcut: start once N people are in (--host=1 starts at once,
+		# friends then join mid-run).
+		var want := int(_args["host"]) if str(_args["host"]).is_valid_int() else 2
 		net.lobby_changed.connect(func() -> void:
-			var want := int(_args["host"]) if str(_args["host"]).is_valid_int() else 2
 			if in_lobby and net and net.humans() >= want:
 				start_online.call_deferred())
+		if net.humans() >= want:
+			start_online.call_deferred()
 
 
 ## Team screen, J (and the address box): joins the room at [param address].
@@ -3370,6 +3424,83 @@ func join_room(address: String) -> void:
 	choosing_team = false
 	in_lobby = true
 	sfx.play_ui("click")
+
+
+## Joins the Steam lobby [param lobby_id] (an accepted invite).
+func join_room_steam(lobby_id: int) -> void:
+	net = NetSession.ensure(get_tree())
+	net.me = _me_info()
+	var err := net.join_steam(lobby_id)
+	if err != "":
+		net = null
+		toast(err)
+		return
+	_wire_net()
+	choosing_team = false
+	in_lobby = true
+	sfx.play_ui("click")
+
+
+## A Steam invite was accepted (overlay or friends list). On a start screen
+## the room opens at once; in a solo run the game goes there (the solo run
+## ends); a host with friends in stays put.
+func _on_invite_accepted(lobby_id: int) -> void:
+	if net and net.is_host() and not net.friends.is_empty():
+		toast("방장은 다른 방에 들어갈 수 없다. 지금 방을 닫고 다시 수락해라")
+		return
+	if net and net.is_client() and int(net.last_route.get("lobby", 0)) == lobby_id:
+		return
+	if profile != null and (choosing_team or in_lobby) and not net_puppet:
+		if net:
+			net.close()
+			net = null
+		in_lobby = false
+		join_room_steam(lobby_id)
+		return
+	# Somewhere else (a run, the character list): start over into the room.
+	if net:
+		net.close()
+	NetSession.ensure(get_tree()).steam.pending_lobby = lobby_id
+	Journey.current = null
+	get_tree().paused = false
+	Engine.time_scale = 1.0
+	get_tree().reload_current_scene()
+
+
+## F2 in a run: brings friends in. Solo, it opens a room around the run under
+## way (Steam if it is running, else IP) so friends can join mid-run; in an
+## online run it opens the Steam invite list (or shows the address).
+func invite_friends() -> void:
+	if ended or in_menu():
+		return
+	if net == null:
+		if net_puppet:
+			return
+		var session := NetSession.ensure(get_tree())
+		session.me = _me_info()
+		var err := session.host_steam() if session.steam_ready() else session.host()
+		if err != "":
+			toast(err)
+			return
+		net = session
+		_wire_net()
+		if sync == null:
+			sync = NetSync.new()
+			add_child(sync)
+			sync.setup(self, net)
+		get_tree().paused = false
+		if _hud:
+			_hud.set_paused(false)
+		alert("방을 열었다! 친구가 지금 판에 들어올 수 있다")
+		if net.transport == "steam":
+			net.invite.call_deferred()
+		toast(net.how_to_join())
+		return
+	if not net.invite():
+		if net.is_host():
+			toast(net.how_to_join())
+		else:
+			toast("방장에게 주소를 물어봐라 (스팀 방이면 F2로 초대할 수 있다)")
 
 
 ## Lobby, Esc: leaves (or closes) the room and goes back to the team screen.
@@ -3483,8 +3614,15 @@ func _begin_puppet() -> void:
 	_cam_target = player.plane_pos()
 	_start_guide()
 	net.send_ready()
-	toast("방장의 게임에 들어왔다. %s 자리" % player.display_name)
-	alert(str(region.get("intro", balance.get_value("alerts.start", ""))))
+	if bool(cfg.get("back", false)):
+		toast("다시 들어왔다. 봇이 지키던 %s 자리로 돌아왔다" % player.display_name)
+		alert("다시 연결됐다! 하던 판 그대로 이어간다")
+	elif bool(cfg.get("mid", false)):
+		toast("판 도중에 들어왔다. %s 자리" % player.display_name)
+		alert("방장의 판에 합류했다! 동료들 곁으로 가자")
+	else:
+		toast("방장의 게임에 들어왔다. %s 자리" % player.display_name)
+		alert(str(region.get("intro", balance.get_value("alerts.start", ""))))
 
 
 ## Host: a friend finished loading; send them the zombies already out there.
@@ -3549,9 +3687,13 @@ func net_on_msg(kind: String, args: Array) -> void:
 		return
 	match kind:
 		"toast":
+			if _args.has("net-log"):
+				print("[host toast] ", args[0])
 			if _hud:
 				_hud.push_message(str(args[0]))
 		"alert":
+			if _args.has("net-log"):
+				print("[host alert] ", args[0])
 			if _hud:
 				_hud.show_alert(str(args[0]))
 		"personal":
@@ -3577,6 +3719,8 @@ func net_on_msg(kind: String, args: Array) -> void:
 			_build_checkpoint(args[0])
 		"tip":
 			show_tip(str(args[0]))
+		"seats":
+			_net_apply_seats(args[0], args[1], args[2], args[3])
 		"end":
 			_net_end(args)
 
@@ -3603,7 +3747,8 @@ func _net_end(args: Array) -> void:
 	_hud.show_results(won)
 
 
-## Host: a friend's connection dropped; a bot takes over their survivor.
+## Host: a friend's connection dropped; a bot takes over their survivor
+## and keeps the seat for them (see [member NetSession.away]).
 func _on_friend_left(_peer: int, seat: int, who: String) -> void:
 	if in_menu() or seat >= survivors.size():
 		return
@@ -3611,17 +3756,124 @@ func _on_friend_left(_peer: int, seat: int, who: String) -> void:
 	s.peer_id = 0
 	s.is_bot = true
 	s.controller = BotBrain.new(rng)
-	toast("%s의 연결이 끊겼다. 봇이 대신 싸운다" % who)
+	s.refresh_label()
+	_net_send_seats()
+	toast("%s의 연결이 끊겼다. 봇이 대신 싸우며 자리를 지킨다" % who)
 
 
-## The connection failed or the host left.
+## Host: the seat for someone coming in mid-run (key [param key]): their own
+## survivor if they were here before, else a bot's, else a new survivor.
+## -1 when four people already play.
+func net_seat_for(key: String) -> int:
+	var held: Array = []
+	for s in survivors:
+		held.append(s == player or s.peer_id != 0)
+	var seat := NetCodec.pick_seat(key, net.away, held)
+	if seat == survivors.size():
+		var near := player.plane_pos() + Vector2(1.2, 0.8)
+		var s := _make_survivor(seat, near)
+		s.controller = BotBrain.new(rng)
+		s.set_profession("nurse")
+		if s.craft_choice == "" and not recipes.order.is_empty():
+			s.craft_choice = recipes.order[0]
+		supplies.give_bag_or_box(s, balance.dict("bag.start_bag"))
+	return seat
+
+
+## Host: friend [param peer] came in mid-run and sits in [param seat]
+## ([param back]: their own survivor, kept for them). They take it over and
+## load the run where it is; everyone sees the new name on it.
+func _on_friend_joined_midrun(peer: int, seat: int, back: bool) -> void:
+	if seat >= survivors.size() or not net.friends.has(peer):
+		return
+	var f: Dictionary = net.friends[peer]
+	var s := survivors[seat]
+	s.peer_id = peer
+	s.is_bot = false
+	s.controller = RemoteController.new()
+	if not back:
+		# A newcomer brings their own character into the body: their name,
+		# job and level (health kept as a share of the new maximum).
+		var prog := balance.dict("progression")
+		var c := CharacterProfile.create("", str(f.get("name", "친구")), str(f.get("job", "nurse")))
+		c.xp = int(f.get("xp", 0))
+		s.display_name = c.name
+		s.level = c.level(prog)
+		s.blueprints = f.get("blueprints", [])
+		var share := s.stats.hp / maxf(s.stats.max_hp, 1.0)
+		s.set_profession_data(c.profession, c.profession_data(balance.dict("professions"), prog))
+		s.stats.hp = s.stats.max_hp * share
+		var extra := balance.dict("team_scaling.per_extra_person")
+		scaling.zombie_mul *= 1.0 + float(extra.get("zombies", 0.0))
+		scaling.hp_mul *= 1.0 + float(extra.get("zombie_hp", 0.0))
+	s.refresh_label()
+	_net_send_seats()
+	var cfg := _net_cfg(run_seed)
+	cfg["mid"] = true
+	cfg["back"] = back
+	net.send_start_to(peer, cfg)
+	sfx.play_ui("revive", -6.0)
+	toast("%s이(가) %s" % [s.display_name, "돌아왔다! 자기 자리로" if back else "판 도중에 들어왔다"])
+
+
+## Host: tells every friend who sits where (names, jobs, levels, bots).
+func _net_send_seats() -> void:
+	if net == null or not net.is_host():
+		return
+	var cfg := _net_cfg(run_seed)
+	net.send_msg("seats", [cfg["names"], cfg["jobs"], cfg["levels"], cfg["bots"]])
+
+
+## Friend: who sits where now (someone joined, left or came back).
+func _net_apply_seats(names: Array, jobs: Array, levels: Array, bots: Array) -> void:
+	var defs := balance.dict("professions")
+	var prog := balance.dict("progression")
+	var levels_xp: Array = prog.get("levels", [0])
+	for k in names.size():
+		if k >= survivors.size():
+			if k >= NetCodec.SEATS:
+				break
+			_make_survivor(k, survivors[0].plane_pos())
+		var s := survivors[k]
+		if s != player:
+			s.controller = null
+		s.is_bot = bool(bots[k]) if k < bots.size() else true
+		s.display_name = str(names[k])
+		var job := str(jobs[k]) if k < jobs.size() else "nurse"
+		var lv := clampi(int(levels[k]) if k < levels.size() else 1, 1, levels_xp.size())
+		if job != s.profession.id or lv != s.level:
+			var c := CharacterProfile.create("", s.display_name, job)
+			c.xp = int(levels_xp[lv - 1])
+			s.level = lv
+			var hp := s.stats.hp
+			s.set_profession_data(job, c.profession_data(defs, prog))
+			s.stats.hp = hp
+		s.refresh_label()
+
+
+## The connection failed or the host left. A friend in a run tries to get
+## back in a few times (the host keeps their survivor), then goes to the
+## start screens.
 func _on_net_failed(why: String) -> void:
-	net = null
 	if net_puppet:
-		alert(why + " — 혼자 하기 화면으로 돌아간다")
+		var session := NetSession.ensure(get_tree())
+		session.retries += 1
+		var wait := NetCodec.retry_delay(session.retries, NetSession.RETRIES)
+		if wait > 0.0 and not session.last_route.is_empty() and not ended:
+			alert("연결이 끊겼다. 다시 들어가는 중… (%d/%d)" % [session.retries, NetSession.RETRIES])
+			get_tree().create_timer(wait, true, false, true).timeout.connect(func() -> void:
+				var err := session.rejoin()
+				if err != "":
+					_on_net_failed(err))
+			return
+		session.retries = 0
+		net = null
+		alert(why + " — 처음 화면으로 돌아간다")
 		ended = true
 		_net_quit_t = 4.0
-	elif in_lobby:
+		return
+	net = null
+	if in_lobby:
 		in_lobby = false
 		choosing_team = true
 		toast(why)

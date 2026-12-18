@@ -56,3 +56,43 @@ func test_parse_address() -> void:
 func test_address_text_skips_loopback_and_ipv6() -> void:
 	assert_str(NetCodec.address_text(["127.0.0.1", "fe80::1", "192.168.0.5"], 24680)).is_equal("192.168.0.5:24680")
 	assert_str(NetCodec.address_text(["127.0.0.1"], 7)).is_equal("127.0.0.1:7")
+
+
+func test_connect_lobby_arg_reads_steam_launch_options() -> void:
+	assert_int(NetCodec.connect_lobby_arg(PackedStringArray(["--foo", "+connect_lobby", "109775241021923456"]))).is_equal(109775241021923456)
+	assert_int(NetCodec.connect_lobby_arg(PackedStringArray(["+connect_lobby"]))).is_equal(0)
+	assert_int(NetCodec.connect_lobby_arg(PackedStringArray(["+connect_lobby", "abc"]))).is_equal(0)
+	assert_int(NetCodec.connect_lobby_arg(PackedStringArray([]))).is_equal(0)
+
+
+func test_pick_seat_gives_back_your_own_seat() -> void:
+	# Host + me (seat 2, dropped) + friend in 1, bot in 3.
+	var held := [true, true, false, false]
+	assert_int(NetCodec.pick_seat("me", {"me": 2}, held)).is_equal(2)
+
+
+func test_pick_seat_skips_seats_kept_for_others() -> void:
+	var held := [true, false, false, true]
+	# Seat 1 is kept for "gone", so a newcomer takes bot seat 2.
+	assert_int(NetCodec.pick_seat("new", {"gone": 1}, held)).is_equal(2)
+
+
+func test_pick_seat_adds_a_seat_before_taking_a_kept_one() -> void:
+	# Solo host with one reserved bot seat: a stranger gets a new seat (2).
+	assert_int(NetCodec.pick_seat("new", {"gone": 1}, [true, false])).is_equal(2)
+	# Full team: the kept seat is better than turning someone away.
+	assert_int(NetCodec.pick_seat("new", {"gone": 1}, [true, false, true, true])).is_equal(1)
+
+
+func test_pick_seat_full_of_people_is_minus_one() -> void:
+	assert_int(NetCodec.pick_seat("new", {}, [true, true, true, true])).is_equal(-1)
+	# Own seat taken by someone else meanwhile: falls back to a free one.
+	assert_int(NetCodec.pick_seat("me", {"me": 1}, [true, true, false])).is_equal(2)
+
+
+func test_retry_delay_backs_off_and_stops() -> void:
+	assert_float(NetCodec.retry_delay(1, 4)).is_equal_approx(1.5, 0.001)
+	assert_float(NetCodec.retry_delay(2, 4)).is_equal_approx(3.0, 0.001)
+	assert_float(NetCodec.retry_delay(4, 4)).is_equal_approx(8.0, 0.001)
+	assert_float(NetCodec.retry_delay(5, 4)).is_equal(-1.0)
+	assert_float(NetCodec.retry_delay(0, 4)).is_equal(-1.0)

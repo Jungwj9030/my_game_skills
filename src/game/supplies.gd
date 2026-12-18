@@ -402,6 +402,9 @@ func _land(s: Survivor, items: Dictionary) -> void:
 
 
 func _close(t: Dictionary) -> void:
+	# A teammate dropped from a small team (freed) can't be told anything.
+	if not is_instance_valid(t["from"]) or not is_instance_valid(t["to"]):
+		return
 	if t["from"] == g.player and int(outgoing.get("id", -1)) == int(t["id"]):
 		outgoing = {}
 	elif (t["from"] as Survivor).peer_id != 0:
