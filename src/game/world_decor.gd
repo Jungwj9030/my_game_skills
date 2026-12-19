@@ -114,11 +114,10 @@ func build(d: Dictionary) -> void:
 			for k in steps:
 				w.box(Vector3(0.08, 0.04, r.size.y * 0.8), Vector3(r.position.x + 0.25 + k * 0.5, 1.02, r.get_center().y), Color("8a8e94"))
 			if w._font:
-				w._label(str(d.get("text", "")), w.to3(r.get_center(), 1.6), 44, Color("e8e8e0"))
+				w.sign_label(str(d.get("text", "")), w.to3(r.get_center(), 1.6), 44, Color("e8e8e0"))
 		"sign":
 			if w._font:
-				var l := w._label(str(d.get("text", "")), w.to3(p, float(d.get("y", 3.2))), int(d.get("px", 64)), Color(str(d.get("color", "f0e6c8"))))
-				l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+				w.sign_label(str(d.get("text", "")), w.to3(p, float(d.get("y", 3.2))), int(d.get("px", 64)), Color(str(d.get("color", "f0e6c8"))), true)
 
 
 func _dashes(r: Rect2, off: float, col: Color, solid: bool) -> void:
@@ -162,7 +161,7 @@ func block(kind: String, r: Rect2, h: float) -> void:
 			w.box(Vector3(r.size.x, h, r.size.y), w.to3(r.get_center(), h * 0.5), Color("c8c4b8"))
 			w.box(Vector3(r.size.x + 0.08, 1.2, r.size.y + 0.08), w.to3(r.get_center(), 0.6), Color("4a6a9a"))
 			if w._font and r.size.x >= 0.9:
-				var l := w._label("대전", w.to3(r.get_center() + Vector2(0, r.size.y * 0.5 + 0.02), 2.0), 28, Color.WHITE)
+				var l := w.sign_label("대전", w.to3(r.get_center() + Vector2(0, r.size.y * 0.5 + 0.02), 2.0), 28, Color.WHITE)
 				l.visible = w._deco_rng.randf() < 0.3
 		"fence":
 			w.box(Vector3(r.size.x, h, r.size.y), w.to3(r.get_center(), h * 0.5), Color("6a7076"), 0.5)
@@ -203,7 +202,7 @@ func building(kind: String, r: Rect2, h: float, b: Dictionary) -> void:
 					var wp: Vector2 = c + axis * length * k + (Vector2.DOWN if along_x else Vector2.RIGHT) * width * sd
 					w.box(Vector3(0.7, 0.7, 0.3) if along_x else Vector3(0.3, 0.7, 0.7), w.to3(wp, 0.35), Color("151515"))
 			if w._font and b.has("text"):
-				var l := w._label(str(b["text"]), w.to3(box_c + (Vector2.DOWN if along_x else Vector2.RIGHT) * (width * 0.5 + 0.03), h * 0.6 + 0.35), 48, Color("f2f2f2"))
+				var l := w.sign_label(str(b["text"]), w.to3(box_c + (Vector2.DOWN if along_x else Vector2.RIGHT) * (width * 0.5 + 0.03), h * 0.6 + 0.35), 48, Color("f2f2f2"))
 				if not along_x:
 					l.rotation.y = PI / 2
 		"container":
@@ -226,7 +225,7 @@ func building(kind: String, r: Rect2, h: float, b: Dictionary) -> void:
 						w.box(Vector3(r.size.x + 0.04, th - 0.2, 0.08), Vector3(r.get_center().x, t * th + th * 0.5, z), col.darkened(0.2))
 						z += 0.6
 			if w._font and b.has("text"):
-				w._label(str(b["text"]), w.to3(Vector2(r.get_center().x, r.end.y + 0.06), th * 0.55), 40, Color(1, 1, 1, 0.85))
+				w.sign_label(str(b["text"]), w.to3(Vector2(r.get_center().x, r.end.y + 0.06), th * 0.55), 40, Color(1, 1, 1, 0.85))
 		"train":
 			# A stopped subway car: silver body, blue stripe, windows and doors.
 			w.box(Vector3(r.size.x, h, r.size.y), w.to3(r.get_center(), h * 0.5 + 0.1), Color("c8ccd0"), 0.35)
@@ -301,7 +300,7 @@ func _ship(r: Rect2, name: String) -> void:
 		w.box(Vector3(0.6, 0.4, 0.05), Vector3(c.x + r.size.x * 0.15 + k * 0.9, 4.4, c.y - r.size.y * 0.35 - 0.02), Color("2a3440"))
 	w.box(Vector3(0.8, 2.2, 0.8), w.to3(c + Vector2(r.size.x * 0.28, 0), 6.5), Color("c83a2a"), 0.5)
 	if w._font and name != "":
-		w._label(name, Vector3(c.x - r.size.x * 0.15, 1.9, c.y - r.size.y * 0.5 - 0.05), 90, Color("f2f2f2"))
+		w.sign_label(name, Vector3(c.x - r.size.x * 0.15, 1.9, c.y - r.size.y * 0.5 - 0.05), 90, Color("f2f2f2"))
 
 
 func _gantry_sign(r: Rect2, text: String) -> void:
@@ -315,7 +314,7 @@ func _gantry_sign(r: Rect2, text: String) -> void:
 	var sz := Vector3(0.15, 1.6, minf(r.size.y * 0.6, 8.0)) if not along_x else Vector3(minf(r.size.x * 0.6, 8.0), 1.6, 0.15)
 	w.box(sz, w.to3(r.get_center(), 4.5), Color("1e6a3a"), 0.5)
 	if w._font:
-		var l := w._label(text, w.to3(r.get_center() + (Vector2(0.1, 0) if not along_x else Vector2(0, 0.1)), 4.5), 64, Color.WHITE)
+		var l := w.sign_label(text, w.to3(r.get_center() + (Vector2(0.1, 0) if not along_x else Vector2(0, 0.1)), 4.5), 64, Color.WHITE)
 		if not along_x:
 			l.rotation.y = PI / 2
 

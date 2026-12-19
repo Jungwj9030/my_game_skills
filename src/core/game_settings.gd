@@ -66,6 +66,9 @@ var render_scale := 1.0
 var shake := 1.0
 ## Show the mission panels (지금 할 일, 오늘의 목표) on the left.
 var show_goals := true
+## Game language: one of [constant Lang.LANGS], or "" to follow the computer
+## ([method Lang.pick]).
+var language := ""
 ## Rebound keys: action → physical keycode. Missing = the default key.
 var binds: Dictionary = {}
 ## Default keys per action (action → Array of keycodes, first = main key).
@@ -88,6 +91,8 @@ static func from_dict(d: Dictionary) -> GameSettings:
 	s.fullscreen = bool(d.get("fullscreen", s.fullscreen))
 	s.vsync = bool(d.get("vsync", s.vsync))
 	s.show_goals = bool(d.get("show_goals", s.show_goals))
+	if str(d.get("language", "")) in Lang.LANGS:
+		s.language = str(d["language"])
 	var fps: Variant = d.get("fps_limit", 0)
 	if (fps is int or fps is float) and FPS_CAPS.has(int(fps)):
 		s.fps_limit = int(fps)
@@ -118,7 +123,7 @@ static func _vol(v: Variant, fallback: float) -> float:
 func to_dict() -> Dictionary:
 	return {"master": master, "music": music, "sfx": sfx, "shake": shake, "quality": quality,
 		"fullscreen": fullscreen, "vsync": vsync, "fps_limit": fps_limit, "render_scale": render_scale,
-		"show_goals": show_goals, "binds": binds.duplicate(), "keys_version": KEYS_VERSION}
+		"show_goals": show_goals, "language": language, "binds": binds.duplicate(), "keys_version": KEYS_VERSION}
 
 
 ## What [member quality] turns on (see [constant PRESETS]).

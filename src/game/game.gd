@@ -303,6 +303,7 @@ var gentle_night := false
 func _ready() -> void:
 	InputSetup.ensure_actions()
 	settings = GameSettings.load_file()
+	Lang.use(Lang.pick(str(_parse_args().get("lang", settings.language))))
 	font = load("res://assets/fonts/NanumSquareRoundB.ttf")
 	balance = Balance.load_file()
 	_args = _parse_args()
@@ -370,6 +371,9 @@ func _ready() -> void:
 	_spawn_survivors()
 	coop = CoopDirector.new(self)
 	posts = PostDirector.new(self)
+	var broadcasts := Broadcasts.new()
+	broadcasts.game = self
+	add_child(broadcasts)
 	_setup_view()
 	cycle.phase_changed.connect(_on_phase_changed)
 	cycle.dusk_started.connect(func(_n: int) -> void:
@@ -694,7 +698,8 @@ func _new_name() -> String:
 	var free: Array = names.filter(func(n: Variant) -> bool: return not used.has(n))
 	if free.is_empty():
 		return "생존자 %d" % (roster.characters.size() + 1)
-	return str(free[rng.randi_range(0, free.size() - 1)])
+	# Suggested in the game's language (a romanized name in English).
+	return Lang.t(str(free[rng.randi_range(0, free.size() - 1)]))
 
 
 ## Gives every survivor a job: the player the raised character's, the bots
@@ -988,6 +993,8 @@ func _process(delta: float) -> void:
 		net.drop_for_test()
 	if _args.has("quit-at") and _run_time >= float(_args["quit-at"]):
 		print(run_summary())
+		if _args.has("lang-dump"):
+			Lang.dump_missing(str(_args["lang-dump"]))
 		get_tree().quit()
 
 
@@ -1228,7 +1235,7 @@ func key_label(action: String) -> String:
 ## [param text] with its "{k:action}" tokens swapped for the player's own
 ## keys ([method ControlsSheet.fill]): "{k:coop} 키로 업자" → "R 키로 업자".
 func relabel(text: String) -> String:
-	return ControlsSheet.fill(text, key_label)
+	return ControlsSheet.fill(Lang.t(text), key_label)
 
 
 func _update_lighting() -> void:
@@ -2433,6 +2440,11 @@ func alert(msg: String) -> void:
 		net.send_msg("alert", [msg])
 	if _hud and msg != "":
 		_hud.show_alert(msg)
+
+
+## True while an alert banner is still on screen.
+func alert_showing() -> bool:
+	return _hud != null and _hud.alert_left() > 0.0
 
 
 ## Formats a list of found items in Korean ("음식 2, 판자 1").
