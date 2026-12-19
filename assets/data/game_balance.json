@@ -1563,11 +1563,13 @@
     "entrance_note": "건물 입구 표시(초록 화살표·'입구' 글씨). 문이 막혀 있으면 판자 수가 함께 보인다."
   },
   "fire": {
-    "_note": "불타는 좀비: 화염방사기·화염병이 붙인 불. 초당 burn_dps 피해, speed_mul 배 빨라지고, 닿은 생존자는 초당 contact_dps 화상(contact_range m).",
+    "_note": "불타는 좀비: 화염방사기·화염병이 붙인 불. 초당 burn_dps 피해, speed_mul 배 빨라지고, 닿은 생존자는 초당 contact_dps 화상(contact_range m). 불에 덴 생존자는 몸에 불이 붙어 survivor_burn_seconds 동안 초당 survivor_burn_dps, 구르면 바로 꺼짐.",
     "burn_dps": 5.0,
     "speed_mul": 1.15,
     "contact_dps": 6.0,
-    "contact_range": 0.45
+    "contact_range": 0.45,
+    "survivor_burn_seconds": 2.5,
+    "survivor_burn_dps": 4.0
   },
   "combat": {
     "_note": "타격감·근접 휘두르기. swing: 휘두르기 한 번의 시간(초) — windup(뒤로 젖힘, 이 끝에 맞는다) → strike(휘두름) → follow(끝까지 따라감) → recover(자세 복귀). 무게(무기 피해 heavy_damage 이상)면 heavy_* 값. 무기에 windup을 따로 줄 수 있다. 지친 휘두르기는 휘두르기 전체가 tired_slow배 느리다. step_speed: 휘두르는 순간(strike) 앞으로 내딛는 속도(m/s). 0이면 몸만 앞으로 기울고 실제로는 안 움직인다 — 1.8로 해봤더니 좀비 코앞으로 파고들어 봇 팀이 첫날 전멸했다. hit_stun_seconds: 맞은 좀비가 잠깐 멈칫하는 시간(힘 1 기준; 힘 = 피해/force_per_damage, 최소 force_min 최대 force_max). stun_mul: 종류별 배율(덩치 작게, 보스 0). knockback: 맞으면 밀려나는 속도(m/s, 힘 1 기준). kill_fly: 죽을 때 시체가 밀려가는 거리(m, 힘 1 기준). hitstop: 근접 명중 정지(초) normal/heavy/kill — 온라인은 정지 대신 화면 펀치. punch: 카메라가 잠깐 당겨지는 비율.",
@@ -2479,7 +2481,7 @@
       "boss": "거인은 한 명만 노린다. 노려지면 도망치고, 나머지가 등 뒤에서 때리자",
       "death": "죽으면서 배운다. 경험치는 남는다. 결과 화면에서 쓰러진 원인과 팁을 보자",
       "gas": "독가스! 악취 좀비 곁은 체력이 계속 깎인다. 멀리서 쏘거나 물러서자",
-      "fire": "내 화염병 불에도 탄다. 불길에서 나오자",
+      "fire": "불이 몸에 붙었다! {k:roll} 키로 구르면 꺼진다. 불타는 좀비와 화염병 불길은 피하자",
       "breach": "바리케이드가 뚫렸다! 판자가 있으면 그 앞에서 {k:interact} 키로 다시 대고, 없으면 뚫린 곳에서 들어오는 좀비를 같이 막자",
       "body": "좀비 몸에 노란 고리가 있으면 소지품이 있다. {k:interact} 키를 길게 눌러 뒤지자. 군인·경찰은 탄약, 의사는 약, 마트 직원은 음식",
       "calls": "{k:ping} 키(또는 휠 클릭)를 길게 누르면 동료를 부를 수 있다: 이리 와줘·치료해줘·기다려·따라와·저쪽으로 가자",

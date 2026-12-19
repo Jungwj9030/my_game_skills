@@ -131,6 +131,14 @@ var self_revive_in := 0.0
 ## Fractional ammo used by weapons that fire many times per item (전기톱, 화염방사기).
 var _ammo_credit := {}
 var _fire_flash := 0.0
+## Seconds this survivor keeps burning after fire caught them ("fire.
+## survivor_burn_seconds"): flames on the body, "fire.survivor_burn_dps"
+## damage, a scream. Rolling ({k:roll}) puts it out at once. Friends get
+## only whether it burns.
+var on_fire := 0.0
+var _fire_puff := 0.0
+var _fire_cry := 0.0
+var _fire_label: Label3D
 var _light_predicted_at := -10000
 var _mv: Dictionary = {}
 var _roll_t := 0.0
@@ -284,6 +292,10 @@ func _build_model() -> void:
 	_tired_label.font_size = 26
 	_tired_label.outline_size = 6
 	_tired_label.visible = false
+	_fire_label = _make_label(game.relabel("불붙었다! {k:roll} 키로 굴러서 꺼라"), Color("ffa040"), 3.1)
+	_fire_label.font_size = 22
+	_fire_label.outline_size = 6
+	_fire_label.visible = false
 	_sick_mat = StandardMaterial3D.new()
 	_sick_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_sick_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -540,6 +552,8 @@ func _physics_process(delta: float) -> void:
 	_tick_swing(delta)
 	_recoil = maxf(_recoil - delta, 0.0)
 	_fire_flash = maxf(_fire_flash - delta, 0.0)
+	if on_fire > 0.0:
+		_tick_on_fire(delta)
 	_roll_cd = maxf(_roll_cd - delta, 0.0)
 	_dodge_toast = maxf(_dodge_toast - delta, 0.0)
 	grab_immune = maxf(grab_immune - delta, 0.0)
@@ -713,13 +727,19 @@ func _animate_pose() -> void:
 	_sick_label.visible = stats.infected and not stats.is_downed
 	var low := self == game.player and not stats.is_downed and weapon == "melee" \
 		and (stamina.winded or stamina.value < weapon_stat("stamina", "melee", float(_mv.get("melee_stamina_cost", 8.0))))
-	_tired_label.visible = low
+	_tick_fire_look(get_physics_process_delta_time())
+	_tired_label.visible = low and on_fire <= 0.0
 	if low:
 		_tired_label.modulate.a = 0.65 + 0.35 * sin(Time.get_ticks_msec() * 0.008)
 		_tired_label.position.y = 2.8 if not _sick_label.visible else 3.1
 	_gas_flash = maxf(_gas_flash - get_physics_process_delta_time(), 0.0)
-	var sick := stats.infected or _gas_flash > 0.0
-	if sick:
+	var aflame := on_fire > 0.0 and not stats.is_downed
+	var sick := stats.infected or _gas_flash > 0.0 or aflame
+	if aflame:
+		# Glowing orange while the clothes burn.
+		_sick_mat.albedo_color = Color(1.0, 0.42, 0.08, 0.3 + 0.15 * sin(Time.get_ticks_msec() * 0.03))
+	elif sick:
+		_sick_mat.albedo_color = Color(0.5, 0.75, 0.1, _sick_mat.albedo_color.a)
 		var pulse := 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.006)
 		_sick_mat.albedo_color.a = (0.12 + 0.18 * pulse) if stats.infected else 0.25
 	if sick != _sick_on or _body.meshes.size() != _sick_parts:
@@ -1279,14 +1299,50 @@ func is_rolling() -> bool:
 	return _roll_t > 0.0
 
 
+## Every screen: flames off a burning survivor, a scream now and then, and
+## (for the one burning) how to put it out.
+func _tick_fire_look(delta: float) -> void:
+	var burning := on_fire > 0.0 and not stats.is_downed
+	_fire_label.visible = burning and self == game.player
+	if not burning:
+		return
+	_fire_label.modulate.a = 0.7 + 0.3 * sin(Time.get_ticks_msec() * 0.012)
+	_fire_puff -= delta
+	if _fire_puff <= 0.0:
+		_fire_puff = 0.04
+		var off := Vector3(randf_range(-0.22, 0.22), randf_range(0.4, 1.5), randf_range(-0.22, 0.22))
+		game.fx.flame_local(global_position + off, Vector3(0, 1.3, 0) - velocity * 0.4, 1.25)
+	_fire_cry -= delta
+	if _fire_cry <= 0.0:
+		_fire_cry = randf_range(0.8, 1.2)
+		game.sfx.play_local("hurt", global_position, 2.0 if self == game.player else -2.0, 0.25)
+		game.sfx.play_local("fire", global_position, -10.0)
+
+
 ## Fire (our own 화염병) for [param amount] (this frame's share).
 func take_fire(amount: float) -> void:
 	_hurt_by("fire")
 	stats.take_damage(amount * loadout.stat("body", "damage_taken", 1.0))
 	_fire_flash = 0.3
 	_gas_flash = 0.2
+	if not stats.is_downed and _roll_t <= 0.0:
+		if on_fire <= 0.0:
+			_fire_cry = 0.0
+		on_fire = maxf(on_fire, game.balance.f("fire.survivor_burn_seconds", 2.5))
 	if not is_bot and _fire_flash > 0.0:
 		game.on_burned(self)
+
+
+## Host: one tick of burning on the body. Rolling puts it out.
+func _tick_on_fire(delta: float) -> void:
+	if stats.is_downed or _roll_t > 0.0:
+		if _roll_t > 0.0:
+			game.fx.flame(global_position + Vector3(0, 0.3, 0), Vector3(0, 0.6, 0))
+		on_fire = 0.0
+		return
+	on_fire = maxf(on_fire - delta, 0.0)
+	_hurt_by("fire")
+	stats.take_damage(game.balance.f("fire.survivor_burn_dps", 4.0) * delta * loadout.stat("body", "damage_taken", 1.0))
 
 
 ## Stinker gas for [param amount] (this frame's share). A 소방복 ignores it.
@@ -1546,7 +1602,7 @@ const NET_SWINGS := ["sweep", "heavy_sweep", "thrust", "overhead", "saw"]
 func net_state() -> Array:
 	var flags := (1 if stats.is_downed else 0) | (2 if stats.infected else 0) | (4 if sprinting else 0) \
 		| (8 if walking else 0) | (16 if stamina.winded else 0) | (32 if stealth.spotted else 0) | (64 if flashlight_on else 0) \
-		| (128 if grabbed_by else 0)
+		| (128 if grabbed_by else 0) | (256 if on_fire > 0.0 else 0)
 	return [snappedf(global_position.x, 0.01), snappedf(global_position.z, 0.01), snappedf(aim_dir.x, 0.01),
 		snappedf(aim_dir.y, 0.01), 1 if weapon == "gun" else 0, flags, snappedf(stats.hp, 0.1), snappedf(stats.hunger, 0.1),
 		snappedf(stats.revive_progress, 0.01), snappedf(stamina.value, 0.1), snappedf(stealth.level, 0.01),
@@ -1593,6 +1649,7 @@ func net_apply(d: Array) -> void:
 	walking = flags & 8 != 0
 	stamina.winded = flags & 16 != 0
 	stealth.spotted = flags & 32 != 0
+	on_fire = 1.0 if flags & 256 != 0 else 0.0
 	if not mine or Time.get_ticks_msec() - _light_predicted_at > 600:
 		flashlight_on = flags & 64 != 0
 	var hp := float(d[6])

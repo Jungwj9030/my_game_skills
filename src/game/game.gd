@@ -2283,7 +2283,7 @@ func on_burned(s: Survivor) -> void:
 	_tip_for(s, "fire")
 	if _gas_toast <= 0.0:
 		_gas_toast = 4.0
-		personal(s, "toast", ["앗 뜨거! 불에서 나와라"])
+		personal(s, "toast", ["앗 뜨거! {k:roll} 키로 굴러서 불을 꺼라"])
 
 
 ## Rolls today's weather from the region's weights (or --weather=ID) and

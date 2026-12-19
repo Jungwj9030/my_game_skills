@@ -39,3 +39,12 @@ func test_burning_alone_does_not_kill_a_fresh_zombie() -> void:
 	var most := float(b["fire"]["burn_dps"]) * maxf(float(b["weapons"]["flamethrower"]["ignite_seconds"]),
 		float(b["throwables"]["molotov"].get("ignite_seconds", 0.0)))
 	assert_float(most).is_less(hp)
+
+
+func test_catching_fire_hurts_but_is_not_a_death_sentence() -> void:
+	# Burning on your own body (after you leave the flames) costs a little;
+	# rolling puts it out sooner. It must stay well under a quarter of health.
+	var fire: Dictionary = _balance()["fire"]
+	var whole := float(fire["survivor_burn_seconds"]) * float(fire["survivor_burn_dps"])
+	assert_float(whole).is_greater(0.0)
+	assert_float(whole).is_less(100.0 * 0.25)
