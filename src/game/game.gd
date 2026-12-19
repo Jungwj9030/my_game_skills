@@ -110,6 +110,9 @@ var _night_out := 0.0
 var _night_spotted_me := false
 ## Today's weather (rolled each morning). See [Weather].
 var weather: Weather
+## Host: fire left burning on the ground by the 화염방사기 ({"at": plane
+## point, "r", "t" seconds left, "by" Survivor}); see [method add_fire_patch].
+var fire_patches: Array[Dictionary] = []
 ## Times a survivor was spotted at night this run (run summary).
 var spotted_count := 0
 var _phase_muls: Dictionary = {}
@@ -1117,6 +1120,7 @@ func _physics_process(delta: float) -> void:
 		return
 	cycle.advance(delta)
 	noise.tick(delta)
+	_tick_fire_patches(delta)
 	if _args.has("throw-test") and cycle.is_dusk() and not _threw:
 		_threw = true
 		var b := world.barricades[0]
@@ -2284,6 +2288,50 @@ func on_burned(s: Survivor) -> void:
 	if _gas_toast <= 0.0:
 		_gas_toast = 4.0
 		personal(s, "toast", ["앗 뜨거! {k:roll} 키로 굴러서 불을 꺼라"])
+
+
+## How well fire burns today: the weather's "fire" multiplier outdoors
+## (폭우 0.6: shorter reach, sooner out), 1 underground.
+func fire_mul() -> float:
+	return 1.0 if world.indoor else weather.mul("fire")
+
+
+## Host: leaves fire burning on the ground at plane point [param at] (radius
+## [param r]) for [param seconds]; zombies and survivors walking through it
+## burn ("fire.ground_*"). Every screen draws it ([method Fx.ground_fire]).
+func add_fire_patch(at: Vector2, r: float, seconds: float, by: Survivor) -> void:
+	if seconds <= 0.0:
+		return
+	for p in fire_patches:
+		if (p["at"] as Vector2).distance_to(at) < r * 0.6:
+			# Re-lit where it already burns: just keep it going.
+			p["t"] = maxf(float(p["t"]), seconds)
+			fx.ground_fire(World.to3(at), r, seconds)
+			return
+	if fire_patches.size() >= int(balance.f("fire.ground_max", 24.0)):
+		fire_patches.pop_front()
+	fire_patches.append({"at": at, "r": r, "t": seconds, "by": by})
+	fx.ground_fire(World.to3(at), r, seconds)
+
+
+func _tick_fire_patches(delta: float) -> void:
+	if fire_patches.is_empty():
+		return
+	var zdps := balance.f("fire.ground_zombie_dps", 12.0)
+	var sdps := balance.f("fire.ground_survivor_dps", 5.0)
+	var ignite := balance.f("fire.ground_ignite_seconds", 2.0) * fire_mul()
+	for p in fire_patches:
+		p["t"] = float(p["t"]) - delta
+		var at: Vector2 = p["at"]
+		var r := float(p["r"])
+		var by: Survivor = p["by"] if is_instance_valid(p["by"]) else null
+		for z: Zombie in zombies.duplicate():
+			if z.plane_pos().distance_to(at) <= r + z.radius:
+				z.burn(zdps * delta, ignite, by)
+		for s in survivors:
+			if not s.stats.is_downed and s.plane_pos().distance_to(at) <= r:
+				s.take_fire(sdps * delta)
+	fire_patches = fire_patches.filter(func(p: Dictionary) -> bool: return float(p["t"]) > 0.0)
 
 
 ## Rolls today's weather from the region's weights (or --weather=ID) and

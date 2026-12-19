@@ -3,7 +3,7 @@ extends GdUnitTestSuite
 ## make the flamethrower stronger than it was, and a burning zombie must cost
 ## the team something (it comes faster and scorches whoever it touches).
 
-## The flamethrower before burning existed: 10 damage every 0.1 s.
+## The flamethrower before burning existed: 10 damage every 0.1 s (100 a second).
 const OLD_DPS := 100.0
 
 
@@ -23,7 +23,9 @@ func test_one_second_of_spray_plus_its_burn_is_not_stronger_than_before() -> voi
 	var fire: Dictionary = b["fire"]
 	var direct := float(w["damage"]) / float(w["cooldown"])
 	var after_burn := float(fire["burn_dps"]) * float(w["ignite_seconds"])
-	assert_float(direct + after_burn).is_less_equal(OLD_DPS)
+	# Plus a second walking through the fire it leaves on the ground.
+	var ground := float(fire["ground_zombie_dps"])
+	assert_float(direct + after_burn + ground).is_less_equal(OLD_DPS)
 
 
 func test_burning_zombies_are_a_danger_too() -> void:
@@ -48,3 +50,18 @@ func test_catching_fire_hurts_but_is_not_a_death_sentence() -> void:
 	var whole := float(fire["survivor_burn_seconds"]) * float(fire["survivor_burn_dps"])
 	assert_float(whole).is_greater(0.0)
 	assert_float(whole).is_less(100.0 * 0.25)
+
+
+func test_friendly_fire_hurts_less_than_it_hurts_zombies() -> void:
+	var fire: Dictionary = _balance()["fire"]
+	assert_float(float(fire["friendly_mul"])).is_greater(0.0)
+	assert_float(float(fire["friendly_mul"])).is_less_equal(0.5)
+	assert_float(float(fire["ground_survivor_dps"])).is_less(float(fire["ground_zombie_dps"]))
+
+
+func test_rain_weakens_fire() -> void:
+	var rain: Dictionary = _balance()["weather"]["kinds"]["rain"]
+	assert_float(float(rain.get("fire", 1.0))).is_less(1.0)
+	var w := Weather.of("rain", _balance()["weather"]["kinds"])
+	assert_float(w.mul("fire")).is_less(1.0)
+	assert_float(Weather.of("clear", _balance()["weather"]["kinds"]).mul("fire")).is_equal(1.0)

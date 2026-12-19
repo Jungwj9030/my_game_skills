@@ -34,7 +34,7 @@ func setup(game: Game, p_kind: String, from: Vector2, to: Vector2) -> void:
 	_flight = game.balance.f("throwables.flight_seconds", 0.55)
 	_from = World.to3(from, 1.4)
 	_to = World.to3(to, 0.05)
-	_left = float(_data.get("seconds", 6.0))
+	_left = float(_data.get("seconds", 6.0)) * (game.fire_mul() if kind == "molotov" else 1.0)
 	position = _from
 	var col := Color("6a9a4a") if kind == "molotov" else Color("d83a2a")
 	_body = game.world.box(Vector3(0.14, 0.3, 0.14), Vector3.ZERO, col, 0.4, self)
@@ -116,7 +116,7 @@ func _burn(delta: float) -> void:
 		_game.fx.flame(World.to3(p + d, 0.2), Vector3(0, 2.5, 0))
 	for z: Zombie in _game.zombies.duplicate():
 		if z.plane_pos().distance_to(p) <= r + z.radius:
-			z.burn(float(_data.get("zombie_dps", 30.0)) * delta, float(_data.get("ignite_seconds", 0.0)))
+			z.burn(float(_data.get("zombie_dps", 30.0)) * delta, float(_data.get("ignite_seconds", 0.0)) * _game.fire_mul())
 	for s in _game.survivors:
 		if not s.stats.is_downed and s.plane_pos().distance_to(p) <= r:
 			s.take_fire(float(_data.get("survivor_dps", 8.0)) * delta)
