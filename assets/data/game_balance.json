@@ -737,6 +737,220 @@
     "sight_check_range": 25.0,
     "boost_help_radius": 16.0
   },
+  "bot_skill": {
+    "_note": "봇 실력(팀 화면 B로 바꿈). aim_error=조준 흔들림 배수(클수록 빗나감), damage=공격력 배수, think=판단 간격 배수(클수록 늦게 반응), notice=좀비를 알아채고 덤비는 거리 배수, heal_below_hp=이 체력 밑이면 약을 씀, xp=이번 판 내 캐릭터 경험치 배수. 원칙: 베테랑도 사람이 아무것도 안 하면(--idle) 져야 한다. 그래서 베테랑은 공격력보다 반응·조준·치료·알려 주기가 좋다.",
+    "default": "normal",
+    "levels": {
+      "rookie": {
+        "name": "신참",
+        "line": "반응이 느리고 자주 빗나간다. 겁도 많다. 내가 이끌어야 산다 · 경험치 ×1.25",
+        "aim_error": 1.8,
+        "damage": 0.8,
+        "think": 2.2,
+        "notice": 0.75,
+        "heal_below_hp": 22.0,
+        "xp": 1.25
+      },
+      "normal": {
+        "name": "보통",
+        "line": "지금까지의 동료 봇. 제 몫은 하지만 혼자서는 못 버틴다",
+        "aim_error": 1.0,
+        "damage": 1.0,
+        "think": 1.0,
+        "notice": 1.0,
+        "xp": 1.0
+      },
+      "veteran": {
+        "name": "베테랑",
+        "line": "빠르고 정확하다. 잘 살리고 잘 알려 준다. 그래도 나 없이는 못 깬다 · 경험치 ×0.85",
+        "aim_error": 0.55,
+        "damage": 1.05,
+        "think": 0.6,
+        "notice": 1.2,
+        "heal_below_hp": 55.0,
+        "xp": 0.85
+      }
+    }
+  },
+  "bot_talk": {
+    "_note": "봇이 스스로 하는 말과 플레이어에게 하는 제안. gap_seconds=팀 전체에서 두 말 사이 최소 간격, cooldown=같은 봇이 같은 일로 다시 말하기까지(초). lines_rookie/lines_veteran이 없으면 lines를 씀. {n}=좀비 수, {item}=물건, {name}=이름. asks: heal_below_ratio=내 체력이 이 비율 밑이고 봇에게 약이 있으면 '약 발라 줄까?', go_in_beyond=해 질 녘 내가 밤 건물에서 이만큼(m) 떨어져 있으면 '같이 들어가자', regroup_beyond/regroup_after_seconds=낮에 동료 모두에게서 이만큼 떨어져 이 시간 지나면 '그쪽으로 갈까?', loot_min_left=봇 옆 건물에 남은 뒤질 곳이 이 수 이상이면 '같이 털자'. ask_cooldown=한 사람에게 제안 사이 간격, ask_seconds=제안이 떠 있는 시간. status_spacing=다들 어때?에 봇들이 차례로 답하는 간격.",
+    "gap_seconds": 3.5,
+    "status_spacing": 0.7,
+    "found_items": [
+      "med",
+      "antidote",
+      "ammo",
+      "adrenaline",
+      "molotov"
+    ],
+    "events": {
+      "spot": {
+        "cooldown": 22.0,
+        "lines": [
+          "좀비다! {n}마리!",
+          "온다! {n}마리!"
+        ],
+        "lines_rookie": [
+          "으, 으악! 좀비!",
+          "저, 저기! 온다고!",
+          "무서워… {n}마리야!"
+        ],
+        "lines_veteran": [
+          "{n}마리 접근. 내가 앞을 맡는다",
+          "좀비 {n}. 붙어서 싸워",
+          "{n}마리 온다. 등 맡길게"
+        ]
+      },
+      "hurt": {
+        "cooldown": 30.0,
+        "lines": [
+          "나 다쳤어!",
+          "아파… 좀 위험해!"
+        ],
+        "lines_rookie": [
+          "피, 피가 나! 어떡해!",
+          "나 죽는 거 아니지?!"
+        ],
+        "lines_veteran": [
+          "좀 맞았다. 아직 괜찮아",
+          "체력 절반 밑. 조심할게"
+        ]
+      },
+      "found": {
+        "cooldown": 25.0,
+        "lines": [
+          "{item} 찾았다!",
+          "여기 {item} 있어!"
+        ],
+        "lines_rookie": [
+          "어, 이거 {item} 맞지? 찾았어!"
+        ],
+        "lines_veteran": [
+          "{item} 확보",
+          "{item} 챙겼다. 필요하면 말해"
+        ]
+      },
+      "dusk": {
+        "cooldown": 200.0,
+        "lines": [
+          "해 진다. 들어가자!",
+          "곧 어두워져. 문부터 막자!"
+        ],
+        "lines_rookie": [
+          "해, 해 진다! 빨리 들어가자!"
+        ],
+        "lines_veteran": [
+          "해 진다. 판자부터 챙겨서 들어가자",
+          "곧 밤이다. 자리 나누자"
+        ]
+      },
+      "night": {
+        "cooldown": 200.0,
+        "lines": [
+          "온다… 자리 잡아!",
+          "밤이다. 다들 버텨!"
+        ],
+        "lines_rookie": [
+          "진짜 오는 거야…? 나 무서워",
+          "소리 들려… 어떡해…"
+        ],
+        "lines_veteran": [
+          "밤이다. 내 자리 지킨다",
+          "소리 줄이고 버티자. 문 쪽 본다"
+        ]
+      },
+      "save": {
+        "cooldown": 15.0,
+        "lines": [
+          "버텨, {name}! 지금 간다!",
+          "{name}! 조금만 참아!"
+        ],
+        "lines_rookie": [
+          "{name}! 어, 어떡해… 갈게!"
+        ],
+        "lines_veteran": [
+          "{name}, 엄호 들어간다. 버텨",
+          "{name} 쓰러짐. 내가 간다"
+        ]
+      },
+      "thanks": {
+        "cooldown": 20.0,
+        "lines": [
+          "살았다… 고마워!",
+          "휴, 고마워 {name}!"
+        ],
+        "lines_rookie": [
+          "흑… 고마워, 진짜 죽는 줄 알았어"
+        ],
+        "lines_veteran": [
+          "고맙다. 빚졌어",
+          "살렸네. 다시 붙는다"
+        ]
+      },
+      "no_ammo": {
+        "cooldown": 40.0,
+        "lines": [
+          "총알 떨어졌어!",
+          "탄약 없어! 몽둥이로 간다"
+        ],
+        "lines_rookie": [
+          "총, 총이 안 나가!"
+        ],
+        "lines_veteran": [
+          "탄 떨어졌다. 근접으로 간다"
+        ]
+      },
+      "quiet": {
+        "cooldown": 120.0,
+        "lines": [
+          "부산까지 갈 수 있을까…",
+          "편의점 컵라면이 그립다",
+          "가족들은 무사하겠지…",
+          "이 동네, 예전엔 시끄러웠는데"
+        ],
+        "lines_rookie": [
+          "나… 이런 거 처음이야",
+          "우리 살 수 있는 거지?"
+        ],
+        "lines_veteran": [
+          "물 아껴. 내일도 걸어야 한다",
+          "소리 내지 말고 다니자. 그게 제일이야"
+        ]
+      }
+    },
+    "asks": {
+      "ask_cooldown": 45.0,
+      "ask_seconds": 12.0,
+      "heal_below_ratio": 0.45,
+      "heal_check_radius": 16.0,
+      "go_in_beyond": 18.0,
+      "regroup_beyond": 30.0,
+      "regroup_after_seconds": 25.0,
+      "loot_min_left": 3,
+      "texts": {
+        "heal": {
+          "ask": "피 많이 흘려. 약 발라 줄까?",
+          "yes": "가만있어, 금방 돼",
+          "no": "알았어. 필요하면 불러"
+        },
+        "go_in": {
+          "ask": "해 진다. 같이 들어가자, 따라갈게?",
+          "yes": "붙어 있을게!",
+          "no": "먼저 가서 문 막을게!"
+        },
+        "regroup": {
+          "ask": "너무 멀리 갔어. 그쪽으로 갈까?",
+          "yes": "지금 간다!",
+          "no": "알았어, 여기 뒤질게"
+        },
+        "loot": {
+          "ask": "여기 물건 많아! 같이 털래?",
+          "yes": "여기야, 이쪽!",
+          "no": "그럼 혼자 챙길게"
+        }
+      }
+    }
+  },
   "opening_zombies": 3,
   "day_zombie_cluster_ratio": 0.7,
   "supply_drop": {

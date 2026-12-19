@@ -44,6 +44,11 @@ extends RefCounted
 ## takes its kit out of the box (only its fair share). It tosses a teammate
 ## close by what they have nearly run out of, and asks a person for
 ## something it badly lacks (a trade card, "bag.bot_ask_cooldown").
+## Skill ([BotSkill], 봇 실력 on the team screen) scales how often a bot
+## thinks, its aim, how far it notices zombies and when it heals.
+## Voice ([BotVoice]): a bot calls out zombies it starts fighting after a
+## calm spell, says when it is badly hurt, out of ammo or running to save
+## a downed person, and keeps [member doing] for "다들 어때?".
 ## Thresholds come from game_balance.json "bots".
 
 const THINK_INTERVAL := 0.25
@@ -71,6 +76,11 @@ var _gift_cd := 0.0
 var _ask_cd := 0.0
 ## True once this bot filled its kit from the box this morning.
 var _stocked := false
+## What this bot is up to, in words ("물건 찾는 중"), for "다들 어때?".
+var doing := ""
+## Seconds since this bot last had a zombie to fight (a call-out after a
+## calm spell of "bot_talk.spot_after_calm" seconds).
+var _calm := 99.0
 
 
 func _init(rng: RandomNumberGenerator) -> void:
@@ -79,11 +89,12 @@ func _init(rng: RandomNumberGenerator) -> void:
 
 ## Called by [Survivor] every physics frame.
 func update(s: Survivor, delta: float) -> void:
-	_think -= delta
-	if _think <= 0.0:
-		_think = THINK_INTERVAL
-		_decide(s)
 	var g := s.game
+	_think -= delta
+	_calm += delta
+	if _think <= 0.0:
+		_think = THINK_INTERVAL * (g.bot_skill.think if g.bot_skill else 1.0)
+		_decide(s)
 	s.want_interact = _interact
 	s.want_attack = false
 	s.want_sprint = false
@@ -107,7 +118,7 @@ func update(s: Survivor, delta: float) -> void:
 		_fight = null
 	if _fight and is_instance_valid(_fight):
 		var to := _fight.plane_pos() - s.plane_pos()
-		var err := deg_to_rad(g.balance.f("bots.aim_error_degrees", 10.0) * s.profession.mul("aim_error"))
+		var err := deg_to_rad(g.balance.f("bots.aim_error_degrees", 10.0) * s.profession.mul("aim_error") * (g.bot_skill.aim_error if g.bot_skill else 1.0))
 		s.aim_dir = to.normalized().rotated(_rng.randf_range(-err, err))
 		var reach := s.weapon_stat("range", "melee", 1.6) + _fight.radius
 		if _fight.type == "stinker" and s.loadout.stat("body", "gas_immune", 0.0) <= 0.0 and s.has_ammo("gun"):
@@ -149,6 +160,7 @@ func _decide(s: Survivor) -> void:
 	_fight = null
 	_quiet = false
 	_rescue = false
+	doing = ""
 	_pick_light(s)
 	for k in _shutter_skip.keys():
 		_shutter_skip[k] = float(_shutter_skip[k]) - THINK_INTERVAL
@@ -164,6 +176,9 @@ func _decide(s: Survivor) -> void:
 	# 1. Revive (or first carry them in).
 	var downed := _nearest_downed(s)
 	if downed:
+		doing = "%s 살리는 중" % downed.display_name
+		if not downed.is_bot:
+			g.voice.event(s, "save", {"name": downed.display_name}, true)
 		var shelter := _carry_to(s, downed)
 		if shelter:
 			_goal = downed.plane_pos()
@@ -175,15 +190,18 @@ func _decide(s: Survivor) -> void:
 		_interact = s.plane_pos().distance_to(downed.plane_pos()) <= g.balance.f("survivor.interact_range", 48.0)
 		return
 	# 2. Self-care.
+	var heal_below := g.bot_skill.heal_threshold(g.balance.f("bots.heal_below_hp", 40.0)) if g.bot_skill else g.balance.f("bots.heal_below_hp", 40.0)
+	if s.stats.hp < s.stats.max_hp * float(g.voice.defs.get("hurt_below_ratio", 0.35)):
+		g.voice.event(s, "hurt")
 	if s.stats.hunger < g.balance.f("bots.eat_below_hunger", 35.0):
 		s.eat()
 	if s.stats.infected:
 		s.use_antidote()
-	if s.stats.hp < g.balance.f("bots.heal_below_hp", 40.0) or (s.stats.infected and s.cures_with_med()):
+	if s.stats.hp < heal_below or (s.stats.infected and s.cures_with_med()):
 		s.use_med()
 	else:
 		for o in s.aura_targets():
-			if o.stats.hp < g.balance.f("bots.heal_below_hp", 40.0) or o.stats.infected:
+			if o.stats.hp < heal_below or o.stats.infected:
 				s.use_med()
 				break
 	# 2b. 치료해줘: bring the caller a med.
@@ -204,6 +222,8 @@ func _decide(s: Survivor) -> void:
 	if held:
 		_fight = held.grabbed_by
 		_rescue = true
+		doing = "%s 구하는 중" % held.display_name
+		_calm = 0.0
 		return
 	# 3. Fight.
 	var order := _order(g, s)
@@ -213,9 +233,12 @@ func _decide(s: Survivor) -> void:
 		var engage := s.weapon_stat("range", "gun", 15.0) * 0.6 if _may_shoot(s) else 4.5
 		if z.type == "stinker" and s.has_ammo("gun"):
 			engage = s.weapon_stat("range", "gun", 15.0) * 0.8
+		engage *= g.bot_skill.notice if g.bot_skill else 1.0
 		var leashed := order != "" and not TeamCall.may_engage(order, _anchor(g), z.plane_pos(), g.balance.f("bots.call_leash", 7.0))
 		if d <= engage and (not leashed or d <= 2.2) and (sees(s, z.global_position) or d <= 2.2):
 			_fight = z
+			doing = "싸우는 중"
+			_call_out(s)
 			return
 	# 3b. Infected with no antidote: go to the nurse (by day).
 	if s.stats.infected and g.supplies.have(s, "antidote") == 0 and not g.cycle.is_dusk() \
@@ -228,10 +251,12 @@ func _decide(s: Survivor) -> void:
 	_share(s)
 	# 4. Team call.
 	if order != "":
+		doing = {"follow": "따라가는 중", "hold": "기다리는 중", "help": "가는 중", "heal": "가는 중"}.get(order, "부른 곳으로 가는 중")
 		_follow_order(s, order)
 		return
 	# 4b. A heavy shutter: help whoever is lifting one, or start one by day.
 	if _lift_shutter(s):
+		doing = "셔터 드는 중"
 		return
 	# 5. Day loot or night defence.
 	var night := g.cycle.phase == DayNightCycle.Phase.NIGHT or g.cycle.is_dusk()
@@ -240,18 +265,21 @@ func _decide(s: Survivor) -> void:
 	# 5a. Bag and box: empty a full bag, settle the night's supplies in the
 	# box, fill the kit before going out.
 	if _box_errand(s, night):
+		doing = "보관함 정리하는 중"
 		return
 	if crafting_time and _is_crafter(s) and not _board_needed(s, _home) and _home.bench_pos != Vector2.INF:
 		var rid := pick_recipe(s)
 		if rid != "":
 			_release_spot()
 			s.craft_choice = rid
+			doing = "%s 만드는 중" % Game.ITEM_NAMES.get(rid, rid)
 			_goal = _home.bench_pos + Vector2(0, 0.9)
 			_interact = s.plane_pos().distance_to(_home.bench_pos) <= g.balance.f("survivor.interact_range", 1.5)
 			return
 	if not night:
 		var body := _near_body(s)
 		if body:
+			doing = "좀비 몸 뒤지는 중"
 			_release_spot()
 			_goal = body.plane_pos()
 			_interact = s.plane_pos().distance_to(body.plane_pos()) <= g.balance.f("survivor.interact_range", 48.0) * 0.8
@@ -260,6 +288,7 @@ func _decide(s: Survivor) -> void:
 			_release_spot()
 			_spot = _claim_spot(s)
 		if _spot:
+			doing = "%s 뒤지는 중" % _spot.label if _spot.label != "" else "물건 찾는 중"
 			_goal = _spot.plane_pos()
 			_interact = s.plane_pos().distance_to(_spot.plane_pos()) <= g.balance.f("survivor.interact_range", 48.0) * 0.8
 			return
@@ -272,17 +301,38 @@ func _decide(s: Survivor) -> void:
 			if b.state.can_repair() and (worst == null or b.state.hp < worst.state.hp):
 				worst = b
 	if worst:
+		doing = "%s 막는 중" % worst.label
 		_goal = worst.inner_point()
 		_interact = worst.rect.grow(g.balance.f("survivor.interact_range", 48.0) * 0.8).has_point(s.plane_pos())
 		return
 	# 밤 자리: stand on the post this bot was given ([PostDirector]).
 	var post := g.posts.target_for(s)
 	if post != Vector2.INF:
+		doing = "밤 자리 지키는 중"
 		_goal = post
 		return
+	doing = "%s 지키는 중" % _home.name
 	if _guard == null or not _home.owns(_guard):
 		_guard = _home.barricades[s.index % _home.barricades.size()]
 	_goal = _guard.inner_point() - _guard.normal * 0.9
+
+
+## A zombie fight starts after a calm spell: call it out ("spot"), with how
+## many are close; say so when the gun is empty ("no_ammo").
+func _call_out(s: Survivor) -> void:
+	var g := s.game
+	var calm := _calm
+	_calm = 0.0
+	if s.loadout.gun != "" and not s.has_ammo("gun"):
+		g.voice.event(s, "no_ammo")
+	if calm < float(g.voice.defs.get("spot_after_calm", 8.0)):
+		return
+	var n := 0
+	var r := float(g.voice.defs.get("spot_count_radius", 12.0))
+	for z in g.zombies:
+		if z.plane_pos().distance_to(s.plane_pos()) <= r:
+			n += 1
+	g.voice.event(s, "spot", {"n": maxi(n, 1)})
 
 
 ## The team call bots follow now, or "" (none, 각자 움직여, or a call this
@@ -577,7 +627,7 @@ func _nearest_zombie_where(s: Survivor, visible_only: bool) -> Zombie:
 	var best: Zombie = null
 	var best_d := INF
 	for z in s.game.zombies:
-		if visible_only and s.plane_pos().distance_to(z.plane_pos()) > s.game.balance.f("bots.sight_check_range", 25.0):
+		if visible_only and s.plane_pos().distance_to(z.plane_pos()) > s.game.balance.f("bots.sight_check_range", 25.0) * (s.game.bot_skill.notice if s.game.bot_skill else 1.0):
 			continue
 		if visible_only and not sees(s, z.global_position):
 			continue

@@ -33,6 +33,7 @@ const KEYS := {
 	"craft_prev": [KEY_X],
 	"trade_yes": [KEY_Y],
 	"trade_no": [KEY_N],
+	"ask_team": [KEY_J],
 	"toggle_goals": [KEY_M],
 	"help": [KEY_H],
 	# Night preparation.

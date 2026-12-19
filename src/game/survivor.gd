@@ -1054,6 +1054,7 @@ func _handle_interact(delta: float) -> bool:
 			var other := _interact_target as Survivor
 			if other.stats.add_revive(delta * profession.mul("revive_speed")):
 				stats.revives_given += 1
+				game.voice.on_revived(self, other)
 				game.sfx.play("revive", other.global_position)
 				game.toast("%s → %s 부활!" % [display_name, other.display_name])
 				_clear_interact()
@@ -1336,7 +1337,9 @@ func weapon_stat(key: String, slot: String = "", fallback: float = 0.0) -> float
 
 
 func _damage_mul() -> float:
-	return game.balance.f("bots.damage_multiplier", 1.0) if is_bot else 1.0
+	if not is_bot:
+		return 1.0
+	return game.balance.f("bots.damage_multiplier", 1.0) * (game.bot_skill.damage if game.bot_skill else 1.0)
 
 
 ## True when the weapon in [param slot] can be used at full strength: it needs

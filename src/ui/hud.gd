@@ -221,6 +221,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			game.cycle_mix()
 			get_viewport().set_input_as_handled()
 			return
+		elif k == KEY_B and game.choosing_team:
+			game.cycle_bot_skill()
+			get_viewport().set_input_as_handled()
+			return
 		elif k == KEY_R and game.choosing_character:
 			var at := _canvas.get_local_mouse_position()
 			for i in _card_rects.size():
@@ -493,6 +497,8 @@ func _draw_hud() -> void:
 		_inv.draw(self, vs)
 	elif not game.in_menu():
 		InventoryView.draw_offer(self, game, vs)
+		if game.supplies.incoming.is_empty() and not game.ended:
+			_draw_bot_ask(vs)
 	if not game.inventory_open:
 		_draw_crosshair()
 	if _paused:
@@ -1089,7 +1095,34 @@ func _draw_team_select(vs: Vector2) -> void:
 	_text(Vector2(0, my), "내 캐릭터: " + who, 17, Color("f2d14b"), vs.x, HORIZONTAL_ALIGNMENT_CENTER)
 	var mw := _key(Vector2(vs.x * 0.5 - 170, my + 34), "M", 15)
 	_text(Vector2(vs.x * 0.5 - 160 + mw, my + 34), "동료 직업: " + str(mixes.get(game.team_mix, game.team_mix)), 17, Color.WHITE)
+	var bk := game.bot_skill
+	var skill_col := {"rookie": Color("ffb08a"), "normal": Color.WHITE, "veteran": Color("9fe08a")}
+	var bw := _key(Vector2(vs.x * 0.5 - 170, my + 62), "B", 15)
+	_text(Vector2(vs.x * 0.5 - 160 + bw, my + 62), "동료 봇 실력: " + bk.display_name, 17, skill_col.get(bk.id, Color.WHITE))
+	_text(Vector2(0, my + 86), bk.line, 14, Color(1, 1, 1, 0.7), vs.x, HORIZONTAL_ALIGNMENT_CENTER)
+	my += 52
 	_text(Vector2(0, my + 70), "Enter: 넷이서 바로 시작 · 숫자 1~4 또는 클릭으로 고르기", 18, Color(1, 1, 1, 0.8), vs.x, HORIZONTAL_ALIGNMENT_CENTER)
+
+
+## A bot's ask (봇 제안) waiting on me: who asks, what, Y yes · N no.
+func _draw_bot_ask(vs: Vector2) -> void:
+	var a := game.voice.mine
+	if a.is_empty() or float(a["t"]) <= 0.0:
+		return
+	var who: Survivor = game.survivors[clampi(int(a["from"]), 0, game.survivors.size() - 1)]
+	var w := 460.0
+	# Right side, under the barricade panel: the top centre belongs to the
+	# day bar, disaster texts and "처음 보는 적".
+	var r := Rect2(vs.x - w - 14, 212, w, 78)
+	_panel(r, Color("ffe7a8"), 0.88)
+	_text(r.position + Vector2(16, 26), "%s: “%s”" % [who.display_name, str(a["text"])], 17, Color("ffe7a8"), w - 70)
+	_text(r.position + Vector2(16, 26), "%d초" % ceili(float(a["t"])), 13, Color(1, 1, 1, 0.6), w - 32, HORIZONTAL_ALIGNMENT_RIGHT)
+	var kx := r.position.x + 16
+	kx += _key(Vector2(kx, r.position.y + 60), game.key_label("trade_yes"), 13) + 6
+	_text(Vector2(kx, r.position.y + 60), "좋아", 14, Color("9fe6a0"))
+	kx += 50
+	kx += _key(Vector2(kx, r.position.y + 60), game.key_label("trade_no"), 13) + 6
+	_text(Vector2(kx, r.position.y + 60), "아니", 14, Color("ff9a8a"))
 
 
 func _draw_workbench(vs: Vector2) -> void:
