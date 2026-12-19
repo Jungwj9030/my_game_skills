@@ -208,6 +208,13 @@ var renaming := -1
 var name_problem := ""
 ## Teammate jobs: "balanced", "same" or "random".
 var team_mix := "balanced"
+## How good the teammate bots are ([BotSkill] id: rookie, normal, veteran),
+## picked on the team screen (B) and remembered in the settings.
+var bot_skill_id := BotSkill.DEFAULT
+## The rules for [member bot_skill_id].
+var bot_skill: BotSkill
+## What the bots say and ask on their own ([BotVoice]).
+var voice := BotVoice.new()
 ## What the run earned the character (results screen).
 var xp_report: Dictionary = {}
 ## Blueprints (recipe ids) learned this run (results screen).
@@ -380,6 +387,11 @@ func _ready() -> void:
 	_spawn_survivors()
 	coop = CoopDirector.new(self)
 	posts = PostDirector.new(self)
+	voice.setup(self)
+	bot_skill_id = settings.bot_skill if BotSkill.is_level(settings.bot_skill) else str(balance.get_value("bot_skill.default", BotSkill.DEFAULT))
+	if _args.has("bot-skill") and BotSkill.is_level(str(_args["bot-skill"])):
+		bot_skill_id = str(_args["bot-skill"])
+	bot_skill = BotSkill.from_defs(balance.dict("bot_skill"), bot_skill_id)
 	var broadcasts := Broadcasts.new()
 	broadcasts.game = self
 	add_child(broadcasts)
@@ -405,6 +417,7 @@ func _ready() -> void:
 		var cfg := net.relaunch_cfg
 		net.relaunch_cfg = {}
 		team_mix = str(cfg.get("mix", "balanced"))
+		set_bot_skill(str(cfg.get("bot_skill", bot_skill_id)))
 		profile = roster.find(str(cfg.get("profile", "")))
 		_save_enabled = profile != null
 		if profile == null:
@@ -420,6 +433,7 @@ func _ready() -> void:
 	if Journey.current != null:
 		# Arrived in the next region: same team, carried gear, no menus.
 		team_mix = journey.mix
+		set_bot_skill(journey.bot_skill)
 		profile = roster.find(journey.character_id)
 		_save_enabled = profile != null
 		if profile == null:
@@ -576,6 +590,21 @@ func cycle_mix() -> void:
 	var order := ["balanced", "same", "random"]
 	team_mix = order[(order.find(team_mix) + 1) % order.size()]
 	sfx.play_ui("click")
+
+
+## Cycles the teammate-bot skill on the team screen (신참 → 보통 → 베테랑)
+## and remembers it for next time.
+func cycle_bot_skill() -> void:
+	set_bot_skill(BotSkill.next_id(bot_skill_id))
+	settings.bot_skill = bot_skill_id
+	settings.save_file()
+	sfx.play_ui("click")
+
+
+## Uses bot skill [param id] ([BotSkill]); unknown ids give normal.
+func set_bot_skill(id: String) -> void:
+	bot_skill = BotSkill.from_defs(balance.dict("bot_skill"), id)
+	bot_skill_id = bot_skill.id
 
 
 ## Called by the team-size screen: [param n] survivors (1 = 솔로, no bots).
@@ -1082,6 +1111,7 @@ func _physics_process(delta: float) -> void:
 	if net_puppet:
 		_update_lighting()
 		_tick_guide(delta)
+		voice.tick_card(delta)
 		return
 	if ended:
 		return
@@ -1099,6 +1129,7 @@ func _physics_process(delta: float) -> void:
 	posts.tick(delta)
 	_tick_watch(delta)
 	_tick_heal_call(delta)
+	voice.tick(delta)
 	_gas_toast = maxf(_gas_toast - delta, 0.0)
 	if cycle.phase == DayNightCycle.Phase.NIGHT and _wave:
 		_night_elapsed += delta
@@ -1146,6 +1177,18 @@ func _unhandled_input(event: InputEvent) -> void:
 		do_action(player, "trade_answer", [int(inc["id"]), yes])
 		supplies.incoming = {}
 		sfx.play_ui("click")
+		get_viewport().set_input_as_handled()
+		return
+	var ask := voice.mine
+	if not ask.is_empty() and float(ask["t"]) > 0.0 and (event.is_action_pressed("trade_yes") or event.is_action_pressed("trade_no")):
+		# A bot's ask is up (봇 제안): Y yes, N no.
+		do_action(player, "ask_answer", [int(ask["id"]), event.is_action_pressed("trade_yes")])
+		voice.mine = {}
+		sfx.play_ui("click")
+		get_viewport().set_input_as_handled()
+		return
+	if event.is_action_pressed("ask_team") and not ended and not player.stats.is_downed:
+		do_action(player, "ask_team")
 		get_viewport().set_input_as_handled()
 		return
 	if net and event.is_action_pressed("pause") and not ended:
@@ -1463,6 +1506,7 @@ func on_searched(s: Survivor, spot: LootSpot) -> void:
 			found.append(extra)
 			goals.on_found(extra)
 	supplies.pick_up(s, found)
+	voice.on_found(s, found)
 	s.stats.items_found += found.size()
 	sfx.play("pickup", s.global_position, -2.0 if not s.is_bot else -10.0)
 	if not s.is_bot:
@@ -2341,6 +2385,19 @@ func call_info(kind: String) -> Dictionary:
 	return TeamCall.info(balance.dict("calls"), kind)
 
 
+## Gives the bots team call [param kind] at [param pos] on behalf of
+## [param by] without [param by] shouting it (a bot's ask was answered yes,
+## [BotVoice]). Everyone hears it: the bot that asked passes it on.
+func order_bots(kind: String, pos: Vector2, by: Survivor) -> void:
+	var p := call_info(kind)
+	ping_kind = kind
+	ping_by = by
+	ping_heard = 0xF
+	ping_pos = by.plane_pos() if kind in TeamCall.WITH_CALLER else pos
+	ping_time_left = float(p["seconds"])
+	_ping_mat.albedo_color = Color(Color(str(p["color"])), 0.7)
+
+
 ## What a quick ping at [param pos] means: 위험! near a zombie, 여기 물자
 ## 있어! near supplies (a loot spot with loot, a body, a supply crate), else
 ## 저쪽으로 가자!
@@ -3167,6 +3224,7 @@ func travel_on() -> void:
 		journey.professions.append(s.profession.id)
 	journey.team_size = survivors.size()
 	journey.mix = team_mix
+	journey.bot_skill = bot_skill_id
 	journey.character_id = profile.id if _save_enabled else ""
 	if not journey.travel(supplies.everything(), snap):
 		return
@@ -3190,6 +3248,9 @@ func _award_xp() -> void:
 	var counts := {"kill": st.kills, "revive": st.revives_given, "rescue": st.rescues, "craft": st.items_crafted,
 		"night": nights, "region": 1 if won else 0, "boss_kill": boss_kills, "death": 0 if won else 1}
 	var gained := CharacterProfile.run_xp(counts, prog)
+	# 신참 bots: the player carried the team, so the run pays more (베테랑 less).
+	if bot_skill and survivors.size() > 1:
+		gained = int(round(gained * bot_skill.xp))
 	var before := profile.perks(prog).size()
 	var ups := profile.add_xp(gained, prog)
 	profile.bosses += boss_kills
@@ -3285,6 +3346,10 @@ func _apply_personal(kind: String, args: Array) -> void:
 			sfx.relay = Callable()
 			sfx.play_sting(str(args[0]), float(args[1]))
 			sfx.relay = rs
+		"bot_ask":
+			voice.mine = {} if args.is_empty() else {"id": args[0], "from": args[1], "kind": args[2], "text": args[3], "t": args[4]}
+			if not args.is_empty():
+				sfx.play_ui("ping", -8.0)
 		"trade_in":
 			supplies.incoming = {} if args.is_empty() else {"id": args[0], "from": args[1], "give": args[2], "ask": args[3], "t": args[4]}
 			if not args.is_empty():
@@ -3375,6 +3440,11 @@ func apply_action(s: Survivor, action: String, args: Array) -> void:
 		"trade_answer":
 			if args.size() >= 2:
 				supplies.answer(s, int(args[0]), bool(args[1]))
+		"ask_answer":
+			if args.size() >= 2:
+				voice.answer(s, int(args[0]), bool(args[1]))
+		"ask_team":
+			voice.ask_team(s)
 
 
 ## Bag and box moves from the inventory screen: [op, item, count, -1] with
@@ -3591,7 +3661,7 @@ func _net_cfg(seed: int) -> Dictionary:
 	return {"seed": seed, "region": journey.index, "team": survivors.size(),
 		"twist": str(_args.get("twist", "")) if _args.get("twist", "") is String else "",
 		"layout": str(_args.get("layout", "")) if _args.get("layout", "") is String else "",
-		"names": names, "jobs": jobs, "levels": levels, "bots": bots, "mix": team_mix}
+		"names": names, "jobs": jobs, "levels": levels, "bots": bots, "mix": team_mix, "bot_skill": bot_skill_id}
 
 
 ## Host: puts each friend in their seat (their job, level and name, driven by
@@ -3669,6 +3739,7 @@ func _begin_puppet() -> void:
 	if profile == null:
 		profile = _demo_profile(str(net.me.get("job", "nurse")))
 	team_mix = str(cfg.get("mix", "balanced"))
+	set_bot_skill(str(cfg.get("bot_skill", BotSkill.DEFAULT)))
 	_set_team(int(cfg.get("team", 4)))
 	var defs := balance.dict("professions")
 	var prog := balance.dict("progression")
@@ -3969,7 +4040,7 @@ func _net_restart() -> void:
 	var cfg := _net_cfg(seed)
 	cfg["region"] = first
 	net.relaunch_cfg = {"seed": seed, "restart": true, "team": survivors.size(),
-		"profile": profile.id if _save_enabled and profile else "", "mix": team_mix}
+		"profile": profile.id if _save_enabled and profile else "", "mix": team_mix, "bot_skill": bot_skill_id}
 	net.send_start(cfg)
 	Journey.current = null
 	get_tree().paused = false

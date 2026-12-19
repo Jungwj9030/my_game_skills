@@ -42,7 +42,7 @@ const REBINDABLE := [
 	["weapon_melee", "근접 무기"], ["weapon_gun", "총"], ["eat", "먹기"], ["use_med", "약"], ["use_antidote", "해독제"],
 	["throw_decoy", "폭죽 미끼"], ["throw_molotov", "화염병"],
 	["inventory", "가방·보관함·거래 창"], ["craft_next", "제작법 다음"], ["craft_prev", "제작법 이전"],
-	["trade_yes", "거래 수락"], ["trade_no", "거래 거절"], ["toggle_goals", "목표 창 켜기/끄기"], ["help", "조작 안내 (길게)"],
+	["trade_yes", "거래·봇 제안 수락"], ["trade_no", "거래·봇 제안 거절"], ["ask_team", "동료에게 다들 어때?"], ["toggle_goals", "목표 창 켜기/끄기"], ["help", "조작 안내 (길게)"],
 	["team_plan", "밤 계획"], ["power", "발전기"],
 ]
 ## Bumped when the default layout changes; older saves lose their rebinds.
@@ -69,6 +69,9 @@ var show_goals := true
 ## Game language: one of [constant Lang.LANGS], or "" to follow the computer
 ## ([method Lang.pick]).
 var language := ""
+## Teammate-bot skill last picked on the team screen ([BotSkill] id, "" =
+## the balance default).
+var bot_skill := ""
 ## Rebound keys: action → physical keycode. Missing = the default key.
 var binds: Dictionary = {}
 ## Default keys per action (action → Array of keycodes, first = main key).
@@ -91,6 +94,8 @@ static func from_dict(d: Dictionary) -> GameSettings:
 	s.fullscreen = bool(d.get("fullscreen", s.fullscreen))
 	s.vsync = bool(d.get("vsync", s.vsync))
 	s.show_goals = bool(d.get("show_goals", s.show_goals))
+	if str(d.get("bot_skill", "")) in BotSkill.ORDER:
+		s.bot_skill = str(d["bot_skill"])
 	if str(d.get("language", "")) in Lang.LANGS:
 		s.language = str(d["language"])
 	var fps: Variant = d.get("fps_limit", 0)
@@ -123,7 +128,7 @@ static func _vol(v: Variant, fallback: float) -> float:
 func to_dict() -> Dictionary:
 	return {"master": master, "music": music, "sfx": sfx, "shake": shake, "quality": quality,
 		"fullscreen": fullscreen, "vsync": vsync, "fps_limit": fps_limit, "render_scale": render_scale,
-		"show_goals": show_goals, "language": language, "binds": binds.duplicate(), "keys_version": KEYS_VERSION}
+		"show_goals": show_goals, "bot_skill": bot_skill, "language": language, "binds": binds.duplicate(), "keys_version": KEYS_VERSION}
 
 
 ## What [member quality] turns on (see [constant PRESETS]).

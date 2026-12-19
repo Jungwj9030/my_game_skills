@@ -22,6 +22,8 @@ var survivors: Array = []
 ## Team setup kept between regions.
 var team_size := 4
 var mix := "balanced"
+## Teammate-bot skill ([BotSkill] id) carried to the next region.
+var bot_skill := "normal"
 ## Jobs of the team, slot by slot, so bots keep theirs between regions.
 var professions: Array = []
 ## The player's raised character ([CharacterProfile] id; "" in demos).
