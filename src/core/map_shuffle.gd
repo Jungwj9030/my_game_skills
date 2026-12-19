@@ -137,9 +137,9 @@ static func _move_in(slot: Dictionary, who: Dictionary) -> void:
 	for o in slot.get("openings", []):
 		match str(o.get("id", "")):
 			"door":
-				o["label"] = str(who.get("door_label", short + " 문"))
+				o["label"] = str(who.get("door_label", "%s 문" % short))
 			"back":
-				o["label"] = short + " 뒷문"
+				o["label"] = "%s 뒷문" % short
 			_:
 				o["label"] = "%s %s 창" % [short, DIR_WORDS.get(str(o.get("side", "")), "")]
 
@@ -266,6 +266,8 @@ static func mirror(m: Dictionary, axis: String) -> void:
 		var q: Array = p.get("pos", [])
 		if q.size() == 2:
 			q[ax] = span - float(q[ax])
+		if p.has("facing"):
+			p["facing"] = _flip_side(str(p["facing"]), sides)
 	var roads: Dictionary = m.get("roads", {})
 	var key2 := "vertical_x" if axis == "x" else "horizontal_z"
 	if roads.has(key2):

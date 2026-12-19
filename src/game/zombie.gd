@@ -280,13 +280,15 @@ const OUTFITS := {
 	"jogger": {"shirt": "3a5a8a", "pants": "3a5a8a", "accent": "f0f0f0"},
 	"soldier": {"shirt": "4f5a3a", "pants": "4f5a3a", "accent": "3a4428"},
 	"mart": {"shirt": "e8e8e0", "pants": "2c2a28", "accent": "2fa84f"},
+	"hiker": {"shirt": "d8402a", "pants": "3a3e46", "accent": "f2c42a"},
+	"delivery": {"shirt": "2a2c30", "pants": "2a2c30", "accent": "2fb4c8"},
 	"casual": {"shirt": "", "pants": "", "accent": "8a8478"},
 }
 ## Street outfits a zombie of each type may wear when no theme is forced.
 const STREET_LOOKS := {
-	"normal": ["office", "office", "student", "casual", "casual", "casual", "ajumma", "construction", "patient", "jogger", "soldier", "police", "mart", "doctor"],
-	"runner": ["jogger", "student", "casual", "soldier"],
-	"brute": ["construction", "soldier", "casual"],
+	"normal": ["office", "office", "student", "casual", "casual", "casual", "ajumma", "construction", "patient", "jogger", "soldier", "police", "mart", "doctor", "hiker", "delivery"],
+	"runner": ["jogger", "student", "casual", "soldier", "delivery"],
+	"brute": ["construction", "soldier", "casual", "hiker"],
 	"screamer": ["ajumma", "patient", "casual", "student"],
 	"stinker": ["patient", "casual", "construction"],
 }
@@ -382,6 +384,18 @@ func _dress(body: Humanoid, o: Dictionary) -> void:
 			body.box(body.spine, Vector3(0.1, 0.1, 0.02), Vector3(0.1, 0.3, 0.13), acc)
 		"mart":
 			body.box(body.spine, Vector3(0.4, 0.5, 0.02), Vector3(0, 0.22, 0.13), acc)
+		"hiker":
+			# 등산복: loud windbreaker, sun visor, a small pack with a mat roll.
+			body.box(body.spine, Vector3(0.47, 0.08, 0.27), Vector3(0, 0.42, 0), acc)
+			body.box(body.head, Vector3(0.32, 0.03, 0.2), Vector3(0, 0.2, 0.14), Color("2a2c30"))
+			body.box(body.spine, Vector3(0.3, 0.36, 0.14), Vector3(0, 0.26, -0.2), Color("2f6a8a"))
+			body.box(body.spine, Vector3(0.34, 0.1, 0.1), Vector3(0, 0.48, -0.22), Color("8ab04a"))
+		"delivery":
+			# 배달기사: open-face helmet and the insulated box still on his back.
+			if type != "brute":
+				body.dome(0.2, Vector3(0, 0.18, 0), Color("e8e8e0"))
+			body.box(body.spine, Vector3(0.42, 0.42, 0.34), Vector3(0, 0.3, -0.32), acc)
+			body.box(body.spine, Vector3(0.44, 0.06, 0.36), Vector3(0, 0.5, -0.32), Color("e8e8e0"))
 
 
 ## Plane position (x, z).

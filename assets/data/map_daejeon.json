@@ -494,6 +494,40 @@
         9,
         4
       ]
+    },
+    {
+      "kind": "shelter_sign",
+      "pos": [
+        40.8,
+        28.8
+      ],
+      "y": 1.8,
+      "text": "임시 대피소"
+    },
+    {
+      "kind": "banner",
+      "pos": [
+        37.4,
+        34.8
+      ],
+      "length": 5.0,
+      "text": "대전역 임시 대피소 — 질서를 지켜 주십시오",
+      "color": "f2e8a0",
+      "text_color": "1a1a1a"
+    },
+    {
+      "kind": "recycling",
+      "pos": [
+        23.5,
+        30.5
+      ]
+    },
+    {
+      "kind": "clothes_bin",
+      "pos": [
+        50.5,
+        30.0
+      ]
     }
   ],
   "roads": {

@@ -322,6 +322,7 @@ func _build_all() -> void:
 		return (hiss + sin(TAU * 1250.0 * t) * 0.15 * _env(t, 0.0, 0.08)) * _env(t, 0.02, 0.9), 0.6)
 	_build_extra()
 	_build_fear()
+	_build_korea()
 	_load_overrides()
 
 
@@ -451,6 +452,39 @@ func _build_fear() -> void:
 	_streams["far_wail"] = _make(3.0, func(t: float, _i: int) -> float:
 		var f := 300.0 + 60.0 * sin(TAU * 0.5 * t) + 6.0 * sin(TAU * 6.0 * t)
 		return (sin(TAU * f * t) * 0.5 + _saw(f * 0.5 * t) * 0.2) * _env(t, 0.6, 3.0) * 0.55, 0.2)
+
+
+## Sounds of Korean daily life turned eerie: the phone's 재난문자 alarm,
+## the apartment office's 딩동댕동 before an announcement, a rest-stop
+## chime, a subway arrival melody and a ship's horn over the harbour.
+func _build_korea() -> void:
+	# 재난문자 (wireless emergency alert): two harsh tones together,
+	# pulsing, over a phone's buzz.
+	_streams["cbs_alert"] = _make(2.4, func(t: float, _i: int) -> float:
+		var gate := 1.0 if fmod(t, 0.6) < 0.45 else 0.0
+		var tone := (signf(sin(TAU * 853.0 * t)) * 0.5 + signf(sin(TAU * 960.0 * t)) * 0.5) * 0.28
+		var buzz := sin(TAU * 170.0 * t) * 0.15 * (0.5 + 0.5 * signf(sin(TAU * 4.0 * t)))
+		return (tone * gate + buzz) * _env(t, 0.01, 2.4), 0.9)
+	_streams["pa_apartment"] = _bells([392.0, 493.9, 587.3, 784.0], 0.42, 0.35)
+	_streams["pa_chime"] = _bells([523.3, 659.3, 784.0], 0.36, 0.3)
+	_streams["subway_chime"] = _bells([659.3, 784.0, 880.0, 784.0, 1046.5], 0.22, 0.28)
+	_streams["ship_horn"] = _make(3.2, func(t: float, _i: int) -> float:
+		var body := sin(TAU * 98.0 * t) * 0.6 + sin(TAU * 147.0 * t) * 0.35 + _saw(98.0 * t) * 0.2
+		return body * _env(t, 0.25, 3.2) * 0.6, 0.12)
+
+
+## Bell notes [param notes] (Hz) one after another every [param step] s.
+func _bells(notes: Array, step: float, amp: float) -> AudioStreamWAV:
+	var length := step * notes.size() + 1.2
+	return _make(length, func(t: float, _i: int) -> float:
+		var s := 0.0
+		for k in notes.size():
+			var dt := t - k * step
+			if dt < 0.0:
+				break
+			var f: float = notes[k]
+			s += (sin(TAU * f * dt) + sin(TAU * f * 2.01 * dt) * 0.3 + sin(TAU * f * 3.0 * dt) * 0.08) * exp(-dt * 2.6)
+		return s * amp * minf(t * 200.0, 1.0), 1.0)
 
 
 ## A file at res://assets/audio/sfx/<name>.wav|ogg (or music/<name>.ogg for
