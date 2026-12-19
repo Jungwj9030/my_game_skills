@@ -538,6 +538,9 @@ func _draw_clock(vs: Vector2) -> void:
 	_panel(r)
 	_icon("moon" if night else "sun", r.position + Vector2(26, 24), 22)
 	_text(r.position + Vector2(44, 31), clock, 21, col, 360, HORIZONTAL_ALIGNMENT_CENTER)
+	if game.twist and game.twist.id != "":
+		# This run's twist (이번 판 사정), under the clock.
+		_text(Vector2(r.position.x, r.end.y + 18), "이번 판: " + game.twist.label(), 15, Color("ffd27a"), r.size.x, HORIZONTAL_ALIGNMENT_CENTER)
 	# Phase progress, with a pip for each night.
 	var prog := clampf(c.phase_progress(), 0.0, 1.0)
 	_bar(Rect2(r.position + Vector2(48, 41), Vector2(300, 6)), prog, Color("7d9cff") if night else (Color("ff8a5c") if c.is_dusk() else Color("f2d14b")))

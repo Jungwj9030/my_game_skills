@@ -1,6 +1,9 @@
 {
   "_note": "평택: 경부고속도로 정체 구간과 휴게소. tools/maps/make_region_maps.py가 만든다.",
   "theme": "highway",
+  "mirror": [
+    "x"
+  ],
   "size": [
     75.0,
     50.0

@@ -54,6 +54,9 @@ var indoor := false
 var entrance_tags: Array[Label3D] = []
 var _entrance_mat: StandardMaterial3D
 var _decor: WorldDecor
+## Searches added to every loot spot this run ([RunTwist] "loot_delta",
+## carried in the map by [MapShuffle]).
+var loot_delta := 0
 
 
 ## Plane point (x, z) → world position at height [param y].
@@ -82,6 +85,7 @@ func build(map: Dictionary, balance: Balance, rng: RandomNumberGenerator, font: 
 	_font = font
 	_deco_rng.seed = 7
 	theme = str(map.get("theme", "city"))
+	loot_delta = int(map.get("loot_delta", 0))
 	indoor = bool(map.get("indoor", false))
 	_decor = WorldDecor.new(self)
 	var s: Array = map.get("size", [75, 50])
@@ -362,6 +366,7 @@ func _build_shelter(d: Dictionary, is_safehouse: bool, balance: Balance, rng: Ra
 	sh.rect = _rect(d.get("rect", [0, 0, 10, 10]))
 	sh.wall = float(d.get("wall", 0.5))
 	sh.zombie_outfit = str(d.get("zombie_outfit", ""))
+	sh.stash = bool(d.get("stash", false))
 	shelters.append(sh)
 	var r := sh.rect
 	var height := float(d.get("height", 1.3))
@@ -383,7 +388,9 @@ func _build_shelter(d: Dictionary, is_safehouse: bool, balance: Balance, rng: Ra
 		if _font:
 			sign_label(sh.name, to3(Vector2(r.get_center().x, sign_z + 0.08), 2.3), 72, Color("f0e6c8"))
 		if not is_safehouse:
+			var first := get_child_count()
 			_build_interior(sh)
+			_fit_interior(sh, d, first)
 	var gaps := {"north": [], "south": [], "west": [], "east": []}
 	for o in d.get("openings", []):
 		var side: String = o.get("side", "south")
@@ -428,6 +435,12 @@ func _build_shelter(d: Dictionary, is_safehouse: bool, balance: Balance, rng: Ra
 				# Nobody has been in since the outbreak: more, and more per search.
 				n += int(coop.get("locked_extra_searches", 2))
 				rolls += int(coop.get("locked_extra_rolls", 1))
+			# How picked-over this building is this run ([MapShuffle]).
+			n += int(d.get("loot_bonus", 0)) + loot_delta
+			if sh.stash:
+				n += balance.i("map_shuffle.stash.searches", 3)
+				rolls += balance.i("map_shuffle.stash.rolls", 1)
+			n = maxi(n, 1)
 			spot.setup(str(sd.get("label", "?")), sh.kind, LootTable.new(balance.dict("loot.tables." + sh.kind), rng), n, rolls)
 			add_child(spot)
 			spot.position = to3(r.position + Vector2(float(a[0]), float(a[1])))
@@ -538,6 +551,33 @@ func _build_interior(sh: Shelter) -> void:
 				box(Vector3(0.45, 0.5, 0.3), to3(Vector2(o.x + 11.0 + k * 0.6, o.y + 0.8), 1.3), Color("c8a050"))
 
 
+## Fits the furniture [method _build_interior] just added (children from
+## index [param first]) to a building that moved into another slot this run
+## ([MapShuffle]): squeezed into a smaller slot than it was laid out for
+## ("design" size), and mirrored with the map ("flip_x" / "flip_z").
+func _fit_interior(sh: Shelter, d: Dictionary, first: int) -> void:
+	var r := sh.rect
+	var design: Array = d.get("design", [r.size.x, r.size.y])
+	var fx := minf(1.0, r.size.x / maxf(float(design[0]), 0.1))
+	var fz := minf(1.0, r.size.y / maxf(float(design[1]), 0.1))
+	var flip_x := bool(d.get("flip_x", false))
+	var flip_z := bool(d.get("flip_z", false))
+	if fx >= 1.0 and fz >= 1.0 and not flip_x and not flip_z:
+		return
+	for i in range(first, get_child_count()):
+		var n := get_child(i) as Node3D
+		if n == null:
+			continue
+		var lx := (n.position.x - r.position.x) * fx
+		var lz := (n.position.z - r.position.y) * fz
+		if flip_x:
+			lx = r.size.x - lx
+		if flip_z:
+			lz = r.size.y - lz
+		n.position = Vector3(r.position.x + lx, n.position.y, r.position.y + lz)
+		n.scale = Vector3(n.scale.x * fx, n.scale.y, n.scale.z * fz)
+
+
 func _build_workbench(p: Vector2) -> void:
 	box(Vector3(1.6, 0.08, 0.8), to3(p, 0.85), Color("8a6a40"))
 	for dx in [-0.7, 0.7]:
@@ -638,7 +678,7 @@ func _build_building(b: Dictionary, balance: Balance, rng: RandomNumberGenerator
 	var face := r.get_center() + Vector2(n.x * r.size.x * 0.5, n.y * r.size.y * 0.5)
 	var spot := LootSpot.new()
 	spot.setup(b.get("name", "?"), kind, LootTable.new(balance.dict("loot.tables." + kind), rng),
-		balance.i("loot.searches_per_spot", 3), balance.i("loot.rolls_per_search", 2))
+		maxi(balance.i("loot.searches_per_spot", 3) + loot_delta, 1), balance.i("loot.rolls_per_search", 2))
 	add_child(spot)
 	spot.position = to3(face + n * 0.9)
 	loot_spots.append(spot)

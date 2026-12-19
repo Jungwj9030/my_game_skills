@@ -8,6 +8,8 @@ with the evacuation ship. Same schema as assets/data/map_block.json plus:
   decor   flat markings and set pieces, visual only
   blocks  solid non-building pieces (guardrail, jersey, pillar, water, ...)
   buildings[].loot false = a vehicle or stack with nothing to search
+  mirror  axes MapShuffle may flip the map on each run ("x" east-west,
+          "z" north-south); the port keeps its sea to the south
 Run from the repo root:  python3 tools/maps/make_region_maps.py
 """
 import json
@@ -99,6 +101,7 @@ def pyeongtaek():
     return {
         "_note": "평택: 경부고속도로 정체 구간과 휴게소. tools/maps/make_region_maps.py가 만든다.",
         "theme": "highway",
+        "mirror": ["x"],
         "size": SIZE,
         "safehouse": safehouse("평택휴게소 본관", [32, 31.5, 11.25, 7.5], [34.8, 32.7],
                                ("본관 북쪽 입구", "본관 정문", "본관 서쪽 창", "본관 동쪽 창")),
@@ -161,6 +164,7 @@ def daejeon():
         "_note": "대전: 지하철 대전역 승강장. 멈춘 전동차와 기둥 사이에서 버틴다. tools/maps/make_region_maps.py가 만든다.",
         "theme": "subway",
         "indoor": True,
+        "mirror": ["x", "z"],
         "size": SIZE,
         "safehouse": safehouse("역무실", [31.875, 21.25, 11.25, 7.5], [34.8, 22.4],
                                ("역무실 북쪽 창", "역무실 문", "역무실 서쪽 창", "역무실 동쪽 창")),
@@ -215,6 +219,7 @@ def busan():
     return {
         "_note": "부산항: 컨테이너 부두. 남쪽은 바다, 피난선이 떠 있다. tools/maps/make_region_maps.py가 만든다.",
         "theme": "port",
+        "mirror": ["x"],
         "size": SIZE,
         "safehouse": safehouse("여객터미널 대합실", [31.875, 25, 11.25, 7.5], [34.8, 26.2],
                                ("대합실 북쪽 입구", "대합실 정문", "대합실 서쪽 창", "대합실 동쪽 창")),
