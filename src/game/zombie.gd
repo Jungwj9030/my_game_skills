@@ -500,6 +500,9 @@ func burn(amount: float, ignite: float = 0.0, by: Survivor = null) -> bool:
 
 ## Host: one tick of burning. Returns true when the fire killed it.
 func _tick_burning(delta: float) -> bool:
+	if hp <= 0.0:
+		# Already killed this frame (it is being freed): don't die twice.
+		return true
 	burning = maxf(burning - delta, 0.0)
 	var me := plane_pos()
 	var touch := radius + game.balance.f("fire.contact_range", 0.45)
