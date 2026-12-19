@@ -100,6 +100,11 @@ func update(s: Survivor, delta: float) -> void:
 	s.want_sprint = false
 	s.want_walk = false
 	s.move_dir = Vector2.ZERO
+	# On fire: roll to put it out once the flames have had a moment (a
+	# slower-thinking bot burns a little longer).
+	if s.on_fire > 0.0 and s.on_fire < g.balance.f("fire.survivor_burn_seconds", 2.5) \
+			- 0.4 * (g.bot_skill.think if g.bot_skill else 1.0) and s.stamina.can_roll():
+		s.want_roll = true
 	if s.boosting:
 		return
 	if s.carrying:
