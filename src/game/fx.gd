@@ -20,6 +20,9 @@ const FLASHES := 8
 const SLASH_SEGS := 14
 const TRACERS := 16
 const NUMBERS := 24
+## Soft glowing fire puffs (화염방사기, 화염병, 불타는 좀비) and the smoke they leave.
+const MAX_FIRE := 420
+const MAX_SMOKE := 140
 
 var trauma := 0.0
 ## Screen-shake strength from the settings (0 off … 1 full).
@@ -64,7 +67,149 @@ var _flashes: Array[MeshInstance3D] = []
 var _flash_q_life: PackedFloat32Array
 var _flash_q_size: PackedFloat32Array
 var _fq_next := 0
+var _fire: Puffs
+var _smoke: Puffs
+## A warm light over the latest flamethrower jet, flickering while it sprays.
+var _fire_light: OmniLight3D
+var _fire_light_life := 0.0
 
+
+## A ring buffer of camera-facing soft puffs (one MultiMesh). Each puff flies
+## with drag and buoyancy (it rises, like hot gas, instead of falling like
+## water) and grows; its colour comes from [member ramp] by age.
+class Puffs:
+	var mm: MultiMesh
+	var pos := PackedVector3Array()
+	var vel := PackedVector3Array()
+	var life := PackedFloat32Array()
+	var total := PackedFloat32Array()
+	var size0 := PackedFloat32Array()
+	var size1 := PackedFloat32Array()
+	var next := 0
+	var count := 0
+	## Per second, the share of speed kept is exp(-drag).
+	var drag := 3.0
+	## Upward acceleration, m/s².
+	var lift := 3.0
+	## Colours from birth (0) to death (1), evenly spaced.
+	var ramp: Array[Color] = []
+
+	func _init(n: int, shader: Shader, additive: bool) -> void:
+		count = n
+		mm = MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_colors = true
+		var q := QuadMesh.new()
+		q.size = Vector2.ONE
+		mm.mesh = q
+		mm.instance_count = n
+		pos.resize(n)
+		vel.resize(n)
+		life.resize(n)
+		total.resize(n)
+		size0.resize(n)
+		size1.resize(n)
+		for k in n:
+			mm.set_instance_transform(k, Transform3D(Basis.from_scale(Vector3.ZERO), Vector3.ZERO))
+		var m := ShaderMaterial.new()
+		m.shader = shader
+		m.set_shader_parameter("additive", additive)
+		if RenderingServer.get_current_rendering_method() != "gl_compatibility":
+			m.set_shader_parameter("linear_tint", true)
+			m.set_shader_parameter("boost", 1.15 if additive else 1.0)
+		var mi := MultiMeshInstance3D.new()
+		mi.multimesh = mm
+		mi.material_override = m
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		# Far bigger than any one puff: the bounds never cull a jet on screen.
+		mi.custom_aabb = AABB(Vector3(-2000, -50, -2000), Vector3(4000, 200, 4000))
+		node = mi
+
+	var node: MultiMeshInstance3D
+
+	func emit(p: Vector3, v: Vector3, seconds: float, s0: float, s1: float) -> void:
+		var k := next
+		next = (next + 1) % count
+		pos[k] = p
+		vel[k] = v
+		life[k] = seconds
+		total[k] = seconds
+		size0[k] = s0
+		size1[k] = s1
+
+	func color_at(t: float) -> Color:
+		var f := clampf(t, 0.0, 1.0) * (ramp.size() - 1)
+		var i := mini(int(f), ramp.size() - 2)
+		return ramp[i].lerp(ramp[i + 1], f - i)
+
+	func tick(delta: float) -> void:
+		var keep := exp(-drag * delta)
+		for k in count:
+			if life[k] <= 0.0:
+				continue
+			life[k] -= delta
+			if life[k] <= 0.0:
+				mm.set_instance_transform(k, Transform3D(Basis.from_scale(Vector3.ZERO), Vector3.ZERO))
+				continue
+			var v := vel[k] * keep + Vector3(0, lift * delta, 0)
+			var p := pos[k] + v * delta
+			if p.y < 0.08:
+				# Fire hitting the ground spreads out along it.
+				p.y = 0.08
+				v.y = absf(v.y) * 0.3
+			vel[k] = v
+			pos[k] = p
+			var t := 1.0 - life[k] / total[k]
+			var s := lerpf(size0[k], size1[k], sqrt(t))
+			mm.set_instance_transform(k, Transform3D(Basis.from_scale(Vector3(s, s, s)), p))
+			mm.set_instance_color(k, color_at(t))
+
+
+## Camera-facing soft round blob coloured by the instance colour.
+## Flame is opaque at its middle and slightly over-bright (the glow pass blooms
+## it), so a thick jet stays orange in daylight instead of washing out white.
+const PUFF_SHADER := """
+shader_type spatial;
+render_mode unshaded, cull_disabled, depth_draw_never, shadows_disabled, skip_vertex_transform;
+uniform bool additive = true;
+uniform bool linear_tint = false;
+uniform float boost = 1.0;
+varying vec4 tint;
+varying float seed;
+
+void vertex() {
+	// Instance colours are written in sRGB; Forward+ does its light maths in
+	// linear (Compatibility looks right as written).
+	tint = linear_tint ? vec4(pow(COLOR.rgb, vec3(2.2)) * boost, COLOR.a) : COLOR;
+	float sc = length(MODEL_MATRIX[0].xyz);
+	vec3 centre = (MODELVIEW_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+	seed = fract(MODEL_MATRIX[3].x * 0.37 + MODEL_MATRIX[3].z * 0.61 + float(INSTANCE_ID) * 0.173);
+	float a = seed * 6.2831;
+	mat2 r = mat2(vec2(cos(a), sin(a)), vec2(-sin(a), cos(a)));
+	VERTEX = centre + vec3(r * VERTEX.xy * sc, 0.0);
+	NORMAL = vec3(0.0, 0.0, 1.0);
+}
+
+void fragment() {
+	vec2 c = UV * 2.0 - 1.0;
+	// A softly ragged edge so puffs read as licks of flame, not discs.
+	float ang = atan(c.y, c.x);
+	float edge = 0.88 + 0.12 * sin(ang * 5.0 + seed * 40.0) * sin(ang * 3.0 - seed * 17.0);
+	float d = length(c) / edge;
+	float a = clamp(1.0 - d, 0.0, 1.0);
+	a = a * a * (3.0 - 2.0 * a);
+	if (additive) {
+		// Fire: an opaque, saturated body (overlapping puffs settle on the
+		// flame colour instead of piling up to white) a touch brighter than
+		// 1 so the glow pass blooms it; the thin rim fades out.
+		ALBEDO = tint.rgb * (0.95 + 0.3 * a);
+		ALPHA = clamp(a * 1.3, 0.0, 1.0) * tint.a;
+	} else {
+		ALBEDO = tint.rgb;
+		ALPHA = a * tint.a;
+	}
+}
+"""
 
 func _ready() -> void:
 	_rng.seed = 3
@@ -123,6 +268,7 @@ func _ready() -> void:
 	_flash.omni_range = 6.0
 	_flash.light_energy = 0.0
 	add_child(_flash)
+	_build_fire()
 	# Weapon slash trails: one arc mesh each, rebuilt when used.
 	_slash_life.resize(SLASHES)
 	for k in SLASHES:
@@ -378,24 +524,90 @@ func splinters(pos: Vector3, count: int) -> void:
 		_emit(pos, Vector3(cos(a) * 2.5, _rng.randf_range(1.0, 3.5), sin(a) * 2.5), _rng.randf_range(0.5, 0.9), Color("a0703c"))
 
 
-## A lick of flame rising from [param pos] with velocity [param vel].
+func _build_fire() -> void:
+	var sh := Shader.new()
+	sh.code = PUFF_SHADER
+	_fire = Puffs.new(MAX_FIRE, sh, true)
+	_fire.drag = 3.2
+	_fire.lift = 4.5
+	# White-hot at the nozzle, yellow, orange, deep red, then gone.
+	_fire.ramp = [Color(1.0, 0.78, 0.3, 1.0), Color(1.0, 0.45, 0.06, 0.95), Color(0.9, 0.22, 0.02, 0.8),
+		Color(0.5, 0.08, 0.01, 0.5), Color(0.15, 0.03, 0.01, 0.0)]
+	(_fire.node.material_override as ShaderMaterial).render_priority = 1
+	add_child(_fire.node)
+	var sh2 := Shader.new()
+	sh2.code = PUFF_SHADER.replace("render_mode unshaded,", "render_mode unshaded, blend_mix,")
+	_smoke = Puffs.new(MAX_SMOKE, sh2, false)
+	_smoke.drag = 1.6
+	_smoke.lift = 1.6
+	_smoke.ramp = [Color(0.16, 0.13, 0.11, 0.0), Color(0.14, 0.12, 0.11, 0.5), Color(0.2, 0.19, 0.18, 0.3), Color(0.25, 0.25, 0.25, 0.0)]
+	add_child(_smoke.node)
+	_fire_light = OmniLight3D.new()
+	_fire_light.light_color = Color(1.0, 0.55, 0.2)
+	_fire_light.omni_range = 7.0
+	_fire_light.light_energy = 0.0
+	_fire_light.shadow_enabled = false
+	add_child(_fire_light)
+
+
+## A lick of flame rising from [param pos] with velocity [param vel]
+## (화염병 불길, 불타는 좀비). Shown on every player's screen.
 func flame(pos: Vector3, vel: Vector3) -> void:
 	if relay.is_valid():
 		relay.call("flame", [pos, vel])
+	flame_local(pos, vel, 1.0)
+
+
+## [method flame] on this screen only, [param size] times bigger (a burning
+## zombie draws its own fire on every screen from the synced state).
+func flame_local(pos: Vector3, vel: Vector3, size: float = 1.0) -> void:
 	for k in 3:
-		var j := Vector3(_rng.randf_range(-0.6, 0.6), _rng.randf_range(0.0, 0.8), _rng.randf_range(-0.6, 0.6))
-		var col := Color("ffb040") if k == 0 else (Color("ff6a20") if k == 1 else Color("3a3430"))
-		_emit(pos, vel + j, _rng.randf_range(0.3, 0.6), col)
+		var j := Vector3(_rng.randf_range(-0.4, 0.4), _rng.randf_range(0.0, 0.6), _rng.randf_range(-0.4, 0.4))
+		_fire.emit(pos + j * 0.3, vel * 0.5 + j, _rng.randf_range(0.35, 0.6), 0.25 * size, _rng.randf_range(0.5, 0.8) * size)
+	if _rng.randf() < 0.35:
+		_smoke.emit(pos + Vector3(0, 0.4, 0), Vector3(0, 1.2, 0), _rng.randf_range(0.9, 1.4), 0.3 * size, 1.0 * size)
 
 
-## A spray of fire along plane [param dir] from [param pos] (화염방사기).
+## A gout of fire along plane [param dir] from [param pos] reaching about
+## [param reach] metres (화염방사기, one burst per shot). The puffs shoot out
+## fast, slow down by drag, swell, curl upward and turn from white-yellow to
+## red and smoke, so the bursts of a held trigger merge into one roaring
+## stream that licks up where it ends.
 func flame_jet(pos: Vector3, dir: Vector3, reach: float) -> void:
 	if relay.is_valid():
 		relay.call("flame_jet", [pos, dir, reach])
-	for k in 5:
-		var d := dir.rotated(Vector3.UP, _rng.randf_range(-0.35, 0.35)) * reach * _rng.randf_range(1.2, 2.2)
-		_emit(pos, d + Vector3(0, _rng.randf_range(0.2, 1.2), 0), _rng.randf_range(0.3, 0.5),
-			Color("ffb040") if k % 2 == 0 else Color("ff5a1a"))
+	var flat := Vector3(dir.x, 0, dir.z).normalized()
+	if flat == Vector3.ZERO:
+		flat = Vector3.FORWARD
+	# Drag 3.2 over a ~0.5 s life carries a puff about 0.25 × its speed.
+	var speed := reach * 3.9
+	for k in 16:
+		var spread := _rng.randf_range(-0.22, 0.22) * (0.4 + 0.6 * _rng.randf())
+		var d := flat.rotated(Vector3.UP, spread)
+		var v := d * speed * _rng.randf_range(0.85, 1.1) + Vector3(0, _rng.randf_range(-0.4, 0.6), 0)
+		# Spread the burst over the 0.1 s between shots, so no gaps show.
+		var head := _rng.randf() * 0.09
+		var life := _rng.randf_range(0.42, 0.6)
+		_fire.emit(pos + v * head * 0.6, v * exp(-_fire.drag * head), life, _rng.randf_range(0.15, 0.25),
+			_rng.randf_range(1.2, 1.9) * clampf(reach / 5.0, 0.6, 1.4))
+	# Slower puffs fill the stream between the nozzle and the far end.
+	for k in 6:
+		var v3 := flat.rotated(Vector3.UP, _rng.randf_range(-0.12, 0.12)) * speed * _rng.randf_range(0.35, 0.6)
+		_fire.emit(pos + v3 * _rng.randf() * 0.05, v3, _rng.randf_range(0.3, 0.45), 0.2, _rng.randf_range(0.6, 0.9))
+	# A tight bright core right out of the nozzle.
+	for k in 4:
+		var v2 := flat.rotated(Vector3.UP, _rng.randf_range(-0.06, 0.06)) * speed * 0.7
+		_fire.emit(pos + v2 * _rng.randf() * 0.03, v2, _rng.randf_range(0.12, 0.2), 0.1, 0.35)
+	# Black smoke rolling off the far end.
+	for k in 2:
+		var at := pos + flat * reach * _rng.randf_range(0.6, 1.0) + Vector3(0, 0.4, 0)
+		_smoke.emit(at, flat * 1.5 + Vector3(0, _rng.randf_range(1.0, 2.0), 0), _rng.randf_range(1.0, 1.6),
+			0.4, _rng.randf_range(1.4, 2.2))
+	if _rng.randf() < 0.3:
+		stain(Vector3(pos.x, 0, pos.z) + flat * reach * _rng.randf_range(0.5, 1.0), _rng.randf_range(0.25, 0.45), Color("1c1612"))
+	_fire_light.global_position = pos + flat * reach * 0.45 + Vector3(0, 0.6, 0)
+	_fire_light.light_energy = _rng.randf_range(4.0, 6.0)
+	_fire_light_life = 0.14
 
 
 ## Firework sparks (폭죽 미끼).
@@ -428,14 +640,32 @@ func stain(pos: Vector3, r: float, col: Color) -> void:
 	_smm.set_instance_color(k, Color(col, _rng.randf_range(0.7, 0.95)))
 
 
+var _charred: StandardMaterial3D
+
+
+## Soot black laid over a body that burned to death.
+func _char_mat() -> StandardMaterial3D:
+	if _charred == null:
+		_charred = StandardMaterial3D.new()
+		_charred.albedo_color = Color(0.05, 0.04, 0.035, 0.82)
+		_charred.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_charred.roughness = 1.0
+	return _charred
+
+
 ## Keeps zombie [param z]'s model lying on the ground, knocked along [param dir].
 func corpse(z: Zombie, dir: Vector3) -> void:
 	var rig: Node3D = z.get("_rig")
 	if rig == null:
 		return
 	var at := z.global_position
+	# Burned to death: the body lies charred and smouldering.
+	var charred := float(z.get("burning")) > 0.0 if z.get("burning") != null else false
 	for mi in rig.find_children("*", "MeshInstance3D", true, false):
-		(mi as MeshInstance3D).material_overlay = null
+		(mi as MeshInstance3D).material_overlay = _char_mat() if charred else null
+	if charred:
+		for k in 3:
+			flame_local(at + Vector3(0, 0.3 + 0.25 * k, 0), Vector3(0, 1.5, 0), 1.2)
 	var start_yaw := rig.rotation.y
 	var start_scale := rig.scale
 	rig.reparent(self, false)
@@ -598,6 +828,13 @@ func _process(delta: float) -> void:
 			_pmm.set_instance_transform(k, Transform3D(Basis.from_scale(Vector3(s * 1.6, 0.25, s * 1.6)), p))
 			continue
 		_pmm.set_instance_transform(k, Transform3D(Basis.from_scale(Vector3.ONE * s), p))
+	_fire.tick(delta)
+	_smoke.tick(delta)
+	if _fire_light_life > 0.0:
+		_fire_light_life -= delta
+		_fire_light.light_energy = maxf(_fire_light.light_energy - delta * 30.0, 0.0) if _fire_light_life <= 0.07 else _fire_light.light_energy
+		if _fire_light_life <= 0.0:
+			_fire_light.light_energy = 0.0
 	for k in TRACERS:
 		if _tracer_life[k] > 0.0:
 			_tracer_life[k] -= delta

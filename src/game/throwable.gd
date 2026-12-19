@@ -116,7 +116,7 @@ func _burn(delta: float) -> void:
 		_game.fx.flame(World.to3(p + d, 0.2), Vector3(0, 2.5, 0))
 	for z: Zombie in _game.zombies.duplicate():
 		if z.plane_pos().distance_to(p) <= r + z.radius:
-			z.burn(float(_data.get("zombie_dps", 30.0)) * delta)
+			z.burn(float(_data.get("zombie_dps", 30.0)) * delta, float(_data.get("ignite_seconds", 0.0)))
 	for s in _game.survivors:
 		if not s.stats.is_downed and s.plane_pos().distance_to(p) <= r:
 			s.take_fire(float(_data.get("survivor_dps", 8.0)) * delta)
