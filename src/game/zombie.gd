@@ -88,6 +88,17 @@ var _slow_mul := 1.0
 var _lure_pos := Vector2.ZERO
 var _lure_time := 0.0
 var _burn_fx := 0.0
+## Seconds this zombie keeps burning after a 화염방사기 or 화염병 set it
+## alight (0 = not burning). It takes "fire.burn_dps", lurches faster
+## ("fire.speed_mul"), flails, and scorches survivors it touches
+## ("fire.contact_dps"), so lighting a crowd is not free. Friends only get
+## whether it burns.
+var burning := 0.0
+## Who set it alight (gets the kill if the fire finishes it).
+var _burn_by: Survivor = null
+var _burn_puff := 0.0
+var _burn_crackle := 0.0
+var _burn_mat: StandardMaterial3D
 
 var _rig: Node3D
 var _body: Humanoid
@@ -104,6 +115,8 @@ var _flash_mat: StandardMaterial3D
 ## Whether the hit-flash overlay is on (set only when it changes: setting a
 ## material every tick costs a rendering-server call per body part).
 var _flash_on := false
+## Which overlay the body parts show: 0 none, 1 hit flash, 2 burning glow.
+var _overlay := 0
 ## Physics ticks since the body was last posed while off screen.
 var _offscreen_ticks := 0
 var _hp_bar: MeshInstance3D
@@ -457,12 +470,24 @@ func _set_hit_dir(dir: Vector2) -> void:
 	_hit_local = local.normalized() if local != Vector2.ZERO else Vector2(0, -1)
 
 
-## Fire damage (화염병, 화염방사기): no knockback. Returns true on kill.
-func burn(amount: float) -> bool:
+## Fire damage (화염병, 화염방사기): no knockback. [param ignite] seconds
+## (if more than now) of burning afterwards, credited to [param by].
+## Returns true on kill.
+func burn(amount: float, ignite: float = 0.0, by: Survivor = null) -> bool:
 	if hp <= 0.0:
 		return false
+	if by:
+		last_hit_by = by
+	if ignite > 0.0:
+		if burning <= 0.0:
+			_burn_puff = 0.0
+		burning = maxf(burning, ignite)
+		if by:
+			_burn_by = by
 	hp -= amount
-	_hit_flash = 0.05
+	# No white hit flash: the body glows with the fire instead.
+	if burning <= 0.0:
+		_hit_flash = 0.05
 	_burn_fx -= amount
 	if _burn_fx <= 0.0:
 		_burn_fx = 12.0
@@ -471,6 +496,47 @@ func burn(amount: float) -> bool:
 		_die(Vector2.from_angle(game.rng.randf() * TAU), global_position + Vector3(0, 1.1 * _scale(), 0))
 		return true
 	return false
+
+
+## Host: one tick of burning. Returns true when the fire killed it.
+func _tick_burning(delta: float) -> bool:
+	burning = maxf(burning - delta, 0.0)
+	var me := plane_pos()
+	var touch := radius + game.balance.f("fire.contact_range", 0.45)
+	var cdps := game.balance.f("fire.contact_dps", 6.0)
+	for s in game.survivors:
+		if not s.stats.is_downed and s.plane_pos().distance_to(me) <= touch + Survivor.RADIUS:
+			s.take_fire(cdps * delta)
+	hp -= game.balance.f("fire.burn_dps", 5.0) * delta
+	if hp > 0.0:
+		return false
+	# Keep the flag up so the body falls charred (see Fx.corpse).
+	burning = maxf(burning, 0.01)
+	if _burn_by and is_instance_valid(_burn_by):
+		last_hit_by = _burn_by
+		_burn_by.stats.kills += 1
+		game.on_kill(_burn_by)
+	_die(Vector2.from_angle(game.rng.randf() * TAU), global_position + Vector3(0, 1.1 * _scale(), 0))
+	return true
+
+
+## Every screen: flames licking off a burning body, its glow and crackle.
+func _tick_fire_fx(delta: float) -> void:
+	if burning <= 0.0 or not visible:
+		return
+	_burn_puff -= delta
+	if _burn_puff <= 0.0:
+		_burn_puff = 0.05
+		var s := _scale()
+		var off := Vector3(randf_range(-0.25, 0.25), randf_range(0.5, 1.6), randf_range(-0.25, 0.25)) * s
+		var v := Vector3(0, 1.2, 0) - velocity * 0.4
+		game.fx.flame_local(global_position + off, v, 1.1 * s)
+	_burn_crackle -= delta
+	if _burn_crackle <= 0.0:
+		_burn_crackle = randf_range(0.9, 1.5)
+		game.sfx.play_local("fire", global_position, -12.0)
+	if _burn_mat:
+		_burn_mat.emission_energy_multiplier = 0.7 + 0.4 * sin(Time.get_ticks_msec() * 0.025 + _phase_off * 5.0)
 
 
 ## Makes the zombie walk to plane point [param p] for [param seconds] (폭죽
@@ -487,7 +553,8 @@ func _die(dir: Vector2, chest: Vector3) -> void:
 	if grabbing:
 		game.end_grab(grabbing, "helped", last_hit_by)
 	game.fx.corpse(self, World.to3(dir))
-	game.fx.blood(chest, World.to3(dir.normalized()), 16)
+	# Burned bodies bleed little: the fire seared them.
+	game.fx.blood(chest, World.to3(dir.normalized()), 4 if burning > 0.0 else 16, Color("3a1208") if burning > 0.0 else Color("7a1010"))
 	game.sfx.play("kill", global_position, 0.0)
 	game.shake_at(global_position, 0.12)
 	died.emit(self)
@@ -570,6 +637,8 @@ func _physics_process(delta: float) -> void:
 	_lure_time = maxf(_lure_time - delta, 0.0)
 	_spot_cd = maxf(_spot_cd - delta, 0.0)
 	_rise = maxf(_rise - delta, 0.0)
+	if burning > 0.0 and _tick_burning(delta):
+		return
 	if dormant:
 		_tick_dormant()
 		_animate()
@@ -689,6 +758,8 @@ func _physics_process(delta: float) -> void:
 		move_speed = 0.0
 	if _slow_time > 0.0:
 		move_speed *= _slow_mul
+	if burning > 0.0:
+		move_speed *= game.balance.f("fire.speed_mul", 1.15)
 	if _stun > 0.0:
 		move_speed *= 0.15
 		if _lunger and _lunger.phase == ZombieLunge.Phase.DASH:
@@ -836,6 +907,13 @@ func _animate_pose(dt: float) -> void:
 	if type == "runner":
 		_arm_l.rotation.x = -0.6 + sin(_wobble) * 0.9
 		_arm_r.rotation.x = -0.6 - sin(_wobble) * 0.9
+	if burning > 0.0:
+		# On fire: arms thrash up around the head.
+		var t := Time.get_ticks_msec() * 0.012 + _phase_off
+		_arm_l.rotation = Vector3(-2.3 + sin(t * 1.7) * 0.7, 0, -0.5 + cos(t * 2.3) * 0.3)
+		_arm_r.rotation = Vector3(-2.1 + cos(t * 1.9) * 0.7, 0, 0.5 + sin(t * 2.1) * 0.3)
+		_body.head.rotation.x += sin(t * 2.6) * 0.25
+		_body.spine.rotation.z += sin(t * 1.3) * 0.15
 	if st > 0.0:
 		# Arms fly up with the blow.
 		_arm_l.rotation.x -= 0.7 * st
@@ -860,11 +938,21 @@ func _animate_pose(dt: float) -> void:
 		_body.head.rotation.x = -0.6
 		_arm_l.rotation = Vector3(-2.4, 0, -0.5)
 		_arm_r.rotation = Vector3(-2.4, 0, 0.5)
-	var flash := _hit_flash > 0.0
-	if flash != _flash_on:
-		_flash_on = flash
+	_tick_fire_fx(dt)
+	var want := 1 if _hit_flash > 0.0 else (2 if burning > 0.0 else 0)
+	if want != _overlay:
+		_overlay = want
+		_flash_on = want == 1
+		if want == 2 and _burn_mat == null:
+			_burn_mat = StandardMaterial3D.new()
+			_burn_mat.albedo_color = Color(0.08, 0.03, 0.01, 0.6)
+			_burn_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			_burn_mat.emission_enabled = true
+			_burn_mat.emission = Color(1.0, 0.3, 0.04)
+			_burn_mat.emission_energy_multiplier = 1.2
+		var m: Material = [null, _flash_mat, _burn_mat][want]
 		for p in _parts:
-			p.material_overlay = _flash_mat if flash else null
+			p.material_overlay = m
 	_hp_bar.visible = hp < max_hp
 	if _hp_bar.visible:
 		_hp_bar.scale.x = maxf(hp / max_hp, 0.02)
@@ -1130,7 +1218,7 @@ func net_state() -> Array:
 	var seat := target.index if target and is_instance_valid(target) else -1
 	return [net_id, snappedf(global_position.x, 0.01), snappedf(global_position.z, 0.01), snappedf(_facing, 0.01),
 		int(state), snappedf(hp / maxf(max_hp, 0.01), 0.001), snappedf(_lunge, 0.01), seat, 1 if _swipe_right else 0,
-		snappedf(_hit_angle, 0.01) + (100.0 if _hit_force >= 1.75 else 0.0), _fear_pose()]
+		snappedf(_hit_angle, 0.01) + (100.0 if _hit_force >= 1.75 else 0.0), _fear_pose(), 1 if burning > 0.0 else 0]
 
 
 ## Friend: takes the host's state from [method net_state].
@@ -1159,6 +1247,8 @@ func net_apply(d: Array) -> void:
 		if _net_pose == 4 and pose != 4:
 			_rise = 0.5
 		_net_pose = pose
+	if d.size() > 11:
+		burning = 1.0 if int(d[11]) == 1 else 0.0
 
 
 ## Friend: moves toward the host's position and animates (no thinking).

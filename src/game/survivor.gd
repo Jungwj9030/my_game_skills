@@ -1489,7 +1489,7 @@ func _spray_fire(me: Vector2, dir: Vector2, dmg: float, cone: float) -> void:
 	for z: Zombie in game.zombies.duplicate():
 		var to := z.plane_pos() - me
 		if to.length() <= reach + z.radius and absf(dir.angle_to(to)) <= cone * 0.5:
-			var killed := z.burn(dmg)
+			var killed := z.burn(dmg, weapon_stat("ignite_seconds", "", 0.0), self)
 			game.personal(self, "hit", [killed])
 			if killed:
 				_on_hit(true)
