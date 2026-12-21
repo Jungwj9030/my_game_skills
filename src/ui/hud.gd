@@ -25,6 +25,8 @@ var _time := 0.0
 var _right_y := 10.0
 ## Where the workbench sign or list was drawn this frame (empty: none).
 var _bench_rect := Rect2()
+## Rows of the open workbench list this frame: [Rect2, recipe id] (for clicks).
+var _bench_rows: Array = []
 var _lag: Dictionary = {}
 ## Item → the action that uses it, shown as a key badge on the item bar.
 const _ITEM_KEYS := {"food": "eat", "med": "use_med", "antidote": "use_antidote", "decoy": "throw_decoy", "molotov": "throw_molotov"}
@@ -463,6 +465,7 @@ func _draw_hud() -> void:
 		return
 	var vs := _canvas.get_viewport_rect().size
 	_bench_rect = Rect2()
+	_bench_rows.clear()
 	_draw_clock(vs)
 	var y := _draw_team()
 	if game.settings.show_goals:
@@ -474,6 +477,7 @@ func _draw_hud() -> void:
 		var kw := _key(Vector2(14, y + 22), game.key_label("toggle_goals"), 13)
 		_text(Vector2(22 + kw, y + 22), "할 일 보기", 13, Color(1, 1, 1, 0.55))
 	_draw_bottom_bar(vs)
+	_draw_barricades(vs)  # First: the workbench list goes under it (_right_y).
 	_draw_workbench(vs)
 	_draw_crate_arrow(vs)
 	var ev := game.event_marker()
@@ -482,7 +486,6 @@ func _draw_hud() -> void:
 	_draw_boss(vs)
 	if game.horde_warn_at != Vector2.INF and game.horde_warn_left > 0.0:
 		_draw_marker(vs, game.horde_warn_at, "무리가 온다", Color("ff5a4a"))
-	_draw_barricades(vs)
 	if _alert_t > 0.0:
 		_draw_alert(vs)
 	_draw_prompt(vs)
@@ -1176,39 +1179,71 @@ func _draw_workbench(vs: Vector2) -> void:
 		var kw := _key(Vector2(cr.position.x + 12, cr.position.y + 24), game.key_label("craft_next"), 13)
 		_text(Vector2(cr.position.x + 22 + kw, cr.position.y + 24), "작업대: 제작 목록 펼치기", 15, Color("f2d14b"))
 		return
-	var rows := 12
+	# What can be made now comes first; blueprints not yet earned are only counted.
+	var shown := game.bench_shown(p)
+	var ready := game.bench_ready(p)
+	var listed: Array[String] = ready.duplicate()
+	for id in shown:
+		if not ready.has(id):
+			listed.append(id)
+	var hidden := book.order.size() - shown.size()
+	var rows := 10
 	var x := vs.x - w - 14
-	var y := 150.0
-	# A window of rows around the selection, with a group header when it changes.
-	var sel_i := maxi(book.order.find(p.craft_choice), 0)
-	var first := clampi(sel_i - rows / 2, 0, maxi(book.order.size() - rows, 0))
-	var shown := book.order.slice(first, first + rows)
-	_bench_rect = Rect2(x, y, w, 114 + 24 * rows + 18 * 4)
+	# Under the barricade / night-post panel and its hint line.
+	var y := maxf(150.0, _right_y + 30.0)
+	rows = clampi(int((vs.y - 230.0 - y - 190.0) / 24.0), 4, rows)  # Room for the messages below.
+	var sel_i := maxi(listed.find(p.craft_choice), 0)
+	var first := clampi(sel_i - rows / 2, 0, maxi(listed.size() - rows, 0))
+	var window := listed.slice(first, first + rows)
+	var heads := 0
+	if window.any(func(id: String) -> bool: return ready.has(id)) or ready.is_empty():
+		heads += 1
+	if window.any(func(id: String) -> bool: return not ready.has(id)):
+		heads += 1
+	_bench_rect = Rect2(x, y, w, 50 + 24 * window.size() + 20 * heads + (20 if hidden > 0 else 0) + 76)
+	_bench_rows.clear()
 	_panel(_bench_rect, Color("f2d14b"))
-	_text(Vector2(x + 12, y + 26), "작업대 · %s 다음 · %s 이전 · %s 길게 만들기" % [game.key_label("craft_next"), game.key_label("craft_prev"), game.key_label("interact")], 15, Color("f2d14b"))
-	_text(Vector2(x + 12, y + 26), "%d/%d" % [sel_i + 1, book.order.size()], 13, Color(1, 1, 1, 0.5), w - 24, HORIZONTAL_ALIGNMENT_RIGHT)
+	_text(Vector2(x + 12, y + 26), "작업대 · %s/%s 또는 클릭으로 고르기 · %s 길게 만들기" % [game.key_label("craft_next"), game.key_label("craft_prev"), game.key_label("interact")], 14, Color("f2d14b"))
 	var cy := y + 50
-	var last_group := ""
-	for id: String in shown:
-		var group := str(book.get_recipe(id).get("group", ""))
-		if group != last_group:
-			last_group = group
-			_text(Vector2(x + 10, cy), "— " + group, 12, Color(0.6, 0.85, 1.0, 0.85))
-			cy += 18
-		var cost := book.cost(id)
-		var parts: Array[String] = []
-		for item in cost:
-			parts.append("%s %d" % [Game.ITEM_NAMES.get(item, item), int(cost[item])])
-		var ok := game.craft_blocker(p, id) == ""
+	if ready.is_empty():
+		_text(Vector2(x + 10, cy), "— 지금 만들 수 있는 것 없음 · 재료를 보관함에 모으자", 12, Color(1, 0.75, 0.6, 0.9))
+		cy += 20
+	var last_head := ""
+	for id: String in window:
+		var head := "ready" if ready.has(id) else "short"
+		if head != last_head:
+			last_head = head
+			if head == "ready":
+				_text(Vector2(x + 10, cy), "— 지금 만들 수 있음 (%d)" % ready.size(), 12, Color(0.6, 1.0, 0.65, 0.9))
+			else:
+				_text(Vector2(x + 10, cy), "— 재료 부족 (%d)" % (listed.size() - ready.size()), 12, Color(0.6, 0.85, 1.0, 0.75))
+			cy += 20
+		var ok := head == "ready"
 		var sel := id == p.craft_choice
-		var lock := book.locked(id, game.profile.blueprints if game.profile else [])
-		var col := Color(1, 1, 1, 0.95) if ok else Color(1, 1, 1, 0.4)
+		var col := Color(1, 1, 1, 0.95) if ok else Color(1, 1, 1, 0.42)
+		var row := Rect2(x + 4, cy - 17, w - 8, 23)
+		_bench_rows.append([row, id])
 		if sel:
-			_canvas.draw_rect(Rect2(x + 4, cy - 17, w - 8, 23), Color(0.95, 0.8, 0.3, 0.25))
-		_text(Vector2(x + 12, cy), ("▶ " if sel else "   ") + book.display_name(id) + (" [설계도 필요]" if lock else ""), 15,
-			Color(1, 0.6, 0.5, 0.6) if lock else col)
-		_text(Vector2(x + 12, cy), ", ".join(parts), 13, col, w - 24, HORIZONTAL_ALIGNMENT_RIGHT)
+			_canvas.draw_rect(row, Color(0.95, 0.8, 0.3, 0.25))
+		_text(Vector2(x + 12, cy), ("▶ " if sel else "   ") + book.display_name(id), 15, col)
+		var right := ""
+		if ok:
+			var cost := book.cost(id)
+			var parts: Array[String] = []
+			for item in cost:
+				parts.append("%s %d" % [Game.ITEM_NAMES.get(item, item), int(cost[item])])
+			right = ", ".join(parts)
+		else:
+			var miss := book.missing(game.supplies.pool(p), id)
+			var parts: Array[String] = []
+			for item in miss:
+				parts.append("%s %d" % [Game.ITEM_NAMES.get(item, item), int(miss[item])])
+			right = ("%s 더" % ", ".join(parts)) if not parts.is_empty() else game.craft_blocker(p, id)
+		_text(Vector2(x + 12, cy), right, 13, col if ok else Color(1, 0.7, 0.6, 0.6), w - 24, HORIZONTAL_ALIGNMENT_RIGHT)
 		cy += 24
+	if hidden > 0:
+		_text(Vector2(x + 10, cy), "설계도로 여는 것 %d개 더 (지역 클리어·거인·헬기 보급)" % hidden, 12, Color(1, 0.6, 0.5, 0.6))
+		cy += 20
 	# What the selected recipe does.
 	var r := book.get_recipe(p.craft_choice)
 	var lines: Array = [str(r.get("desc", "")), ""]
@@ -1217,12 +1252,27 @@ func _draw_workbench(vs: Vector2) -> void:
 		lines = _weapon_lines(wid)
 	var why := game.craft_blocker(p, p.craft_choice)
 	_canvas.draw_line(Vector2(x + 10, cy - 8), Vector2(x + w - 10, cy - 8), Color(1, 1, 1, 0.15))
-	_text(Vector2(x + 12, cy + 10), lines[0], 13, Color(1, 1, 1, 0.9), w - 24)
-	_text(Vector2(x + 12, cy + 28), lines[1], 13, Color(1, 1, 1, 0.7), w - 24)
+	_text(Vector2(x + 12, cy + 10), game.relabel(str(lines[0])), 13, Color(1, 1, 1, 0.9), w - 24)
+	_text(Vector2(x + 12, cy + 28), game.relabel(str(lines[1])), 13, Color(1, 1, 1, 0.7), w - 24)
 	if why == "설계도 필요":
 		why = "설계도 필요: 지역 클리어·거인·헬기 보급에서 얻는다"
 	if why != "":
 		_text(Vector2(x + 12, cy + 46), why, 13, Color("ff9a8a"), w - 24)
+	else:
+		_text(Vector2(x + 12, cy + 46), "%s 길게 %.1f초" % [game.key_label("interact"), p._craft_seconds()], 13, Color(0.6, 1.0, 0.65, 0.85), w - 24)
+
+
+## True when the mouse is over the open workbench list (clicks pick, not swing).
+func mouse_on_bench() -> bool:
+	return not _bench_rows.is_empty() and _bench_rect.has_point(_canvas.get_local_mouse_position())
+
+
+## Recipe id of the workbench row under [param at] ("" when none).
+func bench_row_at(at: Vector2) -> String:
+	for r in _bench_rows:
+		if (r[0] as Rect2).has_point(at):
+			return str(r[1])
+	return ""
 
 
 ## Two-line summary of weapon or armour [param id] for the workbench:
@@ -1300,7 +1350,7 @@ func now_facts() -> Dictionary:
 		"antidote": game.supplies.have(p, "antidote"), "starving": p.stats.hunger < p.stats.max_hunger * 0.2,
 		"food": game.supplies.have(p, "food"), "phase": phase, "in_shelter": here != null and here == sh,
 		"shelter": sh.name, "bare": bare, "planks": game.supplies.have(p, "planks"), "weakest": weakest,
-		"goal": goal, "_shelter": sh}
+		"goal": goal, "calm": ceili(game.night_calm_left()), "_shelter": sh}
 
 
 ## "★ 내 역할": the job-shaped thing to do now ([RoleDuty]), under 지금 할 일.

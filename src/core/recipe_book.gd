@@ -49,6 +49,39 @@ func blueprint_ids() -> Array[String]:
 	return out
 
 
+## Recipe ids the workbench lists for a character owning blueprints
+## [param unlocked]: everything except blueprint recipes not yet earned, in
+## display order. (The locked ones are only counted, so the list stays short.)
+func shown(unlocked: Array) -> Array[String]:
+	var out: Array[String] = []
+	for id in order:
+		if not locked(id, unlocked):
+			out.append(id)
+	return out
+
+
+## The recipe the workbench moves to from [param current] when C (+1) or X
+## (-1) is pressed. Steps only through [param ready] (what can be made now)
+## when there is any, else through [param shown]; keeps the display order.
+static func step_choice(current: String, step: int, shown: Array, ready: Array) -> String:
+	var pool: Array = ready if not ready.is_empty() else shown
+	if pool.is_empty():
+		return current
+	var i := pool.find(current)
+	if i < 0:
+		# Not in the pool (e.g. it just ran out of materials): the next one
+		# after it in display order, or the last before it going back.
+		var at := shown.find(current)
+		if at >= 0:
+			var n := shown.size()
+			for k in range(1, n + 1):
+				var cand: String = shown[posmod(at + k * signi(step if step != 0 else 1), n)]
+				if pool.has(cand):
+					return cand
+		return pool[0] if step >= 0 else pool[-1]
+	return pool[posmod(i + step, pool.size())]
+
+
 ## Korean name of [param id].
 func display_name(id: String) -> String:
 	return str(get_recipe(id).get("name", id))

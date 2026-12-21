@@ -9,13 +9,16 @@ extends RefCounted
 ## WASD move · Shift run · Ctrl walk quietly · Space dodge roll · mouse aim · left click attack ·
 ## hold E interact · R carry a downed teammate / boost over a wall · Q ping (hold: call wheel) ·
 ## F flashlight · 1/2 weapon · 3 eat · 4 med · 5 antidote · T throw a 폭죽 미끼 · V throw a 화염병 (at the mouse) ·
-## Tab (or I) bag, box and trades ([InventoryView]) · C next and X previous workbench recipe.
+## Tab (or I) bag, box and trades ([InventoryView]) · C next and X previous workbench recipe
+## (only what can be made now, when there is any) or click one in the list.
 
 
 ## Seconds the wheel button must be held before the ping wheel opens.
 const WHEEL_HOLD := 0.2
 
 var _wheel_held := -1.0
+## Was the player at a workbench last frame (to pick a makeable recipe on arrival).
+var _at_bench := false
 var _wheel_action := "ping_wheel"
 
 
@@ -38,7 +41,15 @@ func update(s: Survivor, _delta: float) -> void:
 		g0.inventory_open = not g0.inventory_open
 		g0.sfx.play_ui("click")
 	# With the bag open the mouse works the screen: no swinging, no searching.
-	s.want_attack = Input.is_action_pressed("attack") and not g0.inventory_open
+	# Over the open workbench list a click picks a recipe instead of swinging.
+	var on_bench := g0.mouse_on_bench()
+	if on_bench and Input.is_action_just_pressed("attack"):
+		var id := g0.bench_row_at_mouse()
+		if id != "" and id != s.craft_choice:
+			g0.bench_opened = true
+			g0.do_action(s, "craft", [id])
+			g0.sfx.play_ui("click")
+	s.want_attack = Input.is_action_pressed("attack") and not g0.inventory_open and not on_bench
 	s.want_interact = Input.is_action_pressed("interact") and not g0.inventory_open
 	s.want_sprint = Input.is_action_pressed("sprint")
 	s.want_walk = Input.is_action_pressed("walk")
@@ -57,6 +68,14 @@ func update(s: Survivor, _delta: float) -> void:
 		g.do_action(s, "med")
 	if hands and Input.is_action_just_pressed("use_antidote") and not g.ended:
 		g.do_action(s, "antidote")
+	# Walking up to the workbench: if the last pick cannot be made now, start on
+	# something that can, so E works straight away.
+	var at_bench := g.supplies.near_bench(s, 3.2) != null
+	if at_bench and not _at_bench:
+		var ready := g.bench_ready(s)
+		if not ready.is_empty() and not ready.has(s.craft_choice):
+			g.do_action(s, "craft", [ready[0]])
+	_at_bench = at_bench
 	var step := 0
 	if Input.is_action_just_pressed("craft_next"):
 		step = -1 if Input.is_key_pressed(KEY_SHIFT) else 1
@@ -64,9 +83,9 @@ func update(s: Survivor, _delta: float) -> void:
 		step = -1
 	if step != 0:
 		g.bench_opened = true
-		var order := g.recipes.order
-		if not order.is_empty():
-			g.do_action(s, "craft", [order[posmod(order.find(s.craft_choice) + step, order.size())]])
+		var next := RecipeBook.step_choice(s.craft_choice, step, g.bench_shown(s), g.bench_ready(s))
+		if next != "":
+			g.do_action(s, "craft", [next])
 			g.sfx.play_ui("click")
 	for kind in ["decoy", "molotov"]:
 		if Input.is_action_just_pressed("throw_" + kind) and not g.ended:

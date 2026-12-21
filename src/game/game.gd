@@ -1152,7 +1152,11 @@ func _physics_process(delta: float) -> void:
 	voice.tick(delta)
 	_gas_toast = maxf(_gas_toast - delta, 0.0)
 	if cycle.phase == DayNightCycle.Phase.NIGHT and _wave:
+		var calm_before := _night_elapsed < night_calm_seconds()
 		_night_elapsed += delta
+		if calm_before and _night_elapsed >= night_calm_seconds():
+			sfx.play_ui("warning", -2.0)
+			alert("무리가 몰려온다! 문과 창문을 지켜라")
 		for e in _wave.pop_due(_night_elapsed):
 			_spawn_wave_zombie(e["type"])
 		if cycle.night_index >= cycle.nights_to_win and not _boss_spawned \
@@ -1414,7 +1418,7 @@ func _on_phase_changed(phase: DayNightCycle.Phase, night_index: int) -> void:
 		gentle_night = _is_beginner_night(night_index)
 		if gentle_night:
 			counts = WavePlan.soften(counts, balance.dict("first_night"))
-		_wave = WavePlan.build(counts, cycle.night_seconds, balance.f("night_spawn_fraction", 0.75))
+		_wave = WavePlan.build(counts, cycle.night_seconds, balance.f("night_spawn_fraction", 0.75), night_calm_seconds())
 		_night_elapsed = 0.0
 		_group_side.clear()
 		_spawned_this_night = 0
@@ -1428,7 +1432,11 @@ func _on_phase_changed(phase: DayNightCycle.Phase, night_index: int) -> void:
 		_night_out = 0.0
 		_night_spotted_me = false
 		_set_up_furniture()
-		toast("%d번째 밤이 왔다. 새벽까지 버텨라!" % night_index)
+		var calm := int(night_calm_seconds())
+		if calm > 0:
+			toast("%d번째 밤이 왔다. 무리는 %d초 뒤에 온다. 그 전에 작업대에서 만들고 판자를 대자" % [night_index, calm])
+		else:
+			toast("%d번째 밤이 왔다. 새벽까지 버텨라!" % night_index)
 		show_tip("first_night")
 		if gentle_night:
 			toast("첫 밤은 무리가 조금 작다. 규칙을 익혀 두자")
@@ -1686,6 +1694,45 @@ func on_gassed(s: Survivor) -> void:
 	if _gas_toast <= 0.0:
 		_gas_toast = 6.0
 		personal(s, "toast", ["독한 악취! 가까이 가지 말고 총으로 쏴라"])
+
+
+## Seconds of quiet at the start of each night before the horde comes
+## ("cycle.night_calm_seconds"): time for the workbench and the last planks.
+func night_calm_seconds() -> float:
+	return maxf(balance.f("cycle.night_calm_seconds", 0.0), 0.0)
+
+
+## Seconds left of tonight's quiet start (0 by day and once the horde comes).
+## Worked out from the clock, so it is right on every machine online.
+func night_calm_left() -> float:
+	if cycle.phase != DayNightCycle.Phase.NIGHT:
+		return 0.0
+	return maxf(night_calm_seconds() - cycle.phase_progress() * cycle.night_seconds, 0.0)
+
+
+## True when the mouse is over the open workbench list.
+func mouse_on_bench() -> bool:
+	return _hud != null and _hud.mouse_on_bench()
+
+
+## Recipe id of the workbench row under the mouse ("" when none).
+func bench_row_at_mouse() -> String:
+	return _hud.bench_row_at(_hud._canvas.get_local_mouse_position()) if _hud else ""
+
+
+## Recipe ids the workbench lists for [param s] (blueprints they have not
+## earned are left out).
+func bench_shown(s: Survivor) -> Array[String]:
+	return recipes.shown(s.blueprints if s.peer_id != 0 else (profile.blueprints if profile else []))
+
+
+## Of [method bench_shown], the ones [param s] can make right now.
+func bench_ready(s: Survivor) -> Array[String]:
+	var out: Array[String] = []
+	for id in bench_shown(s):
+		if craft_blocker(s, id) == "":
+			out.append(id)
+	return out
 
 
 ## Why [param s] cannot make recipe [param id] right now ("" when it can).

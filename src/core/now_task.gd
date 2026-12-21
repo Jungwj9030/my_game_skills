@@ -14,7 +14,8 @@ extends RefCounted
 ## [br]- [code]bare[/code] label of a shelter opening with no planks (""), [code]planks[/code] count
 ## [br]- [code]weakest[/code] label of the weakest opening ("")
 ## [br]- [code]goal[/code] text of the first unfinished day goal ("")
-## Texts ("now_task" in game_balance.json) use {name} {shelter} {opening} {goal}.
+## [br]- [code]calm[/code] whole seconds until tonight's horde starts (0: it has)
+## Texts ("now_task" in game_balance.json) use {name} {shelter} {opening} {goal} {calm}.
 ## Returns {kind, text}; kind "shelter" means "go to the shelter" (the HUD
 ## points at it), "" means nothing to show.
 
@@ -32,6 +33,8 @@ static func pick(f: Dictionary, texts: Dictionary) -> Dictionary:
 	if phase == "night":
 		if not f.get("in_shelter", false):
 			return _out("night_out", texts, f, "shelter")
+		if int(f.get("calm", 0)) > 0:
+			return _out("night_calm", texts, f)
 		if str(f.get("weakest", "")) != "" and int(f.get("planks", 0)) > 0:
 			return _out("night_board", texts, f)
 		return _out("night_hold", texts, f)
@@ -50,5 +53,5 @@ static func _out(key: String, texts: Dictionary, f: Dictionary, kind: String = "
 	var t := str(texts.get(key, ""))
 	t = t.replace("{name}", str(f.get("mate_downed", ""))).replace("{shelter}", str(f.get("shelter", ""))) \
 		.replace("{opening}", str(f.get("bare", ""))).replace("{goal}", str(f.get("goal", ""))) \
-		.replace("{weakest}", str(f.get("weakest", "")))
+		.replace("{weakest}", str(f.get("weakest", ""))).replace("{calm}", str(int(f.get("calm", 0))))
 	return {"kind": kind if kind != "" else key, "key": key, "text": t}
