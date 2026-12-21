@@ -776,6 +776,42 @@
       }
     }
   },
+  "zombie_difficulty": {
+    "_note": "좀비 난이도(팀 화면 D로 바꿈, 설정에 저장). 인원 배수(team_scaling)·지역 배수 위에 곱한다. zombies=모든 좀비 수 배수(처치 목표도 같이), specials=덩치·비명·악취 좀비만 더 곱하는 배수, zombie_hp=좀비 체력, zombie_damage=좀비·보스 공격, boss_hp=보스 체력, xp=이번 판 경험치 배수. 보통 = 원래 게임 그대로.",
+    "default": "normal",
+    "levels": {
+      "easy": {
+        "name": "쉬움",
+        "line": "좀비가 적고 덩치·특수 좀비가 훨씬 드물다. 끝까지 가 보고 싶을 때 · 경험치 ×0.8",
+        "zombies": 0.75,
+        "specials": 0.5,
+        "zombie_hp": 0.8,
+        "zombie_damage": 0.75,
+        "boss_hp": 0.7,
+        "xp": 0.8
+      },
+      "normal": {
+        "name": "보통",
+        "line": "원래 난이도. 죽으면서 배우고, 손발이 맞아야 깬다",
+        "zombies": 1.0,
+        "specials": 1.0,
+        "zombie_hp": 1.0,
+        "zombie_damage": 1.0,
+        "boss_hp": 1.0,
+        "xp": 1.0
+      },
+      "hard": {
+        "name": "어려움",
+        "line": "좀비가 더 많고 질기다. 게임을 아는 팀을 위해 · 경험치 ×1.3",
+        "zombies": 1.2,
+        "specials": 1.25,
+        "zombie_hp": 1.15,
+        "zombie_damage": 1.15,
+        "boss_hp": 1.2,
+        "xp": 1.3
+      }
+    }
+  },
   "bot_talk": {
     "_note": "봇이 스스로 하는 말과 플레이어에게 하는 제안. gap_seconds=팀 전체에서 두 말 사이 최소 간격, cooldown=같은 봇이 같은 일로 다시 말하기까지(초). lines_rookie/lines_veteran이 없으면 lines를 씀. {n}=좀비 수, {item}=물건, {name}=이름. asks: heal_below_ratio=내 체력이 이 비율 밑이고 봇에게 약이 있으면 '약 발라 줄까?', go_in_beyond=해 질 녘 내가 밤 건물에서 이만큼(m) 떨어져 있으면 '같이 들어가자', regroup_beyond/regroup_after_seconds=낮에 동료 모두에게서 이만큼 떨어져 이 시간 지나면 '그쪽으로 갈까?', loot_min_left=봇 옆 건물에 남은 뒤질 곳이 이 수 이상이면 '같이 털자'. ask_cooldown=한 사람에게 제안 사이 간격, ask_seconds=제안이 떠 있는 시간. status_spacing=다들 어때?에 봇들이 차례로 답하는 간격.",
     "gap_seconds": 3.5,

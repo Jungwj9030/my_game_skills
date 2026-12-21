@@ -226,6 +226,11 @@ var team_mix := "balanced"
 var bot_skill_id := BotSkill.DEFAULT
 ## The rules for [member bot_skill_id].
 var bot_skill: BotSkill
+## How hard the zombies are ([ZombieDifficulty] id: easy, normal, hard),
+## picked on the team screen (D) and remembered in the settings.
+var zombie_difficulty_id := ZombieDifficulty.DEFAULT
+## The rules for [member zombie_difficulty_id].
+var zombie_difficulty: ZombieDifficulty
 ## What the bots say and ask on their own ([BotVoice]).
 var voice := BotVoice.new()
 ## What the run earned the character (results screen).
@@ -405,6 +410,10 @@ func _ready() -> void:
 	if _args.has("bot-skill") and BotSkill.is_level(str(_args["bot-skill"])):
 		bot_skill_id = str(_args["bot-skill"])
 	bot_skill = BotSkill.from_defs(balance.dict("bot_skill"), bot_skill_id)
+	var diff_id := settings.zombie_difficulty if ZombieDifficulty.is_level(settings.zombie_difficulty) else str(balance.get_value("zombie_difficulty.default", ZombieDifficulty.DEFAULT))
+	if _args.has("difficulty") and ZombieDifficulty.is_level(str(_args["difficulty"])):
+		diff_id = str(_args["difficulty"])
+	set_zombie_difficulty(diff_id)
 	var broadcasts := Broadcasts.new()
 	broadcasts.game = self
 	add_child(broadcasts)
@@ -431,6 +440,7 @@ func _ready() -> void:
 		net.relaunch_cfg = {}
 		team_mix = str(cfg.get("mix", "balanced"))
 		set_bot_skill(str(cfg.get("bot_skill", bot_skill_id)))
+		set_zombie_difficulty(str(cfg.get("difficulty", zombie_difficulty_id)))
 		profile = roster.find(str(cfg.get("profile", "")))
 		_save_enabled = profile != null
 		if profile == null:
@@ -447,6 +457,7 @@ func _ready() -> void:
 		# Arrived in the next region: same team, carried gear, no menus.
 		team_mix = journey.mix
 		set_bot_skill(journey.bot_skill)
+		set_zombie_difficulty(journey.difficulty)
 		profile = roster.find(journey.character_id)
 		_save_enabled = profile != null
 		if profile == null:
@@ -626,6 +637,22 @@ func cycle_bot_skill() -> void:
 	sfx.play_ui("click")
 
 
+## Cycles the zombie difficulty on the team screen (쉬움 → 보통 → 어려움)
+## and remembers it for next time.
+func cycle_zombie_difficulty() -> void:
+	set_zombie_difficulty(ZombieDifficulty.next_id(zombie_difficulty_id))
+	settings.zombie_difficulty = zombie_difficulty_id
+	settings.save_file()
+	sfx.play_ui("click")
+
+
+## Uses zombie difficulty [param id] ([ZombieDifficulty]); unknown ids give
+## normal. Takes effect when the team is set ([method _set_team]).
+func set_zombie_difficulty(id: String) -> void:
+	zombie_difficulty = ZombieDifficulty.from_defs(balance.dict("zombie_difficulty"), id)
+	zombie_difficulty_id = zombie_difficulty.id
+
+
 ## Uses bot skill [param id] ([BotSkill]); unknown ids give normal.
 func set_bot_skill(id: String) -> void:
 	bot_skill = BotSkill.from_defs(balance.dict("bot_skill"), id)
@@ -662,6 +689,9 @@ func _set_team(n: int) -> void:
 	var lv_mul := 1.0 + balance.f("difficulty.zombie_hp_per_level", 0.0) * (lv - 1)
 	scaling.hp_mul *= balance.f("difficulty.zombie_hp", 1.0) * lv_mul
 	scaling.boss_hp_mul *= lv_mul
+	# The difficulty picked on the team screen (쉬움 · 보통 · 어려움).
+	if zombie_difficulty:
+		zombie_difficulty.apply(scaling)
 	for item in scaling.start_bonus:
 		stash.add(str(item), int(scaling.start_bonus[item]))
 
@@ -1106,8 +1136,8 @@ func _mix_music(night: bool, delta: float) -> void:
 
 ## One-line state summary for smoke runs.
 func run_summary() -> String:
-	return _run_summary() + " fear=%s coop=%s posts=%s twist=%s layout=%s" % [JSON.stringify(fear_stats),
-		JSON.stringify(coop.stats), JSON.stringify(posts.stats), twist.id, layout_key()]
+	return _run_summary() + " fear=%s coop=%s posts=%s twist=%s layout=%s difficulty=%s zmul=%.2f" % [JSON.stringify(fear_stats),
+		JSON.stringify(coop.stats), JSON.stringify(posts.stats), twist.id, layout_key(), zombie_difficulty_id, scaling.zombie_mul if scaling else 1.0]
 
 
 ## Short fingerprint of this run's map (which building is where, mirrors,
@@ -1983,7 +2013,7 @@ func _spawn_day_zombies() -> void:
 	if not specials.is_empty():
 		var today: Dictionary = specials[mini(cycle.night_index - 1, specials.size() - 1)]
 		for type in today:
-			for _i in scaling.count(int(today[type])):
+			for _i in scaling.count_of(str(type), int(today[type])):
 				_spawn_zombie(str(type), world.random_open_point(rng, 15.0), false)
 	# Zombies lurking inside the enterable buildings, dressed for the place.
 	var lurk: Array = balance.get_value("loot.building_zombies", [0, 0])
@@ -3364,6 +3394,7 @@ func travel_on() -> void:
 	journey.team_size = survivors.size()
 	journey.mix = team_mix
 	journey.bot_skill = bot_skill_id
+	journey.difficulty = zombie_difficulty_id
 	journey.character_id = profile.id if _save_enabled else ""
 	if not journey.travel(supplies.everything(), snap):
 		return
@@ -3390,6 +3421,9 @@ func _award_xp() -> void:
 	# 신참 bots: the player carried the team, so the run pays more (베테랑 less).
 	if bot_skill and survivors.size() > 1:
 		gained = int(round(gained * bot_skill.xp))
+	# 쉬움 pays less, 어려움 more.
+	if zombie_difficulty:
+		gained = int(round(gained * zombie_difficulty.xp))
 	var before := profile.perks(prog).size()
 	var ups := profile.add_xp(gained, prog)
 	profile.bosses += boss_kills
@@ -3802,7 +3836,7 @@ func _net_cfg(seed: int) -> Dictionary:
 	return {"seed": seed, "region": journey.index, "team": survivors.size(),
 		"twist": str(_args.get("twist", "")) if _args.get("twist", "") is String else "",
 		"layout": str(_args.get("layout", "")) if _args.get("layout", "") is String else "",
-		"names": names, "jobs": jobs, "levels": levels, "bots": bots, "genders": genders, "mix": team_mix, "bot_skill": bot_skill_id}
+		"names": names, "jobs": jobs, "levels": levels, "bots": bots, "genders": genders, "mix": team_mix, "bot_skill": bot_skill_id, "difficulty": zombie_difficulty_id}
 
 
 ## Host: puts each friend in their seat (their job, level and name, driven by
@@ -3882,6 +3916,7 @@ func _begin_puppet() -> void:
 		profile = _demo_profile(str(net.me.get("job", "nurse")))
 	team_mix = str(cfg.get("mix", "balanced"))
 	set_bot_skill(str(cfg.get("bot_skill", BotSkill.DEFAULT)))
+	set_zombie_difficulty(str(cfg.get("difficulty", ZombieDifficulty.DEFAULT)))
 	_set_team(int(cfg.get("team", 4)))
 	var defs := balance.dict("professions")
 	var prog := balance.dict("progression")
@@ -4188,7 +4223,7 @@ func _net_restart() -> void:
 	var cfg := _net_cfg(seed)
 	cfg["region"] = first
 	net.relaunch_cfg = {"seed": seed, "restart": true, "team": survivors.size(),
-		"profile": profile.id if _save_enabled and profile else "", "mix": team_mix, "bot_skill": bot_skill_id}
+		"profile": profile.id if _save_enabled and profile else "", "mix": team_mix, "bot_skill": bot_skill_id, "difficulty": zombie_difficulty_id}
 	net.send_start(cfg)
 	Journey.current = null
 	get_tree().paused = false
