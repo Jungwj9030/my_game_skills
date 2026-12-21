@@ -183,6 +183,15 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if game == null or not game.in_menu() or game.in_lobby:
 		return
+	if game.at_title:
+		# Any key or click moves on (O still opens the settings, Esc does nothing).
+		var go: bool = event is InputEventMouseButton and event.pressed
+		if event is InputEventKey and event.pressed and not event.echo:
+			go = not ((event as InputEventKey).physical_keycode in [KEY_O, KEY_ESCAPE])
+		if go:
+			game.leave_title()
+			get_viewport().set_input_as_handled()
+		return
 	if game.naming_character:
 		if event is InputEventKey and event.pressed and (event as InputEventKey).keycode == KEY_ESCAPE:
 			game.cancel_name()
@@ -507,7 +516,9 @@ func _draw_hud() -> void:
 		_draw_controls(vs, "조작 안내", "%s 떼면 닫힌다 · 키는 Esc 메뉴의 O(설정)에서 바꾼다" % game.key_label("help"))
 	if _results:
 		_draw_results(vs)
-	if game.codex_open:
+	if game.at_title:
+		_draw_title(vs)
+	elif game.codex_open:
 		_draw_codex(vs)
 	elif game.choosing_character:
 		_draw_character_select(vs)
@@ -1567,6 +1578,49 @@ func _draw_boss(vs: Vector2) -> void:
 
 
 ## Start screen: pick a raised character, or make a new one.
+static var _logo: Texture2D
+static var _title_bg: Texture2D
+
+## Title screen: the key art, the logo, one line on the game and "press any
+## key".
+func _draw_title(vs: Vector2) -> void:
+	_canvas.draw_rect(Rect2(Vector2.ZERO, vs), Color(0.02, 0.02, 0.03, 1.0))
+	if _title_bg == null and ResourceLoader.exists("res://assets/brand/title_bg.jpg"):
+		_title_bg = load("res://assets/brand/title_bg.jpg")
+	if _title_bg:
+		# The key art (a staged in-game night), slowly drifting closer.
+		var zoom := 1.04 + 0.03 * sin(_time * 0.12)
+		var tw := _title_bg.get_width()
+		var th := _title_bg.get_height()
+		var cover := maxf(vs.x / tw, vs.y / th) * zoom
+		var sz := Vector2(tw, th) * cover
+		_canvas.draw_texture_rect(_title_bg, Rect2((vs - sz) * 0.5 + Vector2(0, sz.y * 0.03), sz), false)
+	# Darker at the top and bottom so the logo and the prompt stand out.
+	var stops := [[0.0, 0.8], [0.55, 0.12], [1.0, 0.75]]
+	for i in stops.size() - 1:
+		var y0: float = vs.y * stops[i][0]
+		var y1: float = vs.y * stops[i + 1][0]
+		var c0 := Color(0, 0, 0, stops[i][1])
+		var c1 := Color(0, 0, 0, stops[i + 1][1])
+		_canvas.draw_polygon(PackedVector2Array([Vector2(0, y0), Vector2(vs.x, y0), Vector2(vs.x, y1), Vector2(0, y1)]),
+			PackedColorArray([c0, c0, c1, c1]))
+	if _logo == null and ResourceLoader.exists("res://assets/brand/logo.png"):
+		_logo = load("res://assets/brand/logo.png")
+	var below := vs.y * 0.36
+	if _logo:
+		var w := minf(vs.x * 0.62, 900.0)
+		var h := w * _logo.get_height() / _logo.get_width()
+		var r := Rect2(Vector2((vs.x - w) * 0.5, vs.y * 0.34 - h * 0.5), Vector2(w, h))
+		_canvas.draw_texture_rect(_logo, r, false)
+		below = r.end.y
+	else:
+		_text(Vector2(0, vs.y * 0.34), "남쪽으로", 72, Color("ece7db"), vs.x, HORIZONTAL_ALIGNMENT_CENTER)
+	_text(Vector2(0, below + 44), "서울에서 부산항까지. 넷이 함께여야 살아남는다.", 20, Color(1, 1, 1, 0.82), vs.x, HORIZONTAL_ALIGNMENT_CENTER)
+	var pulse := 0.55 + 0.45 * sin(_time * 3.2)
+	_text(Vector2(0, vs.y * 0.78), "아무 키나 눌러 시작", 24, Color(0.95, 0.82, 0.3, pulse), vs.x, HORIZONTAL_ALIGNMENT_CENTER)
+	_text(Vector2(24, vs.y - 24), "최대 4인 협동 생존 · 빈자리는 동료 봇", 15, Color(1, 1, 1, 0.55))
+
+
 func _draw_character_select(vs: Vector2) -> void:
 	_canvas.draw_rect(Rect2(Vector2.ZERO, vs), Color(0, 0, 0, 0.82))
 	_text(Vector2(0, vs.y * 0.16), "내 캐릭터", 34, Color.WHITE, vs.x, HORIZONTAL_ALIGNMENT_CENTER)

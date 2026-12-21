@@ -4,8 +4,12 @@ config_version=5
 
 [application]
 
-config/name="서울, 세 번의 밤"
+config/name="남쪽으로"
 run/main_scene="res://src/main.tscn"
+config/icon="res://assets/brand/icon.png"
+boot_splash/bg_color=Color(0.047, 0.051, 0.063, 1)
+boot_splash/image="res://assets/brand/splash.png"
+boot_splash/stretch_mode=1
 config/features=PackedStringArray("4.8", "Forward Plus")
 
 [display]
