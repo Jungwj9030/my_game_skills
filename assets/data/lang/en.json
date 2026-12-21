@@ -91,6 +91,7 @@
  "좀비가 가장 많다": "Most zombies",
  "추천 · Enter": "Recommended · Enter",
  "좀비 수 ×%.1f": "Zombies ×%.1f",
+ "좀비 수 ×%.2f": "Zombies ×%.2f",
  "좀비 체력 ×%.2f · 공격 ×%.2f": "Zombie health ×%.2f · attack ×%.2f",
  "시작 보너스: ": "Starting bonus: ",
  "골고루 (직업 모두 한 명씩)": "Mixed (one of each job)",
@@ -1342,5 +1343,13 @@
  "Lv%d · 경험치 %d · 설계도 %d개가 모두 사라지고 되돌릴 수 없다": "Lv%d · %d XP · %d blueprints will be gone for good",
  "Y  지우기": "Y  Delete",
  "N  그대로 두기": "N  Keep",
- "Enter: 지난 캐릭터로 바로 · 숫자 또는 클릭으로 고르기 · 카드 위에서 Delete: 지우기 · C: 도감·기록·업적": "Enter: last character · number or click to choose · Delete over a card: delete · C: codex, records, achievements"
+ "Enter: 지난 캐릭터로 바로 · 숫자 또는 클릭으로 고르기 · 카드 위에서 Delete: 지우기 · C: 도감·기록·업적": "Enter: last character · number or click to choose · Delete over a card: delete · C: codex, records, achievements",
+ "좀비 난이도": "Zombie difficulty",
+ "쉬움": "Easy",
+ "어려움": "Hard",
+ "좀비가 적고 덩치·특수 좀비가 훨씬 드물다. 끝까지 가 보고 싶을 때": "Fewer zombies, far fewer big and special ones. For seeing the whole road",
+ "원래 난이도. 죽으면서 배우고, 손발이 맞아야 깬다": "The game as designed. You learn by dying and win by working together",
+ "좀비가 더 많고 질기다. 게임을 아는 팀을 위해": "More zombies, and tougher. For teams who know the game",
+ "경험치 ×0.8": "XP ×0.8",
+ "경험치 ×1.3": "XP ×1.3"
 }

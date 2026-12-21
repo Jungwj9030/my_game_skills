@@ -309,6 +309,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			game.cycle_bot_skill()
 			get_viewport().set_input_as_handled()
 			return
+		elif k == KEY_D and game.choosing_team:
+			game.cycle_zombie_difficulty()
+			get_viewport().set_input_as_handled()
+			return
 		elif k == KEY_R and game.choosing_character:
 			var at := _canvas.get_local_mouse_position()
 			for i in _card_rects.size():
@@ -1167,6 +1171,8 @@ func _draw_team_select(vs: Vector2) -> void:
 	var mouse := _canvas.get_local_mouse_position()
 	for i in n:
 		var sc := TeamScaling.from_defs(defs, i + 1)
+		if game.zombie_difficulty:
+			game.zombie_difficulty.apply(sc)
 		var r := Rect2(x0 + i * (w + 16), y0, w, h)
 		_card_rects.append(r)
 		var hover := r.has_point(mouse)
@@ -1189,7 +1195,7 @@ func _draw_team_select(vs: Vector2) -> void:
 		_text(r.position + Vector2(16, 82), notes[i][0], 14, Color(1, 1, 1, 0.9), w - 28)
 		_text(r.position + Vector2(16, 104), notes[i][1], 14, Color(1, 1, 1, 0.65), w - 28)
 		var y := r.position.y + 136
-		_text(Vector2(r.position.x + 16, y), "좀비 수 ×%.1f" % sc.zombie_mul, 15, Color(1, 0.75, 0.7))
+		_text(Vector2(r.position.x + 16, y), "좀비 수 ×%.2f" % sc.zombie_mul, 15, Color(1, 0.75, 0.7))
 		_text(Vector2(r.position.x + 16, y + 22), "좀비 체력 ×%.2f · 공격 ×%.2f" % [sc.hp_mul, sc.damage_mul], 14, Color(1, 0.75, 0.7, 0.85))
 		if not sc.start_bonus.is_empty():
 			var parts: Array[String] = []
@@ -1208,7 +1214,13 @@ func _draw_team_select(vs: Vector2) -> void:
 	var bw := _key(Vector2(vs.x * 0.5 - 170, my + 62), "B", 15)
 	_text(Vector2(vs.x * 0.5 - 160 + bw, my + 62), "동료 봇 실력: " + bk.display_name, 17, skill_col.get(bk.id, Color.WHITE))
 	_text(Vector2(0, my + 86), bk.line, 14, Color(1, 1, 1, 0.7), vs.x, HORIZONTAL_ALIGNMENT_CENTER)
-	my += 52
+	var zd := game.zombie_difficulty
+	if zd:
+		var diff_col := {"easy": Color("9fe08a"), "normal": Color.WHITE, "hard": Color("ff8a7a")}
+		var dw := _key(Vector2(vs.x * 0.5 - 170, my + 118), "D", 15)
+		_text(Vector2(vs.x * 0.5 - 160 + dw, my + 118), "좀비 난이도: " + zd.display_name, 17, diff_col.get(zd.id, Color.WHITE))
+		_text(Vector2(0, my + 142), zd.line, 14, Color(1, 1, 1, 0.7), vs.x, HORIZONTAL_ALIGNMENT_CENTER)
+	my += 108
 	_text(Vector2(0, my + 70), "Enter: 넷이서 바로 시작 · 숫자 1~4 또는 클릭으로 고르기", 18, Color(1, 1, 1, 0.8), vs.x, HORIZONTAL_ALIGNMENT_CENTER)
 
 

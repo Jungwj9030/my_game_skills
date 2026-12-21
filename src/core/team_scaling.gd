@@ -14,6 +14,10 @@ extends RefCounted
 ## Pure rules (no nodes), so it is unit-tested.
 ## Design: design/game-brief.md (Team size).
 
+## Zombie types that [member special_mul] scales: the big (덩치) and special
+## ones that make a night hard.
+const SPECIALS := ["brute", "screamer", "stinker"]
+
 var size := 4
 var zombie_mul := 1.0
 var hp_mul := 1.0
@@ -21,6 +25,9 @@ var damage_mul := 1.0
 var kill_goal_mul := 1.0
 ## Boss hit points multiplier ("boss_hp").
 var boss_hp_mul := 1.0
+## Extra multiplier on the big and special zombies ([constant SPECIALS]) on
+## top of [member zombie_mul] (zombie difficulty, [ZombieDifficulty]).
+var special_mul := 1.0
 var start_bonus: Dictionary = {}
 
 
@@ -52,11 +59,22 @@ func count(n: int) -> int:
 	return maxi(1, roundi(n * zombie_mul))
 
 
-## Every count in [param counts] (type → count) scaled with [method count].
+## [param n] zombies of [param type] scaled for this team: [method count],
+## times [member special_mul] for the big and special types. A planned
+## special still never drops to zero.
+func count_of(type: String, n: int) -> int:
+	if n <= 0:
+		return 0
+	if type in SPECIALS:
+		return maxi(1, roundi(n * zombie_mul * special_mul))
+	return count(n)
+
+
+## Every count in [param counts] (type → count) scaled with [method count_of].
 func counts(p_counts: Dictionary) -> Dictionary:
 	var out := {}
 	for k in p_counts:
-		out[k] = count(int(p_counts[k]))
+		out[k] = count_of(str(k), int(p_counts[k]))
 	return out
 
 
