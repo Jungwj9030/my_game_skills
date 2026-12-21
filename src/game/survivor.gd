@@ -187,6 +187,8 @@ var _climb_from := Vector2.ZERO
 var _climb_to := Vector2.ZERO
 ## My walkie-talkie (무전기).
 var radio: Radio
+## Female body and voice ([method set_gender]); looks only.
+var female := false
 
 
 ## Configures the survivor. Call before adding to the tree.
@@ -242,22 +244,59 @@ func _make_label(text: String, col: Color, y: float) -> Label3D:
 	return l
 
 
-const HAIR := [["short", Color("1e1a17")], ["short", Color("2a221c")], ["long", Color("3a2a20")], ["bun", Color("141210")]]
+## Hair (style, colour) by seat, so four survivors of one gender still differ.
+const HAIR_MALE := [["short", Color("1e1a17")], ["short", Color("2a221c")], ["short", Color("3a2a20")], ["short", Color("141210")]]
+const HAIR_FEMALE := [["ponytail", Color("1e1a17")], ["long", Color("2a221c")], ["ponytail", Color("3a2a20")], ["long", Color("141210")]]
 
 
-func _build_model() -> void:
+## Gives this survivor [param g] ([constant CharacterProfile.MALE] or
+## [constant CharacterProfile.FEMALE]): rebuilds the body (narrower
+## shoulders, long hair or a bun) and switches the voice. Looks only.
+func set_gender(g: String) -> void:
+	var f := CharacterProfile.clean_gender(g) == CharacterProfile.FEMALE
+	if f == female:
+		return
+	female = f
+	if _body == null:
+		return
+	var old := _body
+	var pose := old.transform
+	old.spine.remove_child(_light)
+	remove_child(old)
+	old.queue_free()
+	_armor_meshes.clear()
+	_build_body()
+	_body.transform = pose
+	_body.spine.add_child(_light)
+	# Held weapons, armour and job gear go back on the new body.
+	_shown_melee = "?"
+	_shown_gun = "?"
+	_shown_body = ""
+	if profession and profession.id != "":
+		_dress(profession.id)
+
+
+## [param sound] in this survivor's voice: "hurt" and "down" have a higher
+## female take ("hurt_f", "down_f").
+func voice(sound: String) -> String:
+	return sound + "_f" if female and sound in ["hurt", "down"] else sound
+
+
+func _build_body() -> void:
 	var body := Humanoid.new()
-	var hair: Array = HAIR[index % HAIR.size()]
+	var hairs: Array = HAIR_FEMALE if female else HAIR_MALE
+	var hair: Array = hairs[index % hairs.size()]
 	body.build(game.world, {"skin": Color("e0b896") if index != 3 else Color("d4a882"), "shirt": Color("5a6270"),
-		"pants": Color("30343c"), "shoes": Color("26221e"), "hair": hair[1], "hair_style": hair[0]})
+		"pants": Color("30343c"), "shoes": Color("26221e"), "hair": hair[1], "hair_style": hair[0], "female": female})
 	add_child(body)
 	_rig = body
 	_body = body
 	# Team-coloured vest and a backpack: the colour is how you tell survivors apart.
-	body.box(body.spine, Vector3(0.47, 0.34, 0.27), Vector3(0, 0.33, 0), vest_color)
-	body.box(body.spine, Vector3(0.12, 0.08, 0.02), Vector3(-0.12, 0.42, 0.14), vest_color.lightened(0.35))
-	body.box(body.spine, Vector3(0.34, 0.4, 0.16), Vector3(0, 0.32, -0.2), Color("4a3f30"))
-	body.box(body.spine, Vector3(0.3, 0.12, 0.05), Vector3(0, 0.22, -0.29), Color("3c3326"))
+	var w := 0.9 if female else 1.0
+	body.box(body.spine, Vector3(0.47 * w, 0.34, 0.27), Vector3(0, 0.33, 0), vest_color)
+	body.box(body.spine, Vector3(0.12, 0.08, 0.02), Vector3(-0.12 * w, 0.42, 0.14), vest_color.lightened(0.35))
+	body.box(body.spine, Vector3(0.34 * w, 0.4, 0.16), Vector3(0, 0.32, -0.2), Color("4a3f30"))
+	body.box(body.spine, Vector3(0.3 * w, 0.12, 0.05), Vector3(0, 0.22, -0.29), Color("3c3326"))
 	_melee_mesh = body.box(body.hand_r, Vector3(0.07, 0.82, 0.07), Vector3(0, -0.36, 0), Color("c9a26b"), 0.6)
 	_gun_mesh = body.box(body.hand_r, Vector3(0.07, 0.3, 0.1), Vector3(0, -0.1, 0.03), Color("1e1e1e"), 0.4)
 	body.bake([_melee_mesh, _gun_mesh])
@@ -265,6 +304,10 @@ func _build_model() -> void:
 	_arm_l = body.arm_l
 	_leg_r = body.leg_r
 	_leg_l = body.leg_l
+
+
+func _build_model() -> void:
+	_build_body()
 	# Flashlight: a SpotLight3D shines along its local -Z; the rig faces +Z.
 	_light = SpotLight3D.new()
 	_light.position = Vector3(0.15, 0.4, 0.2)
@@ -1367,7 +1410,7 @@ func _tick_fire_look(delta: float) -> void:
 	_fire_cry -= delta
 	if _fire_cry <= 0.0:
 		_fire_cry = randf_range(0.8, 1.2)
-		game.sfx.play_local("hurt", global_position, 2.0 if self == game.player else -2.0, 0.25)
+		game.sfx.play_local(voice("hurt"), global_position, 2.0 if self == game.player else -2.0, 0.25)
 		game.sfx.play_local("fire", global_position, -10.0)
 
 

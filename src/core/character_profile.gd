@@ -1,15 +1,23 @@
 class_name CharacterProfile
 extends RefCounted
-## A character the player raises across runs (내 캐릭터): a name, the job
-## they chose for good, and experience. Levels add a little health and
+## A character the player raises across runs (내 캐릭터): a name, a gender
+## (성별: how the body looks and sounds), the job they chose for good, and
+## experience. Levels add a little health and
 ## stamina, and unlock job perks (more of what the job is already good at).
 ## Dying still keeps what was learned: every run's XP is kept.
 ##
 ## Level table, per-level gains and perks come from "progression" in
 ## game_balance.json. Pure rules, unit-tested; saving is [SaveStore]'s job.
 
+const MALE := "male"
+const FEMALE := "female"
+const GENDERS := [MALE, FEMALE]
+
 var id := ""
 var name := ""
+## [constant MALE] or [constant FEMALE]. Looks and voice only: no numbers
+## change with it. Saves made before genders existed load as male.
+var gender := MALE
 var profession := ""
 var xp := 0
 var runs := 0
@@ -28,17 +36,36 @@ var achievements: Array = []
 
 
 ## A new level-1 character.
-static func create(p_id: String, p_name: String, p_profession: String) -> CharacterProfile:
+static func create(p_id: String, p_name: String, p_profession: String, p_gender: String = MALE) -> CharacterProfile:
 	var c := CharacterProfile.new()
 	c.id = p_id
 	c.name = p_name
 	c.profession = p_profession
+	c.gender = CharacterProfile.clean_gender(p_gender)
 	return c
+
+
+## [param g] if it is a known gender, otherwise [constant MALE] (old saves,
+## bad network data).
+static func clean_gender(g: Variant) -> String:
+	var s := str(g)
+	return s if GENDERS.has(s) else MALE
+
+
+## The other gender (the name screen's toggle).
+static func other_gender(g: String) -> String:
+	return MALE if clean_gender(g) == FEMALE else FEMALE
+
+
+## Whether this character has a female body and voice.
+func is_female() -> bool:
+	return gender == FEMALE
 
 
 ## Rebuilds a character from [method to_dict] output.
 static func from_dict(d: Dictionary) -> CharacterProfile:
-	var c := CharacterProfile.create(str(d.get("id", "")), str(d.get("name", "")), str(d.get("profession", "")))
+	var c := CharacterProfile.create(str(d.get("id", "")), str(d.get("name", "")), str(d.get("profession", "")),
+		str(d.get("gender", MALE)))
 	c.xp = int(d.get("xp", 0))
 	c.runs = int(d.get("runs", 0))
 	c.deaths = int(d.get("deaths", 0))
@@ -55,7 +82,7 @@ static func from_dict(d: Dictionary) -> CharacterProfile:
 
 ## Plain dictionary for saving.
 func to_dict() -> Dictionary:
-	return {"id": id, "name": name, "profession": profession, "xp": xp, "runs": runs,
+	return {"id": id, "name": name, "gender": gender, "profession": profession, "xp": xp, "runs": runs,
 		"deaths": deaths, "best_region": best_region, "bosses": bosses, "blueprints": blueprints.duplicate(),
 		"records": records.duplicate(), "achievements": achievements.duplicate()}
 

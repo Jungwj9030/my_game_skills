@@ -68,6 +68,9 @@ signal ended_run(won: bool)
 
 const VEST_COLORS := [Color("d9443c"), Color("3d7bd9"), Color("e6c23a"), Color("43b05c")]
 const NAMES := ["나", "천정환", "김태우", "오지윤"]
+## Body and voice of each seat's default (bot) survivor; seat 0 takes the
+## player's character's gender in [method _apply_professions].
+const GENDERS := ["male", "male", "male", "female"]
 const CAM_PITCH := 58.0
 const ITEM_NAMES := {"food": "음식", "med": "약", "antidote": "해독제", "planks": "판자", "ammo": "탄약",
 	"bolts": "화살", "scrap": "고철", "cloth": "천", "parts": "부품", "fuel": "기름", "molotov": "화염병",
@@ -210,6 +213,8 @@ var making_character := false
 var naming_character := false
 ## Job picked for the character being named.
 var naming_job := ""
+## Gender picked on the name screen ([method set_naming_gender]).
+var naming_gender := CharacterProfile.MALE
 ## Index of the saved character being renamed, or -1 for a new one.
 var renaming := -1
 ## Why the typed name was refused ("" when fine), shown on the name screen.
@@ -567,7 +572,8 @@ func leave_title() -> void:
 
 ## A throwaway character for demo runs (`--class`, `--level`); never saved.
 func _demo_profile(job: String) -> CharacterProfile:
-	var c := CharacterProfile.create("", str(_args.get("name", "나")), job if Profession.IDS.has(job) else "nurse")
+	var c := CharacterProfile.create("", str(_args.get("name", "나")), job if Profession.IDS.has(job) else "nurse",
+		str(_args.get("gender", CharacterProfile.MALE)))
 	var levels: Array = balance.dict("progression").get("levels", [0])
 	var lv := clampi(int(_args.get("level", 1)), 1, levels.size())
 	c.xp = int(levels[lv - 1])
@@ -667,6 +673,7 @@ func choose_profession(id: String) -> void:
 		return
 	choosing_profession = false
 	naming_job = id
+	naming_gender = CharacterProfile.MALE
 	renaming = -1
 	name_problem = ""
 	naming_character = true
@@ -687,9 +694,21 @@ func rename_character(index: int) -> void:
 		return
 	choosing_character = false
 	renaming = index
+	naming_gender = roster.characters[index].gender
 	name_problem = ""
 	naming_character = true
 	sfx.play_ui("click")
+
+
+## Name screen: the character will be [param g] (남자/여자). Returns true
+## when it changed.
+func set_naming_gender(g: String) -> bool:
+	g = CharacterProfile.clean_gender(g)
+	if not naming_character or g == naming_gender:
+		return false
+	naming_gender = g
+	sfx.play_ui("click")
+	return true
 
 
 ## Names taken by other characters on this computer.
@@ -720,15 +739,17 @@ func confirm_name(typed: String) -> bool:
 	sfx.play_ui("click")
 	if renaming >= 0:
 		roster.characters[renaming].name = clean
+		roster.characters[renaming].gender = naming_gender
 		renaming = -1
 		SaveStore.save_roster(roster)
 		choosing_character = true
 		return true
 	making_character = false
-	profile = roster.add(clean, naming_job)
+	profile = roster.add(clean, naming_job, naming_gender)
 	if profile == null:
 		profile = _demo_profile(naming_job)
 		profile.name = clean
+		profile.gender = naming_gender
 	SaveStore.save_roster(roster)
 	choosing_team = true
 	return true
@@ -750,6 +771,10 @@ func cancel_name() -> void:
 
 func _new_name() -> String:
 	var names: Array = balance.get_value("character_names", ["생존자"])
+	# Suggest a name that suits the gender picked on the name screen.
+	var by_gender: Array = balance.dict("character_name").get("suggest_" + naming_gender, [])
+	if not by_gender.is_empty():
+		names = by_gender
 	var used := {}
 	for c in roster.characters:
 		used[c.name] = true
@@ -776,6 +801,8 @@ func _apply_professions(first: String, keep: Array = []) -> void:
 		c.xp = profile.xp
 		if k == 0 and profile.name != "":
 			s.display_name = profile.name
+		if k == 0:
+			s.set_gender(profile.gender)
 		s.set_profession_data(ids[k], c.profession_data(defs, prog))
 		if s.craft_choice == "" and not recipes.order.is_empty():
 			s.craft_choice = recipes.order[0]
@@ -832,6 +859,7 @@ func _spawn_survivors() -> void:
 ## [param at] and adds it to the team.
 func _make_survivor(k: int, at: Vector2) -> Survivor:
 	var s := Survivor.new()
+	s.female = GENDERS[k] == CharacterProfile.FEMALE
 	s.setup(self, k, NAMES[k], VEST_COLORS[k], k != 0)
 	s.position = World.to3(at)
 	s.went_down.connect(_on_survivor_down)
@@ -1666,7 +1694,7 @@ func night_shelter_for(s: Survivor) -> Shelter:
 
 ## A zombie infected [param s].
 func on_infected(s: Survivor) -> void:
-	sfx.play("hurt", s.global_position, 2.0, 0.3)
+	sfx.play(s.voice("hurt"), s.global_position, 2.0, 0.3)
 	if s == player:
 		show_tip("infected")
 	elif s.peer_id != 0:
@@ -2065,7 +2093,7 @@ func _on_survivor_down(s: Survivor) -> void:
 		inventory_open = false
 	if s.grabbed_by:
 		end_grab(s, "down")
-	sfx.play("down", s.global_position, 2.0)
+	sfx.play(s.voice("down"), s.global_position, 2.0)
 	s.down_report = explain_down(s)
 	if s == player:
 		down_report = s.down_report
@@ -2158,7 +2186,7 @@ func shake_at(pos: Vector3, amount: float) -> void:
 func on_survivor_hit(s: Survivor, dir: Vector2) -> void:
 	fx.blood(s.global_position + Vector3(0, 1.1, 0), World.to3(dir), 6, Color("8a1a1a"))
 	s.flinch(dir)
-	sfx.play("hurt", s.global_position, 0.0 if s == player else -6.0, 0.15)
+	sfx.play(s.voice("hurt"), s.global_position, 0.0 if s == player else -6.0, 0.15)
 	sfx.play("flesh", s.global_position, -4.0 if s == player else -10.0, 0.15)
 	personal(s, "shake", [0.3])
 	personal(s, "punch", [0.04])
@@ -3588,7 +3616,7 @@ func _me_info() -> Dictionary:
 	var prog := balance.dict("progression")
 	var out := {"name": "생존자", "job": "nurse", "xp": 0, "level": 1, "blueprints": []}
 	if profile != null:
-		out = {"id": profile.id, "name": profile.name, "job": profile.profession, "xp": profile.xp,
+		out = {"id": profile.id, "name": profile.name, "gender": profile.gender, "job": profile.profession, "xp": profile.xp,
 			"level": profile.level(prog), "blueprints": profile.blueprints}
 	# Who I am to the host, so I get my survivor back after dropping out.
 	var session := NetSession.ensure(get_tree())
@@ -3763,8 +3791,10 @@ func _net_cfg(seed: int) -> Dictionary:
 	var jobs: Array = []
 	var levels: Array = []
 	var bots: Array = []
+	var genders: Array = []
 	for s in survivors:
 		names.append(s.display_name)
+		genders.append(CharacterProfile.FEMALE if s.female else CharacterProfile.MALE)
 		jobs.append(s.profession.id)
 		levels.append(s.level if s.level > 0 else (profile.level(prog) if profile else 1))
 		bots.append(s.is_bot)
@@ -3772,7 +3802,7 @@ func _net_cfg(seed: int) -> Dictionary:
 	return {"seed": seed, "region": journey.index, "team": survivors.size(),
 		"twist": str(_args.get("twist", "")) if _args.get("twist", "") is String else "",
 		"layout": str(_args.get("layout", "")) if _args.get("layout", "") is String else "",
-		"names": names, "jobs": jobs, "levels": levels, "bots": bots, "mix": team_mix, "bot_skill": bot_skill_id}
+		"names": names, "jobs": jobs, "levels": levels, "bots": bots, "genders": genders, "mix": team_mix, "bot_skill": bot_skill_id}
 
 
 ## Host: puts each friend in their seat (their job, level and name, driven by
@@ -3792,6 +3822,7 @@ func _net_seat_friends() -> void:
 		s.peer_id = int(id)
 		s.is_bot = false
 		s.display_name = c.name
+		s.set_gender(str(f.get("gender", "")))
 		s.level = c.level(prog)
 		s.blueprints = f.get("blueprints", [])
 		s.controller = RemoteController.new()
@@ -3858,12 +3889,15 @@ func _begin_puppet() -> void:
 	var jobs: Array = cfg.get("jobs", [])
 	var levels: Array = cfg.get("levels", [])
 	var bots: Array = cfg.get("bots", [])
+	var genders: Array = cfg.get("genders", [])
 	var levels_xp: Array = prog.get("levels", [0])
 	for k in survivors.size():
 		var s := survivors[k]
 		s.controller = null
 		s.is_bot = bool(bots[k]) if k < bots.size() else true
 		s.display_name = str(names[k]) if k < names.size() else s.display_name
+		if k < genders.size():
+			s.set_gender(str(genders[k]))
 		var job := str(jobs[k]) if k < jobs.size() else "nurse"
 		var lv := clampi(int(levels[k]) if k < levels.size() else 1, 1, levels_xp.size())
 		var c := CharacterProfile.create("", s.display_name, job)
@@ -3985,7 +4019,7 @@ func net_on_msg(kind: String, args: Array) -> void:
 		"tip":
 			show_tip(str(args[0]))
 		"seats":
-			_net_apply_seats(args[0], args[1], args[2], args[3])
+			_net_apply_seats(args[0], args[1], args[2], args[3], args[4] if args.size() > 4 else [])
 		"end":
 			_net_end(args)
 
@@ -4063,6 +4097,7 @@ func _on_friend_joined_midrun(peer: int, seat: int, back: bool) -> void:
 		var c := CharacterProfile.create("", str(f.get("name", "친구")), str(f.get("job", "nurse")))
 		c.xp = int(f.get("xp", 0))
 		s.display_name = c.name
+		s.set_gender(str(f.get("gender", "")))
 		s.level = c.level(prog)
 		s.blueprints = f.get("blueprints", [])
 		var share := s.stats.hp / maxf(s.stats.max_hp, 1.0)
@@ -4086,11 +4121,11 @@ func _net_send_seats() -> void:
 	if net == null or not net.is_host():
 		return
 	var cfg := _net_cfg(run_seed)
-	net.send_msg("seats", [cfg["names"], cfg["jobs"], cfg["levels"], cfg["bots"]])
+	net.send_msg("seats", [cfg["names"], cfg["jobs"], cfg["levels"], cfg["bots"], cfg["genders"]])
 
 
 ## Friend: who sits where now (someone joined, left or came back).
-func _net_apply_seats(names: Array, jobs: Array, levels: Array, bots: Array) -> void:
+func _net_apply_seats(names: Array, jobs: Array, levels: Array, bots: Array, genders: Array = []) -> void:
 	var defs := balance.dict("professions")
 	var prog := balance.dict("progression")
 	var levels_xp: Array = prog.get("levels", [0])
@@ -4104,6 +4139,8 @@ func _net_apply_seats(names: Array, jobs: Array, levels: Array, bots: Array) -> 
 			s.controller = null
 		s.is_bot = bool(bots[k]) if k < bots.size() else true
 		s.display_name = str(names[k])
+		if k < genders.size():
+			s.set_gender(str(genders[k]))
 		var job := str(jobs[k]) if k < jobs.size() else "nurse"
 		var lv := clampi(int(levels[k]) if k < levels.size() else 1, 1, levels_xp.size())
 		if job != s.profession.id or lv != s.level:

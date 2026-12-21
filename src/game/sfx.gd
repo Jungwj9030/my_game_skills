@@ -281,6 +281,13 @@ func _build_all() -> void:
 	_streams["down"] = _make(0.9, func(t: float, _i: int) -> float:
 		var f := lerpf(330.0, 110.0, t / 0.9)
 		return sin(TAU * f * t) * _env(t, 0.01, 0.9) * 0.5, 1.0)
+	# Female takes of the survivor voice (Survivor.voice): same shape, higher.
+	_streams["hurt_f"] = _make(0.22, func(t: float, _i: int) -> float:
+		var f := lerpf(360.0, 250.0, t / 0.22)
+		return (_saw(f * t) * 0.5 + sin(TAU * f * 2.0 * t) * 0.15 + _noise() * 0.22) * _env(t, 0.005, 0.22) * 0.6, 0.45)
+	_streams["down_f"] = _make(0.9, func(t: float, _i: int) -> float:
+		var f := lerpf(520.0, 190.0, t / 0.9)
+		return sin(TAU * f * t) * _env(t, 0.01, 0.9) * 0.5, 1.0)
 	_streams["revive"] = _make(0.6, func(t: float, _i: int) -> float:
 		var n := [523.0, 659.0, 784.0]
 		var k := mini(int(t / 0.15), 2)
