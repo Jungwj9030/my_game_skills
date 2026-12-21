@@ -1337,5 +1337,10 @@
  "한글·영어·숫자 %d글자까지 · Tab: 성별 바꾸기 · Enter: 정하기 · Esc: 뒤로": "Hangul, English or digits, up to %d · Tab: switch gender · Enter: confirm · Esc: back",
  "R: 이름·성별 바꾸기 · Delete: 지우기": "R: rename / gender · Delete: delete",
  "남자": "Male",
- "여자": "Female"
+ "여자": "Female",
+ "%s을(를) 정말 지울까?": "Really delete %s?",
+ "Lv%d · 경험치 %d · 설계도 %d개가 모두 사라지고 되돌릴 수 없다": "Lv%d · %d XP · %d blueprints will be gone for good",
+ "Y  지우기": "Y  Delete",
+ "N  그대로 두기": "N  Keep",
+ "Enter: 지난 캐릭터로 바로 · 숫자 또는 클릭으로 고르기 · 카드 위에서 Delete: 지우기 · C: 도감·기록·업적": "Enter: last character · number or click to choose · Delete over a card: delete · C: codex, records, achievements"
 }
