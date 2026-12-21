@@ -1185,7 +1185,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	if in_menu():
 		return
 	if event.is_action_pressed("toggle_goals"):
-		# M: hide or show the mission panels (지금 할 일·오늘의 목표); remembered.
+		# K (or M): hide or show the mission panels (지금 할 일·오늘의 목표); remembered.
 		settings.show_goals = not settings.show_goals
 		settings.save_file()
 		sfx.play_ui("click")
@@ -2774,7 +2774,7 @@ func show_tip(id: String) -> void:
 
 func _show_tip_text(text: String) -> void:
 	tip_text = text
-	tip_time = 9.0
+	tip_time = balance.f("tutorial.tip_seconds", 7.0)
 	sfx.play_ui("ping", -6.0)
 
 
@@ -2827,7 +2827,7 @@ func _check_meet() -> void:
 
 func _show_meet(card: Dictionary) -> void:
 	meet_card = card
-	meet_time = balance.f("tutorial.meet_seconds", 8.0)
+	meet_time = balance.f("tutorial.meet_seconds", 6.0)
 	sfx.play_ui("warning", -8.0)
 
 

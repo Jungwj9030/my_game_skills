@@ -21,6 +21,10 @@ var _card_rects: Array[Rect2] = []
 var _marker_t := 0.0
 var _marker_kill := false
 var _time := 0.0
+## Bottom of the top-right panel (바리케이드 / 밤 자리); side cards sit under it.
+var _right_y := 10.0
+## Where the workbench sign or list was drawn this frame (empty: none).
+var _bench_rect := Rect2()
 var _lag: Dictionary = {}
 ## Item → the action that uses it, shown as a key badge on the item bar.
 const _ITEM_KEYS := {"food": "eat", "med": "use_med", "antidote": "use_antidote", "decoy": "throw_decoy", "molotov": "throw_molotov"}
@@ -458,6 +462,7 @@ func _draw_hud() -> void:
 	if game == null or game.font == null:
 		return
 	var vs := _canvas.get_viewport_rect().size
+	_bench_rect = Rect2()
 	_draw_clock(vs)
 	var y := _draw_team()
 	if game.settings.show_goals:
@@ -466,7 +471,7 @@ func _draw_hud() -> void:
 	elif not game.in_menu() and not game.ended:
 		# Hidden: one quiet line saying how to bring them back.
 		var kw := _key(Vector2(14, y + 22), game.key_label("toggle_goals"), 13)
-		_text(Vector2(22 + kw, y + 22), "목표 보기", 13, Color(1, 1, 1, 0.55))
+		_text(Vector2(22 + kw, y + 22), "할 일 보기", 13, Color(1, 1, 1, 0.55))
 	_draw_bottom_bar(vs)
 	_draw_workbench(vs)
 	_draw_crate_arrow(vs)
@@ -746,6 +751,7 @@ func _draw_barricades(vs: Vector2) -> void:
 	var furn := _furniture_line(sh)
 	var extra := 18 if furn != "" else 0
 	var r := Rect2(vs.x - 236, 10, 226, 58 + 22 * bars.size() + extra)
+	_right_y = r.end.y
 	_panel(r)
 	_text(r.position + Vector2(12, 24), "바리케이드 · " + sh.name, 15, Color("f2d14b"))
 	var plan := "밤 계획(%s): " % game.key_label("team_plan") + ("다 같이 내 건물로" if game.team_together else "동료는 " + game.world.safehouse.name)
@@ -773,6 +779,7 @@ func _draw_posts(vs: Vector2) -> void:
 	var furn := _furniture_line(sh)
 	var extra := 18 if furn != "" else 0
 	var r := Rect2(vs.x - 296, 10, 286, 62 + 22 * board.posts.size() + extra)
+	_right_y = r.end.y
 	var night := game.is_night()
 	_panel(r, Color("ff5a4a") if night and not board.empty_door_sides().is_empty() else Color(0, 0, 0, 0))
 	_text(r.position + Vector2(12, 24), "밤 자리 · " + sh.name, 15, Color("f2d14b"))
@@ -903,7 +910,7 @@ func _draw_guide(vs: Vector2) -> void:
 		var tw := game.font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x
 		var w := maxf(kw + tw + 36, 340)
 		var r := Rect2(vs.x * 0.5 - w * 0.5, y - 50, w, 58)
-		_panel(r, Color("5fd0ff"), 0.8)
+		_panel(r, Color("5fd0ff"), 0.7)
 		_text(r.position + Vector2(16, 19), head, 12, Color("8fe0ff"))
 		_text(r.position + Vector2(r.size.x - 104, 19), "%s 안내 끄기" % game.key_label("guide_skip"), 11, Color(1, 1, 1, 0.45))
 		var x := r.position.x + 16
@@ -914,21 +921,22 @@ func _draw_guide(vs: Vector2) -> void:
 	if game.tip_time > 0.0 and game.tip_text != "":
 		var tip := game.relabel(game.tip_text)
 		var a := clampf(game.tip_time, 0.0, 1.0)
-		var w := 500.0
-		var lines := ceili(game.font.get_string_size(tip, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x / (w - 56)) + 0.0
-		var h := 34.0 + lines * 21.0
-		var r := Rect2(vs.x * 0.5 - w * 0.5, y - h, w, h)
+		# Bottom left, above the noise bar: off the middle of the screen.
+		var w := 360.0
+		var lines := ceili(game.font.get_string_size(tip, HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x / (w - 52)) + 0.0
+		var h := 26.0 + lines * 19.0
+		var r := Rect2(10, vs.y - 176 - h, w, h)
 		var sb := StyleBoxFlat.new()
-		sb.bg_color = Color(0.1, 0.09, 0.05, 0.82 * a)
+		sb.bg_color = Color(0.1, 0.09, 0.05, 0.75 * a)
 		sb.set_corner_radius_all(8)
 		sb.border_color = Color(0.95, 0.82, 0.3, 0.5 * a)
 		sb.set_border_width_all(1)
 		_canvas.draw_style_box(sb, r)
-		_icon_tip(r.position + Vector2(22, 24), a)
-		_canvas.draw_multiline_string_outline(game.font, r.position + Vector2(42, 28), tip,
-			HORIZONTAL_ALIGNMENT_LEFT, w - 56, 15, -1, 4, Color(0, 0, 0, 0.7 * a))
-		_canvas.draw_multiline_string(game.font, r.position + Vector2(42, 28), tip,
-			HORIZONTAL_ALIGNMENT_LEFT, w - 56, 15, -1, Color(1, 0.95, 0.8, a))
+		_icon_tip(r.position + Vector2(20, 20), a)
+		_canvas.draw_multiline_string_outline(game.font, r.position + Vector2(38, 24), tip,
+			HORIZONTAL_ALIGNMENT_LEFT, w - 52, 14, -1, 4, Color(0, 0, 0, 0.7 * a))
+		_canvas.draw_multiline_string(game.font, r.position + Vector2(38, 24), tip,
+			HORIZONTAL_ALIGNMENT_LEFT, w - 52, 14, -1, Color(1, 0.95, 0.8, a))
 
 
 func _icon_tip(c: Vector2, a: float) -> void:
@@ -1146,6 +1154,7 @@ func _draw_workbench(vs: Vector2) -> void:
 	if g and not g.is_done() and not game.bench_opened and str(g.current().get("id", "")) != "craft":
 		# First run: a one-line sign instead of 21 recipes over the screen.
 		var cr := Rect2(vs.x - 300 - 14, 150, 300, 36)
+		_bench_rect = cr
 		_panel(cr, Color("f2d14b"))
 		var kw := _key(Vector2(cr.position.x + 12, cr.position.y + 24), game.key_label("craft_next"), 13)
 		_text(Vector2(cr.position.x + 22 + kw, cr.position.y + 24), "작업대: 제작 목록 펼치기", 15, Color("f2d14b"))
@@ -1157,7 +1166,8 @@ func _draw_workbench(vs: Vector2) -> void:
 	var sel_i := maxi(book.order.find(p.craft_choice), 0)
 	var first := clampi(sel_i - rows / 2, 0, maxi(book.order.size() - rows, 0))
 	var shown := book.order.slice(first, first + rows)
-	_panel(Rect2(x, y, w, 114 + 24 * rows + 18 * 4), Color("f2d14b"))
+	_bench_rect = Rect2(x, y, w, 114 + 24 * rows + 18 * 4)
+	_panel(_bench_rect, Color("f2d14b"))
 	_text(Vector2(x + 12, y + 26), "작업대 · %s 다음 · %s 이전 · %s 길게 만들기" % [game.key_label("craft_next"), game.key_label("craft_prev"), game.key_label("interact")], 15, Color("f2d14b"))
 	_text(Vector2(x + 12, y + 26), "%d/%d" % [sel_i + 1, book.order.size()], 13, Color(1, 1, 1, 0.5), w - 24, HORIZONTAL_ALIGNMENT_RIGHT)
 	var cy := y + 50
@@ -1232,6 +1242,7 @@ func _draw_now(at: Vector2, vs: Vector2) -> float:
 	_panel(Rect2(at, Vector2(w, h)), accent, 0.78)
 	var blink := 0.75 + 0.25 * sin(_time * 6.0) if urgent else 1.0
 	_text(at + Vector2(12, 18), "▶ 지금 할 일", 12, Color(accent.r, accent.g, accent.b, blink))
+	_text(at + Vector2(w - 92, 18), "%s 숨기기" % game.key_label("toggle_goals"), 11, Color(1, 1, 1, 0.4), 82, HORIZONTAL_ALIGNMENT_RIGHT)
 	_canvas.draw_multiline_string_outline(game.font, at + Vector2(12, 39), text, HORIZONTAL_ALIGNMENT_LEFT, w - 24, 16, -1, 4, Color(0, 0, 0, 0.6))
 	_canvas.draw_multiline_string(game.font, at + Vector2(12, 39), text, HORIZONTAL_ALIGNMENT_LEFT, w - 24, 16, -1, Color.WHITE)
 	return at.y + h
@@ -1275,27 +1286,46 @@ func now_facts() -> Dictionary:
 		"goal": goal, "_shelter": sh}
 
 
-## "처음 보는 적" card: name, what it does, how to deal with it.
+## "처음 보는 적" card: name, what it does, how to deal with it. Right
+## edge under the barricade panel, so the middle of the screen (the player
+## and what is coming at them) stays clear.
 func _draw_meet(vs: Vector2) -> void:
 	if game.meet_time <= 0.0 or game.meet_card.is_empty() or game.in_menu() or game.ended:
 		return
 	var c := game.meet_card
 	var a := clampf(game.meet_time, 0.0, 1.0)
-	var slide := clampf((game.balance.f("tutorial.meet_seconds", 8.0) - game.meet_time) / 0.25, 0.0, 1.0)
-	var w := 440.0
-	var r := Rect2(vs.x * 0.5 - w * 0.5, lerpf(120.0, 150.0, ease(slide, 0.4)), w, 92)
+	var slide := clampf((game.balance.f("tutorial.meet_seconds", 6.0) - game.meet_time) / 0.25, 0.0, 1.0)
+	var w := 300.0
+	var tw := w - 62
+	var desc := game.relabel(str(c.get("desc", "")))
+	var tip := game.relabel("대처: ") + game.relabel(str(c.get("tip", "")))
+	var dl := maxi(ceili(game.font.get_string_size(desc, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x / tw), 1)
+	var tl := maxi(ceili(game.font.get_string_size(tip, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x / tw), 1)
+	var h := 36.0 + 17.0 * (dl + tl)
+	var x := lerpf(vs.x + 10, vs.x - w - 10, ease(slide, 0.4))
+	var top := _right_y + 8
+	if _bench_rect.has_area():
+		if _bench_rect.size.y < 80:
+			top = maxf(top, _bench_rect.end.y + 8)  # Under the one-line workbench sign.
+		else:
+			x -= _bench_rect.size.x + 4  # Beside the open recipe list.
+	var r := Rect2(x, top, w, h)
 	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.16, 0.05, 0.05, 0.9 * a)
-	sb.set_corner_radius_all(10)
-	sb.border_color = Color(1, 0.42, 0.35, 0.8 * a)
-	sb.set_border_width_all(2)
+	sb.bg_color = Color(0.16, 0.05, 0.05, 0.8 * a)
+	sb.set_corner_radius_all(8)
+	sb.border_color = Color(1, 0.42, 0.35, 0.7 * a)
+	sb.set_border_width_all(1)
 	_canvas.draw_style_box(sb, r)
-	_canvas.draw_circle(r.position + Vector2(36, 46), 22, Color(1, 1, 1, 0.08 * a))
-	_icon("zombie", r.position + Vector2(36, 46), 24)
-	_text(r.position + Vector2(70, 22), "처음 보는 적", 12, Color(1, 0.55, 0.5, a))
-	_text(r.position + Vector2(160, 22), str(c.get("title", "")), 18, Color(1, 0.9, 0.85, a))
-	_text(r.position + Vector2(70, 47), str(c.get("desc", "")), 14, Color(1, 1, 1, 0.85 * a), w - 84)
-	_text(r.position + Vector2(70, 73), "대처: " + str(c.get("tip", "")), 14, Color(0.7, 1, 0.65, a), w - 84)
+	_icon("zombie", r.position + Vector2(25, 30), 18)
+	_text(r.position + Vector2(48, 19), "처음 보는 적", 11, Color(1, 0.55, 0.5, a))
+	_text(r.position + Vector2(130, 19), str(c.get("title", "")), 15, Color(1, 0.9, 0.85, a), w - 140)
+	var y := r.position.y + 36
+	for pair in [[desc, Color(1, 1, 1, 0.85 * a), dl], [tip, Color(0.7, 1, 0.65, a), tl]]:
+		_canvas.draw_multiline_string_outline(game.font, Vector2(r.position.x + 48, y), pair[0],
+			HORIZONTAL_ALIGNMENT_LEFT, tw, 13, -1, 4, Color(0, 0, 0, 0.7 * a))
+		_canvas.draw_multiline_string(game.font, Vector2(r.position.x + 48, y), pair[0],
+			HORIZONTAL_ALIGNMENT_LEFT, tw, 13, -1, pair[1])
+		y += 17.0 * int(pair[2])
 
 
 func _draw_goals(at: Vector2) -> void:
@@ -1310,7 +1340,7 @@ func _draw_goals(at: Vector2) -> void:
 		var count := int(g.get("count", 1))
 		var prog := "" if done or count <= 1 or g["kind"] == "board" else " %d/%d" % [int(g["progress"]), count]
 		_text(Vector2(at.x + 10, gy), ("✔ " if done else "□ ") + str(g.get("text", "")) + prog, 14,
-			Color(0.6, 1.0, 0.6, 0.9) if done else Color(1, 1, 1, 0.9))
+			Color(0.6, 1.0, 0.6, 0.9) if done else Color(1, 1, 1, 0.9), 280)
 		gy += 22
 
 

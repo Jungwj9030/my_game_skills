@@ -34,7 +34,7 @@ const KEYS := {
 	"trade_yes": [KEY_Y],
 	"trade_no": [KEY_N],
 	"ask_team": [KEY_J],
-	"toggle_goals": [KEY_M],
+	"toggle_goals": [KEY_K, KEY_M],  # K first; M kept for old habits.
 	"help": [KEY_H],
 	# Night preparation.
 	"team_plan": [KEY_G],
