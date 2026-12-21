@@ -72,8 +72,9 @@ func _rebuild() -> void:
 	var planks := state.planks()
 	if planks == 0:
 		return
-	var ratio := state.hp / state.max_hp()
-	var wood := Color("b07a40").lerp(Color("4a3018"), 1.0 - ratio)
+	var ratio := minf(state.hp / state.max_hp(), 1.0)
+	# 목수 보강: planks past the cap are fresh, pale wood.
+	var wood := Color("d8a868") if state.reinforced() else Color("b07a40").lerp(Color("4a3018"), 1.0 - ratio)
 	var horizontal := absf(normal.y) > 0.5
 	var length := (rect.size.x if horizontal else rect.size.y) + 0.5
 	for k in planks:

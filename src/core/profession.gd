@@ -83,3 +83,12 @@ static func assign_mix(first: String, count: int, mix: String, rng: RandomNumber
 				out.append(IDS[rng.randi_range(0, IDS.size() - 1)] if rng else IDS[out.size() % IDS.size()])
 			return out
 	return assign(first, count)
+
+
+## Short lines for what only this profession can do ("only" list; see
+## [RoleDuty]). Empty when the profession lists none.
+func only_lines() -> Array[String]:
+	var out: Array[String] = []
+	for line in data.get("only", []):
+		out.append(str(line))
+	return out

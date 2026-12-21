@@ -717,6 +717,7 @@
     "aim_error_degrees": 18.0,
     "eat_below_hunger": 35.0,
     "heal_below_hp": 40.0,
+    "nurse_rounds_radius": 12.0,
     "ping_follow_seconds": 12.0,
     "day_ammo_reserve": 10,
     "craft_after_day_progress": 0.6,
@@ -1114,37 +1115,49 @@
   "professions": {
     "nurse": {
       "name": "간호사",
-      "summary": "약 효과 1.6배, 약을 쓰면 가까운 동료도 치료, 일반 약으로도 감염 치료, 부활 2배 빠름, 붕대 1개 더",
+      "summary": "약 효과 1.6배, 일반 약으로도 감염 치료, 부활 2배 빠름, 붕대 1개 더",
+      "only": ["다친 동료를 E로 바로 치료", "약이 없어도 응급처치", "다친 동료가 멀리서도 보임"],
       "med_heal": 1.6,
       "revive_speed": 2.0,
       "heal_aura_radius": 4.0,
       "heal_aura_ratio": 0.5,
-      "med_cures_infection": 1
+      "med_cures_infection": 1,
+      "treat_anyone": 1,
+      "treat_below": 0.85,
+      "first_aid_heal": 20,
+      "first_aid_cooldown": 25,
+      "sight_hurt": 40
     },
     "courier": {
       "name": "배달기사",
-      "summary": "이동 1.2배, 뒤지기 1.6배 빠름, 뒤질 때 25% 확률로 물건 하나 더, 기력 회복 1.3배·구르기 기력 덜 씀, 가방 1.4배",
+      "summary": "이동 1.2배, 뒤지기 1.6배 빠름, 25% 확률로 하나 더, 가방 1.4배",
+      "only": ["물자 남은 곳이 벽 너머로 보임", "팀에 모자란 물건을 알려 줌"],
       "move_speed": 1.2,
       "search_speed": 1.6,
       "extra_loot_chance": 0.25,
       "stamina_regen": 1.3,
       "roll_cost": 0.8,
-      "bag_capacity": 1.4
+      "bag_capacity": 1.4,
+      "sight_loot": 32
     },
     "carpenter": {
       "name": "목수",
       "summary": "판자 대기 1.8배 빠르고 1.3배 튼튼, 제작 2배 빠름",
+      "only": ["판자를 한도보다 2장 더 (보강)", "문·창 판자 수가 화면에 보임"],
       "repair_speed": 1.8,
       "plank_strength": 1.3,
-      "craft_speed": 2.0
+      "craft_speed": 2.0,
+      "reinforce_planks": 2
     },
     "reservist": {
       "name": "예비군",
       "summary": "총 피해 1.3배, 연사 빠름, 시작 탄약 +5, 봇일 때 조준 정확",
+      "only": ["벽 너머·어둠 속 좀비가 보임", "위험한 동료를 알려 줌"],
       "gun_damage": 1.3,
       "gun_cooldown": 0.8,
       "start_ammo": 5,
-      "aim_error": 0.4
+      "aim_error": 0.4,
+      "sight_zombies": 14
     }
   },
   "recipes": {
@@ -2503,6 +2516,33 @@
     "meet_seconds": 6.0,
     "tip_seconds": 7.0,
     "meet_after_seconds": 6.0
+  },
+  "roles": {
+    "_doc": "직업 역할 화면 표시 (Hud._draw_role_sight / role_facts). 직업만 하는 일의 수치는 professions 블록",
+    "threat_radius": 6.0,
+    "threat_min": 2,
+    "ammo_low": 6,
+    "loot_marks": 4,
+    "plank_sight": 26.0
+  },
+  "role_duty": {
+    "_doc": "'내 역할' 줄 (RoleDuty.pick). {name} {hp} {count} {place} {item} {n}",
+    "nurse_treat": "{name} HP {hp}% · 가서 E 길게로 치료",
+    "nurse_treat_infected": "{name} 감염! · 가서 E 길게로 치료 (간호사 약은 감염도 고친다)",
+    "nurse_first_aid": "{name} HP {hp}% · 약이 없어도 E 길게로 응급처치",
+    "nurse_no_med_hurt": "{name} HP {hp}% · 응급처치 준비 중, 약을 찾자",
+    "nurse_find_med": "약이 없다 · 약국·병원에서 약 찾기",
+    "nurse_ready": "다친 동료 없음 · 약 {n}개 챙김, 동료 곁에 있기",
+    "courier_short": "팀에 {item}이(가) 없다 · {place} 뒤지기",
+    "courier_loot": "{place}에 물자 {count}곳 · 먼저 가서 뒤지기",
+    "courier_far": "가까운 물자는 다 털었다 · 멀리 정찰 가기",
+    "carpenter_board": "{place} 판자 {n}장 · E 길게로 막기",
+    "carpenter_no_planks": "판자가 없다 · 가구·폐가에서 판자 찾기",
+    "carpenter_reinforce": "{place} 보강 가능 · 판자를 한도 넘게 대기",
+    "carpenter_craft": "문·창 튼튼함 · 작업대에서 덫·무기 만들기",
+    "reservist_cover": "{name} 근처 좀비 {count}마리 · 가서 엄호",
+    "reservist_ammo": "탄약 {n}발 · 탄약 찾기 (경찰서·좀비 몸)",
+    "reservist_lead": "앞장서서 길 열기 · 빨간 점은 벽 너머 좀비"
   },
   "now_task": {
     "_note": "화면 왼쪽 '지금 할 일' 한 줄. 급한 것(동료 쓰러짐·감염·배고픔) → 해질녘·밤 할 일 → 오늘의 목표 순. {name} 쓰러진 동료, {shelter} 밤을 보낼 건물, {opening} 판자 없는 곳, {weakest} 가장 약한 곳, {goal} 첫 목표.",

@@ -18,9 +18,10 @@ func _init(p_hp_per_plank: float = 60.0, p_max_planks: int = 4) -> void:
 	max_planks = p_max_planks
 
 
-## Highest HP this barricade can hold.
-func max_hp() -> float:
-	return hp_per_plank * max_planks
+## Highest HP this barricade can hold, with [param extra] planks over the
+## cap (a 목수's 보강, see [RoleDuty]).
+func max_hp(extra: int = 0) -> float:
+	return hp_per_plank * (max_planks + maxi(extra, 0))
 
 
 ## True while at least some HP remains and zombies are blocked.
@@ -33,18 +34,24 @@ func planks() -> int:
 	return int(ceil(hp / hp_per_plank - 0.0001)) if hp > 0.0 else 0
 
 
-## True when another plank would raise HP.
-func can_repair() -> bool:
-	return hp < max_hp()
+## True when another plank would raise HP (past the cap by [param extra]
+## planks for a 목수).
+func can_repair(extra: int = 0) -> bool:
+	return hp < max_hp(extra)
+
+
+## True when the planks already go past the normal cap (보강).
+func reinforced() -> bool:
+	return hp > max_hp() + 0.001
 
 
 ## Nails one plank: restores up to [member hp_per_plank] × [param strength]
-## HP (a carpenter nails stronger planks). Returns false if already full (the
-## plank is not consumed).
-func add_plank(strength: float = 1.0) -> bool:
-	if not can_repair():
+## HP (a carpenter nails stronger planks), up to [param extra] planks past
+## the cap (보강). Returns false if already full (the plank is not consumed).
+func add_plank(strength: float = 1.0, extra: int = 0) -> bool:
+	if not can_repair(extra):
 		return false
-	hp = minf(hp + hp_per_plank * maxf(strength, 0.0), max_hp())
+	hp = minf(hp + hp_per_plank * maxf(strength, 0.0), max_hp(extra))
 	changed.emit()
 	return true
 
