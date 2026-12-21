@@ -4,6 +4,16 @@
     "_note": "화면 느낌. pose_blend_rate: 자세가 바뀔 때 몸이 따라오는 빠르기(초당, 클수록 딱딱, 0이면 즉시)",
     "pose_blend_rate": 18.0
   },
+  "lighting": {
+    "_note": "저녁·밤 밝기. lights_from = 해질녘이 이만큼(0~1) 지나면 가로등·손전등이 켜짐, lights_full = 이때 다 밝아짐. flashlight: energy 밝기, range 닿는 거리(m), angle 반쪽 각도(도), glow_* = 손전등 든 사람 발밑 은은한 빛. street_lamp / ceiling_light: 가로등 / 지하철 천장등 밝기·반경(m). night_ambient/dusk_ambient = 빛이 안 닿는 곳의 밝기(밤/해질녘에 더하는 값). 화면만 바뀐다: 손전등에 들키는 범위는 stealth.beam_range.",
+    "lights_from": 0.2,
+    "lights_full": 0.5,
+    "flashlight": {"energy": 4.5, "range": 26.0, "angle": 32.0, "glow_energy": 0.5, "glow_range": 5.0},
+    "street_lamp": {"energy": 7.0, "range": 12.0},
+    "ceiling_light": {"energy": 4.5, "range": 12.0},
+    "night_ambient": 0.26,
+    "dusk_ambient": 0.1
+  },
   "cycle": {
     "_note_calm": "night_calm_seconds = 해가 진 직후 무리가 오기 전 고요(초). 작업대·마지막 판자 시간. 무리는 그 뒤부터 night_spawn_fraction 동안 온다.",
     "night_calm_seconds": 20.0,

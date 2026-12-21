@@ -36,3 +36,4 @@ common/physics_ticks_per_second=60
 [rendering]
 
 renderer/rendering_method="forward_plus"
+limits/opengl/max_lights_per_object=24

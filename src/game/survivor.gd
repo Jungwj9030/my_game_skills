@@ -109,6 +109,11 @@ var _gun_mesh: MeshInstance3D
 var _sick_on := false
 var _sick_parts := 0
 var _light: SpotLight3D
+## Soft light around whoever holds a lit flashlight, so the ground at their
+## feet and what stands right beside them can be seen.
+var _glow: OmniLight3D
+var _light_energy := 4.5
+var _glow_energy := 0.5
 ## Faint cone of light in the air ahead of the flashlight (also shows on the
 ## Compatibility renderer, which has no volumetric fog).
 var _beam: MeshInstance3D
@@ -313,8 +318,11 @@ func _build_model() -> void:
 	_light.position = Vector3(0.15, 0.4, 0.2)
 	_light.rotation.y = PI
 	_light.rotation.x = deg_to_rad(-9.0)
-	_light.spot_range = 20.0
-	_light.spot_angle = 25.0
+	var torch: Dictionary = game.balance.dict("lighting.flashlight")
+	_light_energy = float(torch.get("energy", _light_energy))
+	_glow_energy = float(torch.get("glow_energy", _glow_energy))
+	_light.spot_range = float(torch.get("range", 26.0))
+	_light.spot_angle = float(torch.get("angle", 32.0))
 	_light.spot_angle_attenuation = 0.6
 	_light.spot_attenuation = 0.45
 	_light.light_color = Color("fff0c0")
@@ -322,6 +330,13 @@ func _build_model() -> void:
 	_light.light_volumetric_fog_energy = 0.8
 	_light.shadow_enabled = true
 	_body.spine.add_child(_light)
+	_glow = OmniLight3D.new()
+	_glow.position = Vector3(0, 2.4, 0)
+	_glow.omni_range = float(torch.get("glow_range", 5.0))
+	_glow.light_color = _light.light_color
+	_glow.light_energy = 0.0
+	_glow.light_volumetric_fog_energy = 0.0
+	add_child(_glow)
 	_beam = _make_beam()
 	_light.add_child(_beam)
 	_name_label = _make_label(display_name + (" [BOT]" if is_bot else ""), vest_color.lightened(0.45), 2.2)
@@ -541,9 +556,11 @@ func _craft_seconds() -> float:
 	return profession.task_seconds(base, "craft_speed")
 
 
-## Night lighting: the flashlight is on at night.
-func set_flashlight(on: bool) -> void:
-	_light.light_energy = 1.9 if on else 0.0
+## Night lighting: the flashlight shines while [param on], at [param level]
+## (0 … 1) of its full brightness.
+func set_flashlight(on: bool, level: float = 1.0) -> void:
+	_light.light_energy = _light_energy * level if on else 0.0
+	_glow.light_energy = _glow_energy * level if on else 0.0
 	_beam.visible = on
 
 
