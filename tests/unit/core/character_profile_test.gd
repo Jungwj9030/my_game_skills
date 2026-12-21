@@ -82,3 +82,27 @@ func test_roster_keeps_tutorial_progress() -> void:
 	assert_bool(back.tutorial_done).is_true()
 	assert_array(back.tips_seen).contains_exactly(["first_night"])
 	assert_bool(CharacterRoster.from_dict({}).tutorial_done).is_false()
+
+
+func test_gender_saves_and_old_saves_load_as_male() -> void:
+	var r := CharacterRoster.new()
+	var c := r.add("이수진", "nurse", CharacterProfile.FEMALE)
+	assert_bool(c.is_female()).is_true()
+	var back := CharacterRoster.from_dict(JSON.parse_string(JSON.stringify(r.to_dict())))
+	assert_str(back.characters[0].gender).is_equal(CharacterProfile.FEMALE)
+	var old := CharacterProfile.from_dict({"id": "c1", "name": "김하나", "profession": "nurse"})
+	assert_str(old.gender).is_equal(CharacterProfile.MALE)
+	assert_bool(old.is_female()).is_false()
+
+
+func test_gender_cleaning_and_toggle() -> void:
+	assert_str(CharacterProfile.clean_gender("female")).is_equal(CharacterProfile.FEMALE)
+	assert_str(CharacterProfile.clean_gender("???")).is_equal(CharacterProfile.MALE)
+	assert_str(CharacterProfile.clean_gender(null)).is_equal(CharacterProfile.MALE)
+	assert_str(CharacterProfile.other_gender(CharacterProfile.MALE)).is_equal(CharacterProfile.FEMALE)
+	assert_str(CharacterProfile.other_gender(CharacterProfile.FEMALE)).is_equal(CharacterProfile.MALE)
+	# Gender is looks only: the same job's numbers either way.
+	var m := CharacterProfile.create("a", "가", "nurse", CharacterProfile.MALE)
+	var f := CharacterProfile.create("b", "나", "nurse", CharacterProfile.FEMALE)
+	var defs := {"nurse": {"med_heal": 1.6}}
+	assert_dict(f.profession_data(defs, PROG)).is_equal(m.profession_data(defs, PROG))

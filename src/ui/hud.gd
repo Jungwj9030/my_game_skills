@@ -44,6 +44,12 @@ var codex_char := 0
 var _name_edit: LineEdit
 var _name_ok: Button
 var _name_dice: Button
+## 남자 / 여자 toggles on the name screen.
+var _gender_m: Button
+var _gender_f: Button
+## Last name the screen suggested: switching gender swaps it for one that
+## suits, but never replaces a name the player typed.
+var _suggested := ""
 var _inv: InventoryView
 
 
@@ -69,7 +75,10 @@ func _build_name_box() -> void:
 	_name_edit.gui_input.connect(func(e: InputEvent) -> void:
 		if e is InputEventKey and e.pressed and not e.echo and (e as InputEventKey).keycode == KEY_ESCAPE:
 			_name_edit.accept_event()
-			game.cancel_name())
+			game.cancel_name()
+		elif e is InputEventKey and e.pressed and not e.echo and (e as InputEventKey).keycode == KEY_TAB:
+			_name_edit.accept_event()
+			_pick_gender(CharacterProfile.other_gender(game.naming_gender)))
 	add_child(_name_edit)
 	_name_ok = Button.new()
 	_name_ok.text = "이 이름으로"
@@ -81,9 +90,46 @@ func _build_name_box() -> void:
 	_name_dice.visible = false
 	_name_dice.pressed.connect(func() -> void:
 		_name_edit.text = game.suggested_name() if game.renaming < 0 else game._new_name()
+		_suggested = _name_edit.text
 		_name_edit.caret_column = _name_edit.text.length()
 		_name_edit.grab_focus())
 	add_child(_name_dice)
+	_gender_m = Button.new()
+	_gender_m.text = "남자"
+	_gender_m.visible = false
+	_gender_m.focus_mode = Control.FOCUS_NONE
+	_gender_m.pressed.connect(func() -> void: _pick_gender(CharacterProfile.MALE))
+	add_child(_gender_m)
+	_gender_f = Button.new()
+	_gender_f.text = "여자"
+	_gender_f.visible = false
+	_gender_f.focus_mode = Control.FOCUS_NONE
+	_gender_f.pressed.connect(func() -> void: _pick_gender(CharacterProfile.FEMALE))
+	add_child(_gender_f)
+
+
+## Name screen: the character becomes [param g]. An untouched suggested
+## name is swapped for one that suits the new gender.
+func _pick_gender(g: String) -> void:
+	if game == null or not game.set_naming_gender(g):
+		return
+	if game.renaming < 0 and _name_edit.text == _suggested:
+		_name_edit.text = game._new_name()
+		_suggested = _name_edit.text
+		_name_edit.select_all()
+	_style_gender()
+	_name_edit.grab_focus()
+
+
+## Highlights the chosen gender button.
+func _style_gender() -> void:
+	var f := game.naming_gender == CharacterProfile.FEMALE
+	_style_box(_gender_m, Color(0.2, 0.3, 0.42, 0.98) if not f else Color(0.12, 0.13, 0.16, 0.9),
+		Color("8ec5ff") if not f else Color(1, 1, 1, 0.2))
+	_style_box(_gender_f, Color(0.42, 0.22, 0.3, 0.98) if f else Color(0.12, 0.13, 0.16, 0.9),
+		Color("ff9ec4") if f else Color(1, 1, 1, 0.2))
+	_gender_m.add_theme_color_override("font_color", Color.WHITE if not f else Color(1, 1, 1, 0.55))
+	_gender_f.add_theme_color_override("font_color", Color.WHITE if f else Color(1, 1, 1, 0.55))
 
 
 ## Rounded panel look for a LineEdit or Button (normal, hover, focus, pressed).
@@ -111,8 +157,11 @@ func _sync_name_box(vs: Vector2) -> void:
 	if on and not _name_edit.visible:
 		var hi := int(game.balance.dict("character_name").get("max_length", 8))
 		_name_edit.max_length = hi
-		for c in [_name_edit, _name_ok, _name_dice]:
+		for c in [_name_edit, _name_ok, _name_dice, _gender_m, _gender_f]:
 			c.add_theme_font_override("font", game.font)
+		_gender_m.add_theme_font_size_override("font_size", 20)
+		_gender_f.add_theme_font_size_override("font_size", 20)
+		_style_gender()
 		_name_edit.add_theme_font_size_override("font_size", 30)
 		_name_ok.add_theme_font_size_override("font_size", 20)
 		_name_dice.add_theme_font_size_override("font_size", 16)
@@ -120,12 +169,19 @@ func _sync_name_box(vs: Vector2) -> void:
 		_style_box(_name_ok, Color(0.24, 0.36, 0.22, 0.98), Color("9fe08a"))
 		_style_box(_name_dice, Color(0.16, 0.17, 0.21, 0.98), Color(1, 1, 1, 0.25))
 		_name_edit.text = game.suggested_name()
+		_suggested = _name_edit.text
 		_name_edit.select_all()
 		_name_edit.grab_focus()
 	_name_edit.visible = on
 	_name_ok.visible = on
 	_name_dice.visible = on
+	_gender_m.visible = on
+	_gender_f.visible = on
 	if on:
+		_gender_m.size = Vector2(130, 44)
+		_gender_m.position = Vector2(vs.x * 0.5 - 135, vs.y * 0.16 + 118)
+		_gender_f.size = Vector2(130, 44)
+		_gender_f.position = Vector2(vs.x * 0.5 + 5, vs.y * 0.16 + 118)
 		_name_edit.size = Vector2(360, 56)
 		_name_edit.position = Vector2(vs.x * 0.5 - 180, vs.y * 0.42)
 		_name_ok.size = Vector2(170, 44)
@@ -1964,7 +2020,7 @@ func _draw_character_select(vs: Vector2) -> void:
 		_icon(c.profession, r.position + Vector2(w - 36, 36), 24)
 		_text(r.position + Vector2(24 + kw, 44), c.name, 22, Color("f2d14b"), w - 90)
 		var lv := c.level(prog)
-		_text(r.position + Vector2(16, 80), "%s · Lv%d" % [p.display_name(), lv], 17, Color.WHITE)
+		_text(r.position + Vector2(16, 80), "%s · %s · Lv%d" % [p.display_name(), "여자" if c.is_female() else "남자", lv], 17, Color.WHITE, w - 24)
 		_bar(Rect2(r.position + Vector2(16, 90), Vector2(w - 32, 6)), c.level_progress(prog), Color("9fe08a"))
 		_text(r.position + Vector2(16, 118), "경험치 %d" % c.xp, 13, Color(1, 1, 1, 0.7))
 		var far := str(game.journey.regions[clampi(c.best_region - 1, 0, game.journey.regions.size() - 1)].get("name", "")) if c.best_region > 0 else "-"
@@ -1976,7 +2032,7 @@ func _draw_character_select(vs: Vector2) -> void:
 			_text(r.position + Vector2(16, 186), "보너스: " + str(perks[-1].get("text", "")) + (" 외 %d" % (perks.size() - 1) if perks.size() > 1 else ""),
 				12, Color("9fe08a"), w - 24)
 		if hover:
-			_text(r.position + Vector2(16, h - 12), "R: 이름 바꾸기 · Delete: 지우기", 12, Color(1, 0.6, 0.5, 0.85), w - 24)
+			_text(r.position + Vector2(16, h - 12), "R: 이름·성별 바꾸기 · Delete: 지우기", 12, Color(1, 0.6, 0.5, 0.85), w - 24)
 	var tip := "Enter: 지난 캐릭터로 바로 · 숫자 또는 클릭으로 고르기 · C: 도감·기록·업적"
 	if roster.characters.is_empty():
 		tip = "처음이라면 '새 캐릭터'로 직업을 골라 시작하자"
@@ -1990,15 +2046,15 @@ func _draw_character_select(vs: Vector2) -> void:
 func _draw_name_screen(vs: Vector2) -> void:
 	_canvas.draw_rect(Rect2(Vector2.ZERO, vs), Color(0, 0, 0, 0.84))
 	var renaming := game.renaming >= 0
-	var title := "이 캐릭터의 새 이름" if renaming else "이 생존자의 이름은?"
-	_text(Vector2(0, vs.y * 0.22), title, 34, Color.WHITE, vs.x, HORIZONTAL_ALIGNMENT_CENTER)
+	var title := "이 캐릭터의 새 이름·성별" if renaming else "이 생존자의 이름과 성별은?"
+	_text(Vector2(0, vs.y * 0.16), title, 34, Color.WHITE, vs.x, HORIZONTAL_ALIGNMENT_CENTER)
 	var job := game.naming_job
 	if renaming and game.renaming < game.roster.characters.size():
 		job = game.roster.characters[game.renaming].profession
 	var p := Profession.from_defs(game.balance.dict("professions"), job)
-	_canvas.draw_circle(Vector2(vs.x * 0.5, vs.y * 0.22 + 52), 22, Color(1, 1, 1, 0.08))
-	_icon(job, Vector2(vs.x * 0.5, vs.y * 0.22 + 52), 24)
-	_text(Vector2(0, vs.y * 0.22 + 100), p.display_name() + " · 같이 플레이하는 친구들에게도 이 이름으로 보인다", 16,
+	_canvas.draw_circle(Vector2(vs.x * 0.5, vs.y * 0.16 + 46), 22, Color(1, 1, 1, 0.08))
+	_icon(job, Vector2(vs.x * 0.5, vs.y * 0.16 + 46), 24)
+	_text(Vector2(0, vs.y * 0.16 + 96), p.display_name() + " · 같이 플레이하는 친구들에게도 이 이름으로 보인다", 16,
 		Color(1, 1, 1, 0.75), vs.x, HORIZONTAL_ALIGNMENT_CENTER)
 	var hi := int(game.balance.dict("character_name").get("max_length", 8))
 	var n := _name_edit.text.length() if _name_edit else 0
@@ -2006,7 +2062,7 @@ func _draw_name_screen(vs: Vector2) -> void:
 		Color(1, 1, 1, 0.5) if n < hi else Color("f2d14b"))
 	if game.name_problem != "":
 		_text(Vector2(0, vs.y * 0.42 + 150), game.name_problem, 18, Color("ff8a7a"), vs.x, HORIZONTAL_ALIGNMENT_CENTER)
-	_text(Vector2(0, vs.y * 0.42 + 186), "한글·영어·숫자 %d글자까지 · Enter: 정하기 · Esc: 뒤로" % hi, 15,
+	_text(Vector2(0, vs.y * 0.42 + 186), "한글·영어·숫자 %d글자까지 · Tab: 성별 바꾸기 · Enter: 정하기 · Esc: 뒤로" % hi, 15,
 		Color(1, 1, 1, 0.6), vs.x, HORIZONTAL_ALIGNMENT_CENTER)
 
 

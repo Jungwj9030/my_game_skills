@@ -484,7 +484,7 @@ func on_died(s: Survivor, p_turned: bool) -> void:
 		if not s.is_bot:
 			game.personal(s, "alert", ["나는 변해 버렸다… 동료들이 끝내 주기를"])
 	else:
-		game.sfx.play("down", s.global_position, 4.0, 0.0)
+		game.sfx.play(s.voice("down"), s.global_position, 4.0, 0.0)
 		game.toast("%s이(가) 끝내 숨을 거뒀다. 이번 지역에선 돌아오지 못한다" % s.display_name)
 		if not s.is_bot:
 			game.personal(s, "alert", ["숨을 거뒀다. 동료들이 살아남는 걸 지켜보자"])

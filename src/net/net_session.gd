@@ -442,7 +442,8 @@ func _hello(info: Dictionary) -> void:
 
 
 func _friend_entry(info: Dictionary, seat: int) -> Dictionary:
-	return {"seat": seat, "name": _friend_name(info), "job": str(info.get("job", "nurse")),
+	return {"seat": seat, "name": _friend_name(info), "gender": CharacterProfile.clean_gender(info.get("gender", "")),
+		"job": str(info.get("job", "nurse")),
 		"xp": int(info.get("xp", 0)), "level": int(info.get("level", 1)), "blueprints": info.get("blueprints", []),
 		"key": str(info.get("key", "")).left(96)}
 

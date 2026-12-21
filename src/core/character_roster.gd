@@ -56,10 +56,10 @@ func has_room() -> bool:
 
 ## Makes a new character, or returns null when the roster is full or the
 ## job is empty.
-func add(p_name: String, profession: String) -> CharacterProfile:
+func add(p_name: String, profession: String, gender: String = CharacterProfile.MALE) -> CharacterProfile:
 	if not has_room() or profession == "":
 		return null
-	var c := CharacterProfile.create("c%d" % _next, p_name, profession)
+	var c := CharacterProfile.create("c%d" % _next, p_name, profession, gender)
 	_next += 1
 	characters.append(c)
 	last_id = c.id

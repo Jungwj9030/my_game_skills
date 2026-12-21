@@ -1331,5 +1331,11 @@
  "팀에 모자란 물건을 알려 줌": "Shows what the team is out of",
  "판자 %d": "Planks %d",
  "판자가 없다 · 가구·폐가에서 판자 찾기": "No planks · get some from furniture and empty houses",
- "판자를 한도보다 2장 더 (보강)": "2 planks past the limit (reinforce)"
+ "판자를 한도보다 2장 더 (보강)": "2 planks past the limit (reinforce)",
+ "이 캐릭터의 새 이름·성별": "New name and gender for this character",
+ "이 생존자의 이름과 성별은?": "What's this survivor's name and gender?",
+ "한글·영어·숫자 %d글자까지 · Tab: 성별 바꾸기 · Enter: 정하기 · Esc: 뒤로": "Hangul, English or digits, up to %d · Tab: switch gender · Enter: confirm · Esc: back",
+ "R: 이름·성별 바꾸기 · Delete: 지우기": "R: rename / gender · Delete: delete",
+ "남자": "Male",
+ "여자": "Female"
 }

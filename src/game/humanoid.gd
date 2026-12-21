@@ -8,7 +8,7 @@ extends Node3D
 ## swings a limb forward. Owners drive the pose every frame with
 ## [method pose_walk] and then override joints for attacks.
 ## [br]Build options ([method build]): skin, shirt, pants, shoes, hair (Color),
-## hair_style (short/long/bald/bun), frame (normal/thin/big), zombie (bool),
+## hair_style (short/long/bald/bun/ponytail), frame (normal/thin/big), zombie (bool),
 ## female (bool: narrower shoulders and chest, slightly smaller).
 
 var hips: Node3D
@@ -117,6 +117,15 @@ func _hair(col: Color, style: String) -> void:
 			box(head, Vector3(0.3, 0.34, 0.08), Vector3(0, 0.08, -0.14), col)
 			box(head, Vector3(0.05, 0.22, 0.2), Vector3(-0.15, 0.12, -0.02), col)
 			box(head, Vector3(0.05, 0.22, 0.2), Vector3(0.15, 0.12, -0.02), col)
+		"ponytail":
+			# Tied back: a tail hangs past the nape, readable from above and
+			# under a cap or helmet.
+			box(head, Vector3(0.3, 0.1, 0.3), Vector3(0, 0.27, -0.01), col)
+			box(head, Vector3(0.3, 0.2, 0.08), Vector3(0, 0.16, -0.14), col)
+			box(head, Vector3(0.05, 0.16, 0.16), Vector3(-0.15, 0.16, -0.03), col)
+			box(head, Vector3(0.05, 0.16, 0.16), Vector3(0.15, 0.16, -0.03), col)
+			box(head, Vector3(0.1, 0.1, 0.08), Vector3(0, 0.19, -0.2), col.lightened(0.05))
+			box(head, Vector3(0.09, 0.3, 0.07), Vector3(0, 0.0, -0.22), col)
 		"bun":
 			box(head, Vector3(0.3, 0.1, 0.3), Vector3(0, 0.27, -0.01), col)
 			box(head, Vector3(0.3, 0.16, 0.08), Vector3(0, 0.18, -0.14), col)
