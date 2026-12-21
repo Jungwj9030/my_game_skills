@@ -37,6 +37,12 @@ var _help_held := false
 ## Context key hints under the item bar, refreshed every quarter second.
 var _hints: Array = []
 var _hints_at := 0.0
+## Character waiting on "정말 지울까?" on the character screen (index in
+## the roster), or -1. Deleting loses the character's XP for good, so the
+## Delete key only asks; Y deletes, N or Esc keeps it.
+var confirm_delete := -1
+var _confirm_yes := Rect2()
+var _confirm_no := Rect2()
 ## Character whose records the codex screen shows (index in the roster).
 var codex_char := 0
 ## Name box on the new-character name screen (a real LineEdit, so Korean
@@ -259,6 +265,13 @@ func _unhandled_input(event: InputEvent) -> void:
 			game.cancel_name()
 			get_viewport().set_input_as_handled()
 		return
+	if confirm_delete >= 0:
+		if not game.choosing_character or confirm_delete >= game.roster.characters.size():
+			confirm_delete = -1
+		else:
+			_confirm_input(event)
+			get_viewport().set_input_as_handled()
+			return
 	var pick := -1
 	if game.codex_open:
 		if event is InputEventKey and event.pressed and not event.echo:
@@ -308,9 +321,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif (k == KEY_DELETE or k == KEY_BACKSPACE) and game.choosing_character:
 			var mouse := _canvas.get_local_mouse_position()
 			for i in _card_rects.size():
-				if _card_rects[i].has_point(mouse):
-					_card_rects.clear()
-					game.delete_character(i)
+				if _card_rects[i].has_point(mouse) and i < game.roster.characters.size():
+					confirm_delete = i
+					game.sfx.play_ui("click")
 			get_viewport().set_input_as_handled()
 			return
 	elif event is InputEventMouseButton and event.pressed and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
@@ -2033,12 +2046,64 @@ func _draw_character_select(vs: Vector2) -> void:
 				12, Color("9fe08a"), w - 24)
 		if hover:
 			_text(r.position + Vector2(16, h - 12), "R: 이름·성별 바꾸기 · Delete: 지우기", 12, Color(1, 0.6, 0.5, 0.85), w - 24)
-	var tip := "Enter: 지난 캐릭터로 바로 · 숫자 또는 클릭으로 고르기 · C: 도감·기록·업적"
+	var tip := "Enter: 지난 캐릭터로 바로 · 숫자 또는 클릭으로 고르기 · 카드 위에서 Delete: 지우기 · C: 도감·기록·업적"
 	if roster.characters.is_empty():
 		tip = "처음이라면 '새 캐릭터'로 직업을 골라 시작하자"
 	_text(Vector2(0, y0 + h + 44), tip, 18, Color(1, 1, 1, 0.8), vs.x, HORIZONTAL_ALIGNMENT_CENTER)
 	_text(Vector2(0, y0 + h + 74), "온라인이 생기면 이 캐릭터를 데리고 다른 사람들과 만난다 (지금은 이 컴퓨터에 저장)", 14,
 		Color(1, 1, 1, 0.5), vs.x, HORIZONTAL_ALIGNMENT_CENTER)
+	if confirm_delete >= 0 and confirm_delete < roster.characters.size():
+		_draw_confirm_delete(vs)
+
+
+## Keys and clicks while "정말 지울까?" is up: Y or the red button deletes,
+## N, Esc or the other button keeps the character.
+func _confirm_input(event: InputEvent) -> void:
+	var yes := false
+	var no := false
+	if event is InputEventKey and event.pressed and not event.echo:
+		var k := (event as InputEventKey).physical_keycode
+		yes = k == KEY_Y
+		no = k in [KEY_N, KEY_ESCAPE, KEY_BACKSPACE, KEY_DELETE]
+	elif event is InputEventMouseButton and event.pressed and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+		var at := (event as InputEventMouseButton).position
+		yes = _confirm_yes.has_point(at)
+		no = _confirm_no.has_point(at)
+	if yes:
+		var i := confirm_delete
+		confirm_delete = -1
+		_card_rects.clear()
+		game.delete_character(i)
+	elif no:
+		confirm_delete = -1
+		game.sfx.play_ui("click")
+
+
+## "정말 지울까?" box over the character list.
+func _draw_confirm_delete(vs: Vector2) -> void:
+	var c := game.roster.characters[confirm_delete]
+	var prog := game.balance.dict("progression")
+	_canvas.draw_rect(Rect2(Vector2.ZERO, vs), Color(0, 0, 0, 0.6))
+	var r := Rect2(vs.x * 0.5 - 260, vs.y * 0.5 - 110, 520, 220)
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.1, 0.1, 0.12, 0.98)
+	sb.set_corner_radius_all(14)
+	sb.border_color = Color("ff6b6b")
+	sb.set_border_width_all(2)
+	_canvas.draw_style_box(sb, r)
+	_text(Vector2(r.position.x, r.position.y + 50), "%s을(를) 정말 지울까?" % c.name, 26, Color.WHITE, r.size.x, HORIZONTAL_ALIGNMENT_CENTER)
+	_text(Vector2(r.position.x, r.position.y + 86), "Lv%d · 경험치 %d · 설계도 %d개가 모두 사라지고 되돌릴 수 없다" % [c.level(prog), c.xp, c.blueprints.size()],
+		15, Color(1, 0.75, 0.7), r.size.x - 30, HORIZONTAL_ALIGNMENT_CENTER)
+	_confirm_yes = Rect2(r.position + Vector2(40, 130), Vector2(205, 52))
+	_confirm_no = Rect2(r.position + Vector2(r.size.x - 245, 130), Vector2(205, 52))
+	var mouse := _canvas.get_local_mouse_position()
+	for b in [[_confirm_yes, "Y  지우기", Color(0.55, 0.16, 0.14)], [_confirm_no, "N  그대로 두기", Color(0.2, 0.22, 0.27)]]:
+		var bs := StyleBoxFlat.new()
+		var rect: Rect2 = b[0]
+		bs.bg_color = (b[2] as Color).lightened(0.15) if rect.has_point(mouse) else b[2]
+		bs.set_corner_radius_all(10)
+		_canvas.draw_style_box(bs, rect)
+		_text(Vector2(rect.position.x, rect.position.y + 34), str(b[1]), 19, Color.WHITE, rect.size.x, HORIZONTAL_ALIGNMENT_CENTER)
 
 
 ## Name screen: after picking a new character's job (or R on a saved one).
