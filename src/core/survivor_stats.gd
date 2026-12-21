@@ -67,6 +67,10 @@ var items_found := 0
 var items_given := 0
 var items_crafted := 0
 var rescues := 0
+## Times this survivor did their job's own thing (see [RoleDuty]): heals
+## for a 간호사, planks for a 목수, gun kills for a 예비군 (a 배달기사's is
+## [member items_found]).
+var role_done := 0
 
 
 func _init(p_max_hp: float = 100.0, p_max_hunger: float = 100.0, p_hunger_rate: float = 0.35,

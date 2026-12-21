@@ -222,6 +222,25 @@ func _decide(s: Survivor) -> void:
 			var near := _nearest_zombie(s)
 			if near == null or near.plane_pos().distance_to(s.plane_pos()) > 2.2:
 				return
+	# 2b'. 간호사 duty: walk to a hurt teammate nearby and treat them, no call
+	# needed (see [RoleDuty]).
+	elif RoleDuty.treats_anyone(s.profession):
+		var patient: Survivor = null
+		var reach := g.balance.f("bots.nurse_rounds_radius", 12.0)
+		for o in g.survivors:
+			if o != s and (o.stats.hp < heal_below * 1.5 or o.stats.infected) and s.can_treat(o) \
+					and o.plane_pos().distance_to(s.plane_pos()) <= reach \
+					and (patient == null or o.stats.hp < patient.stats.hp):
+				patient = o
+		if patient:
+			if s.plane_pos().distance_to(patient.plane_pos()) <= g.balance.f("survivor.interact_range", 1.5) + 0.3:
+				s.treat(patient)
+			else:
+				var near := _nearest_zombie(s)
+				if near == null or near.plane_pos().distance_to(s.plane_pos()) > 2.2:
+					_goal = patient.plane_pos()
+					doing = "%s 치료하러 가는 중" % patient.display_name
+					return
 	# 2c. A teammate held by a zombie: run in and hit it off them.
 	var held := _nearest_grabbed(s)
 	if held:
@@ -303,7 +322,7 @@ func _decide(s: Survivor) -> void:
 	var worst: Barricade = null
 	if s.bag.count("planks") + g.stash.count("planks") > 0:
 		for b in _home.barricades:
-			if b.state.can_repair() and (worst == null or b.state.hp < worst.state.hp):
+			if b.state.can_repair(RoleDuty.extra_planks(s.profession)) and (worst == null or b.state.hp < worst.state.hp):
 				worst = b
 	if worst:
 		doing = "%s 막는 중" % worst.label

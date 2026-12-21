@@ -138,6 +138,8 @@ var _fire_flash := 0.0
 var on_fire := 0.0
 ## Seconds until the 화염방사기 may leave another patch of ground fire.
 var _patch_cd := 0.0
+## Seconds until a 간호사's next 응급처치 (see [RoleDuty]).
+var first_aid_left := 0.0
 var _fire_puff := 0.0
 var _fire_cry := 0.0
 var _fire_label: Label3D
@@ -427,8 +429,16 @@ func interact_label() -> String:
 				return "E 길게: 셔터 걸쇠 풀기 (안에서는 혼자, 조용히)"
 			return "E 길게: 셔터 같이 들기 (%d/%d명, 시끄럽다)" % [gt.holders(), gt.need]
 		"rescue": return "E 길게: 생존자 구하기"
-		"repair": return "E 길게: %s 판자 막기 (판자 %d개)" % [(t["node"] as Barricade).label, game.supplies.have(self, "planks")]
-		"treat": return "E 길게: %s 치료하기 (약 %d개)" % [(t["node"] as Survivor).display_name, game.supplies.have(self, "med")]
+		"repair":
+			var b := t["node"] as Barricade
+			if not b.state.can_repair():
+				return "E 길게: %s 보강 — 목수만 (판자 %d개)" % [b.label, game.supplies.have(self, "planks")]
+			return "E 길게: %s 판자 막기 (판자 %d개)" % [b.label, game.supplies.have(self, "planks")]
+		"treat":
+			var o := t["node"] as Survivor
+			if game.supplies.have(self, "med") <= 0:
+				return "E 길게: %s 응급처치 — 간호사만 (약 없이 HP +%d)" % [o.display_name, int(profession.bonus("first_aid_heal"))]
+			return "E 길게: %s 치료하기 (약 %d개)" % [o.display_name, game.supplies.have(self, "med")]
 		"search":
 			var spot := t["node"] as LootSpot
 			if spot is BodyLoot:
@@ -555,6 +565,7 @@ func _physics_process(delta: float) -> void:
 	_recoil = maxf(_recoil - delta, 0.0)
 	_fire_flash = maxf(_fire_flash - delta, 0.0)
 	_patch_cd = maxf(_patch_cd - delta, 0.0)
+	first_aid_left = maxf(first_aid_left - delta, 0.0)
 	if on_fire > 0.0:
 		_tick_on_fire(delta)
 	_roll_cd = maxf(_roll_cd - delta, 0.0)
@@ -1028,8 +1039,7 @@ func _find_interact_target() -> Dictionary:
 				and me.distance_squared_to(s.plane_pos()) <= r2 * 1.3:
 			return {"kind": "revive", "node": s}
 	for s in game.survivors:
-		if s != self and game.wants_heal(s) and game.supplies.have(self, "med") > 0 \
-				and me.distance_squared_to(s.plane_pos()) <= r2 * 1.3:
+		if s != self and can_treat(s) and me.distance_squared_to(s.plane_pos()) <= r2 * 1.3:
 			return {"kind": "treat", "node": s}
 	var st := game.stranded
 	if st and is_instance_valid(st) and st.waiting() and me.distance_to(st.plane_pos()) <= _interact_range + 0.4:
@@ -1038,8 +1048,9 @@ func _find_interact_target() -> Dictionary:
 	# closer one wins.
 	var repair: Barricade = null
 	if game.supplies.have(self, "planks") > 0:
+		var extra := RoleDuty.extra_planks(profession)
 		for b in game.world.all_barricades():
-			if b.state.can_repair() and b.rect.grow(_interact_range).has_point(me):
+			if b.state.can_repair(extra) and b.rect.grow(_interact_range).has_point(me):
 				repair = b
 				break
 	for gt in game.coop.gates:
@@ -1099,8 +1110,14 @@ func _handle_interact(delta: float) -> bool:
 			if _interact_progress >= _repair_seconds():
 				_interact_progress = 0.0
 				var b := _interact_target as Barricade
-				if b.state.can_repair() and game.supplies.use(self, "planks"):
-					b.state.add_plank(profession.mul("plank_strength"))
+				var extra := RoleDuty.extra_planks(profession)
+				if b.state.can_repair(extra) and game.supplies.use(self, "planks"):
+					var was_full := not b.state.can_repair()
+					b.state.add_plank(profession.mul("plank_strength"), extra)
+					if extra > 0:
+						stats.role_done += 1
+					if was_full and not is_bot:
+						game.personal(self, "dmg", [World.to3(b.center(), 2.3), 0.0, true, "목수 보강!"])
 					game.sfx.play("hammer", World.to3(b.center(), 1.0), 2.0, 0.1)
 					game.fx.splinters(World.to3(b.center(), 0.8), 5)
 					if not is_bot:
@@ -1179,6 +1196,22 @@ func cures_with_med() -> bool:
 	return profession.bonus("med_cures_infection") > 0.0
 
 
+## True when I can treat teammate [param o] now: they called me (치료해줘)
+## and I have a med, or I am a 간호사 and they are hurt (a med, or my
+## 응급처치 is ready). See [RoleDuty].
+func can_treat(o: Survivor) -> bool:
+	if o == self or o.stats.is_downed or o.stats.is_dead:
+		return false
+	var meds := game.supplies.have(self, "med")
+	if game.wants_heal(o) and meds > 0:
+		return true
+	if not RoleDuty.treats_anyone(profession):
+		return false
+	if not RoleDuty.needs_care(o.stats.hp, o.stats.max_hp, o.stats.infected, cures_with_med(), profession.mul("treat_below")):
+		return false
+	return meds > 0 or (RoleDuty.first_aid_amount(profession, first_aid_left) > 0.0 and o.stats.hp < o.stats.max_hp - 5.0)
+
+
 ## Uses one med (see [method Supplies.use]). A nurse's med heals more, also heals
 ## teammates nearby, and cures infection in everyone it reaches.
 ## Returns true if used.
@@ -1196,6 +1229,7 @@ func use_med() -> bool:
 		if cures_with_med() and stats.cure():
 			cured.append(display_name)
 		for o in others:
+			stats.role_done += 1
 			o.stats.heal(amount * profession.bonus("heal_aura_ratio"))
 			if cures_with_med() and o.stats.cure():
 				cured.append(o.display_name)
@@ -1215,10 +1249,25 @@ func use_med() -> bool:
 func treat(o: Survivor) -> bool:
 	if stats.is_downed or o == null or o.stats.is_downed:
 		return false
-	var needs := o.stats.hp < o.stats.max_hp - 5.0 or (o.stats.infected and cures_with_med())
-	if not needs or not game.supplies.use(self, "med"):
+	var needs := RoleDuty.needs_care(o.stats.hp, o.stats.max_hp, o.stats.infected, cures_with_med())
+	if not needs:
 		return false
+	if not game.supplies.use(self, "med"):
+		# 간호사 응급처치: no med, a smaller heal on a cooldown.
+		var aid := RoleDuty.first_aid_amount(profession, first_aid_left) if RoleDuty.treats_anyone(profession) else 0.0
+		if aid <= 0.0 or o.stats.hp >= o.stats.max_hp - 5.0:
+			return false
+		first_aid_left = profession.bonus("first_aid_cooldown")
+		o.stats.heal(aid)
+		stats.role_done += 1
+		game.fx.heal_glow(o.global_position)
+		game.sfx.play("revive", o.global_position, -8.0)
+		game.toast("%s(간호사) → %s 응급처치 +%d" % [display_name, o.display_name, int(aid)])
+		o.say("고마워!", Color("ffc0e6"), 1.8)
+		return true
 	o.stats.heal(game.balance.f("survivor.med_heal", 50.0) * profession.mul("med_heal"))
+	if RoleDuty.treats_anyone(profession):
+		stats.role_done += 1
 	if cures_with_med() and o.stats.cure():
 		game.toast("%s(간호사)가 %s의 감염을 치료했다" % [display_name, o.display_name])
 	game.fx.heal_glow(o.global_position)
@@ -1626,6 +1675,8 @@ func _hit_zombie(z: Zombie, dmg: float, dir: Vector2, force: float = 1.0) -> boo
 func _on_hit(killed: bool) -> void:
 	if killed:
 		stats.kills += 1
+		if weapon == "gun" and profession.id == "reservist":
+			stats.role_done += 1
 		game.on_kill(self)
 
 
@@ -1666,7 +1717,7 @@ func net_coop_flags() -> int:
 func net_slow() -> Array:
 	return [loadout.melee, loadout.gun, loadout.body, loadout.grades.duplicate(), loadout.wear.duplicate(),
 		stats.max_hp, stats.kills, stats.revives_given, stats.rescues, stats.items_crafted, stats.items_found, craft_choice,
-		bag.contents(), bag.capacity, stats.items_given]
+		bag.contents(), bag.capacity, stats.items_given, stats.role_done, snappedf(first_aid_left, 0.1)]
 
 
 ## Friend: takes [method net_state]. My own survivor keeps its predicted
@@ -1767,6 +1818,9 @@ func net_apply_slow(d: Array) -> void:
 			bag.counts[item] = int(have.get(item, 0))
 		bag.capacity = float(d[13])
 		stats.items_given = int(d[14])
+	if d.size() > 16:
+		stats.role_done = int(d[15])
+		first_aid_left = float(d[16])
 
 
 ## Friend: shows a one-off action at once, before the host confirms it

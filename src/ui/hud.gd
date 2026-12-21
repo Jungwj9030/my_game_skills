@@ -467,6 +467,7 @@ func _draw_hud() -> void:
 	var y := _draw_team()
 	if game.settings.show_goals:
 		y = _draw_now(Vector2(10, y + 8), vs)
+		y = _draw_role(Vector2(10, y + 6))
 		_draw_goals(Vector2(10, y + 6))
 	elif not game.in_menu() and not game.ended:
 		# Hidden: one quiet line saying how to bring them back.
@@ -502,6 +503,7 @@ func _draw_hud() -> void:
 	if game.heal_time_left > 0.0 and game.heal_by and is_instance_valid(game.heal_by) and game.heal_by != game.player:
 		var hk := game.call_info("heal")
 		_draw_marker(vs, game.heal_by.plane_pos(), "%s: %s" % [game.heal_by.display_name, hk["text"]], Color(str(hk["color"])))
+	_draw_role_sight(vs)
 	_draw_mates(vs)
 	_draw_stealth(vs)
 	_draw_ping_wheel()
@@ -761,13 +763,13 @@ func _draw_barricades(vs: Vector2) -> void:
 		_text(r.position + Vector2(12, r.size.y - 28), furn, 12, Color("ffd27a") if powered else Color(0.75, 0.9, 1.0, 0.85))
 	var by := r.position.y + 48
 	for b in bars:
-		var ratio := b.state.hp / b.state.max_hp()
+		var ratio := minf(b.state.hp / b.state.max_hp(), 1.0)
 		var col := Color("c9903c") if ratio > 0.25 else Color("ff6040")
 		# An open (unboarded) opening is only alarming at night.
 		var open_col := Color(1, 0.45, 0.4) if game.cycle.phase == DayNightCycle.Phase.NIGHT else Color(1, 1, 1, 0.5)
 		_text(Vector2(r.position.x + 12, by), b.label, 13, Color(1, 1, 1, 0.85) if b.state.is_intact() else open_col)
 		_bar(Rect2(r.position.x + 82, by - 10, 104, 9), ratio, col, "bar_" + b.id)
-		_text(Vector2(r.position.x + 190, by), str(b.state.planks()), 13, Color(1, 1, 1, 0.7))
+		_text(Vector2(r.position.x + 190, by), _plank_text(b.state), 13, Color("ffd24a") if b.state.reinforced() else Color(1, 1, 1, 0.7))
 		by += 22
 
 
@@ -800,14 +802,19 @@ func _draw_posts(vs: Vector2) -> void:
 		if p["kind"] == "door":
 			for b in sh.barricades:
 				if NightPosts.door_id(b.id) == id:
-					var ratio := b.state.hp / b.state.max_hp()
+					var ratio := minf(b.state.hp / b.state.max_hp(), 1.0)
 					_bar(Rect2(r.position.x + 100, by - 10, 76, 9), ratio, Color("c9903c") if ratio > 0.25 else Color("ff6040"), "bar_" + b.id)
-					_text(Vector2(r.position.x + 180, by), str(b.state.planks()), 13, Color(1, 1, 1, 0.7))
+					_text(Vector2(r.position.x + 180, by), _plank_text(b.state), 13, Color("ffd24a") if b.state.reinforced() else Color(1, 1, 1, 0.7))
 		elif p["kind"] == "power" and game.kit.is_powered(sh.name) and seat < 0 and game.posts.stall > 0.0:
 			var lim := game.balance.f("night_posts.power.stall_seconds", 25.0)
 			_bar(Rect2(r.position.x + 100, by - 10, 76, 9), 1.0 - game.posts.stall / lim, Color("ffb040"), "stall")
 		_text(Vector2(r.position.x + 198, by), who, 13, who_col, 80)
 		by += 22
+
+
+## Plank count for a barricade row; "+" marks a 목수's 보강 past the cap.
+func _plank_text(st: BarricadeState) -> String:
+	return "%d+" % st.planks() if st.reinforced() else str(st.planks())
 
 
 ## "침대 · 발전기(켜짐)" for the furniture in [param sh]; carried pieces too.
@@ -1026,7 +1033,7 @@ func _draw_profession_select(vs: Vector2) -> void:
 	_card_rects.clear()
 	var n := Profession.IDS.size()
 	var w := minf(260.0, (vs.x - 80) / n - 16)
-	var h := 340.0
+	var h := 400.0
 	var x0 := vs.x * 0.5 - (w * n + 16 * (n - 1)) * 0.5
 	var y0 := vs.y * 0.18 + 60
 	var defs := game.balance.dict("professions")
@@ -1046,11 +1053,21 @@ func _draw_profession_select(vs: Vector2) -> void:
 		_icon(p.id, r.position + Vector2(w - 40, 40), 28)
 		var kw := _key(r.position + Vector2(16, 48), str(i + 1), 16)
 		_text(r.position + Vector2(24 + kw, 48), p.display_name(), 24, Color("f2d14b"))
+		# What only this job does comes first, in gold: that is the job.
+		var only := p.only_lines()
+		var oy := 80.0
+		if not only.is_empty():
+			_text(r.position + Vector2(16, oy), "이 직업만", 13, Color("ffd24a"))
+			oy += 20.0
+			for line in only:
+				_text(r.position + Vector2(16, oy), "★ " + line, 14, Color("ffe9a0"), w - 24)
+				oy += 20.0
+			oy += 8.0
 		var lines := p.summary().split(", ")
 		for k in lines.size():
-			_text(r.position + Vector2(16, 82 + k * 24), "· " + lines[k], 14, Color(1, 1, 1, 0.9), w - 24)
+			_text(r.position + Vector2(16, oy + k * 22), "· " + lines[k], 13, Color(1, 1, 1, 0.8), w - 24)
 		var perks: Array = game.balance.dict("progression").get("perks", {}).get(p.id, [])
-		var py := r.position.y + 96 + lines.size() * 24
+		var py := r.position.y + oy + 12 + lines.size() * 22
 		_text(Vector2(r.position.x + 16, py), "레벨 보너스", 13, Color("9fe08a"))
 		for k in perks.size():
 			_text(Vector2(r.position.x + 16, py + 20 + k * 18), "Lv%d %s" % [int(perks[k].get("level", 0)), perks[k].get("text", "")],
@@ -1286,6 +1303,206 @@ func now_facts() -> Dictionary:
 		"goal": goal, "_shelter": sh}
 
 
+## "★ 내 역할": the job-shaped thing to do now ([RoleDuty]), under 지금 할 일.
+func _draw_role(at: Vector2) -> float:
+	if game.in_menu() or game.ended or game.player.stats.is_downed:
+		return at.y
+	var p := game.player
+	var task := RoleDuty.pick(p.profession.id, role_facts(), game.balance.dict("role_duty"))
+	var text := game.relabel(str(task.get("text", "")))
+	if text == "":
+		return at.y
+	var w := 300.0
+	var lines := ceili(game.font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x / (w - 24))
+	var h := 28.0 + 19.0 * lines
+	var gold := Color("ffd24a")
+	_panel(Rect2(at, Vector2(w, h)), gold, 0.7)
+	_text(at + Vector2(12, 17), "★ 내 역할 · %s" % p.profession.display_name(), 12, gold)
+	_canvas.draw_multiline_string_outline(game.font, at + Vector2(12, 37), text, HORIZONTAL_ALIGNMENT_LEFT, w - 24, 15, -1, 4, Color(0, 0, 0, 0.6))
+	_canvas.draw_multiline_string(game.font, at + Vector2(12, 37), text, HORIZONTAL_ALIGNMENT_LEFT, w - 24, 15, -1, Color("fff3c8"))
+	return at.y + h
+
+
+## What [RoleDuty] looks at, for the player's own job.
+func role_facts() -> Dictionary:
+	var p := game.player
+	var job := p.profession
+	var f := {}
+	match job.id:
+		"nurse":
+			var hurt: Array = []
+			for o in _hurt_mates(job.bonus("sight_hurt")):
+				hurt.append({"name": o.display_name, "hp": o.stats.hp / maxf(o.stats.max_hp, 1.0), "infected": o.stats.infected})
+			f = {"hurt": hurt, "med": game.supplies.have(p, "med"), "first_aid_ready": p.first_aid_left <= 0.0}
+		"courier":
+			var groups := _loot_groups(job.bonus("sight_loot"))
+			var short := ""
+			for item in ["med", "ammo", "planks", "food"]:
+				var n := game.stash.count(item)
+				for s in game.survivors:
+					n += s.bag.count(item)
+				if n == 0:
+					short = str(Game.ITEM_NAMES.get(item, item))
+					break
+			f = {"team_short": short}
+			if not groups.is_empty():
+				f["loot_place"] = groups[0]["name"]
+				f["loot_count"] = groups[0]["count"]
+		"carpenter":
+			var nf := now_facts()
+			var sh: Shelter = nf["_shelter"]
+			var extra := RoleDuty.extra_planks(job)
+			var weak: Barricade = null
+			var more := ""
+			for b in sh.barricades:
+				if b.state.can_repair() and (weak == null or b.state.hp < weak.state.hp):
+					weak = b
+				elif more == "" and b.state.can_repair(extra):
+					more = b.label
+			f = {"planks": game.supplies.have(p, "planks"), "phase": nf["phase"], "can_reinforce": more}
+			if weak:
+				f["weak"] = weak.label
+				f["weak_planks"] = weak.state.planks()
+		"reservist":
+			var near := game.balance.f("roles.threat_radius", 6.0)
+			var best := ""
+			var most := 0
+			for s in game.survivors:
+				if s == p or s.stats.is_dead:
+					continue
+				var c := 0
+				for z in game.zombies:
+					if z.plane_pos().distance_to(s.plane_pos()) <= near:
+						c += 1
+				if c > most:
+					most = c
+					best = s.display_name
+			f = {"ammo": game.supplies.have(p, "ammo"), "ammo_low": int(game.balance.f("roles.ammo_low", 6.0))}
+			if most >= int(game.balance.f("roles.threat_min", 2.0)):
+				f["threat_mate"] = best
+				f["threat_count"] = most
+	return f
+
+
+## Teammates a 간호사 would go to, within [param radius] m (worst first not
+## guaranteed).
+func _hurt_mates(radius: float) -> Array[Survivor]:
+	var out: Array[Survivor] = []
+	var p := game.player
+	var below := p.profession.mul("treat_below")
+	for o in game.survivors:
+		if o == p or o.stats.is_dead or o.stats.is_downed:
+			continue
+		if o.plane_pos().distance_to(p.plane_pos()) > radius:
+			continue
+		if RoleDuty.needs_care(o.stats.hp, o.stats.max_hp, o.stats.infected, p.cures_with_med(), below):
+			out.append(o)
+	return out
+
+
+## Places with loot left within [param radius] m for a 배달기사: one entry per
+## building (or per spot outside), nearest first: {name, count, at}.
+func _loot_groups(radius: float) -> Array:
+	var me := game.player.plane_pos()
+	var by := {}
+	for spot in game.world.loot_spots:
+		if not is_instance_valid(spot) or not spot.has_loot():
+			continue
+		var at := spot.plane_pos()
+		var d := at.distance_to(me)
+		if d > radius:
+			continue
+		var sh := game.world.shelter_at(at)
+		var key := sh.name if sh else spot.label
+		if not by.has(key):
+			by[key] = {"name": key, "count": 0, "at": sh.rect.get_center() if sh else at, "d": d}
+		by[key]["count"] += 1
+		by[key]["d"] = minf(float(by[key]["d"]), d)
+	var out: Array = by.values()
+	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["d"]) < float(b["d"]))
+	return out
+
+
+## What only my job sees ([RoleDuty]): hurt teammates for a 간호사, places
+## with loot for a 배달기사, every opening's planks for a 목수, zombies behind
+## walls and in the dark for a 예비군.
+func _draw_role_sight(vs: Vector2) -> void:
+	var p := game.player
+	if game.in_menu() or game.ended or p.stats.is_downed:
+		return
+	var job := p.profession
+	var cam := game.camera
+	match job.id:
+		"nurse":
+			for o in _hurt_mates(job.bonus("sight_hurt")):
+				var tag := "감염" if o.stats.infected else "%d%%" % int(round(o.stats.hp / maxf(o.stats.max_hp, 1.0) * 100.0))
+				var col := Color("ff7ab8") if o.stats.infected else Color("ff5a5a")
+				var wp := World.to3(o.plane_pos(), 2.6)
+				var sp := cam.unproject_position(wp)
+				# Off screen the teammate arrow ([method _draw_mates]) says it.
+				if not cam.is_position_behind(wp) and Rect2(Vector2.ZERO, vs).has_point(sp):
+					_cross(sp + Vector2(0, -6), 9.0, col)
+					_text(sp + Vector2(-50, 22), "%s %s" % [o.display_name, tag], 13, col, 100, HORIZONTAL_ALIGNMENT_CENTER)
+		"courier":
+			var groups := _loot_groups(job.bonus("sight_loot"))
+			for k in mini(groups.size(), int(game.balance.f("roles.loot_marks", 4.0))):
+				var g: Dictionary = groups[k]
+				var wp := World.to3(g["at"], 3.2)
+				var sp := cam.unproject_position(wp)
+				var col := Color("ffd24a")
+				if not cam.is_position_behind(wp) and Rect2(Vector2.ZERO, vs).has_point(sp):
+					_canvas.draw_circle(sp, 7.0, Color(0, 0, 0, 0.5))
+					_canvas.draw_circle(sp, 5.0, col)
+					_text(sp + Vector2(-70, -12), "물자 %d · %s" % [int(g["count"]), g["name"]], 13, col, 140, HORIZONTAL_ALIGNMENT_CENTER)
+				elif k == 0:
+					# Off screen: only the nearest gets an edge arrow (no clutter).
+					_draw_marker(vs, g["at"], "물자 %d" % int(g["count"]), Color(col, 0.85))
+		"carpenter":
+			var sh: Shelter = now_facts()["_shelter"]
+			if sh.rect.get_center().distance_to(p.plane_pos()) > game.balance.f("roles.plank_sight", 26.0):
+				return
+			for b in sh.barricades:
+				var wp := World.to3(b.center(), 2.0)
+				var sp := cam.unproject_position(wp)
+				if cam.is_position_behind(wp) or not Rect2(Vector2.ZERO, vs).has_point(sp):
+					continue
+				var n := b.state.planks()
+				var col := Color("ffd24a") if b.state.reinforced() else (Color("ff6040") if n == 0 else (Color("ffb060") if b.state.can_repair() else Color("9fe08a")))
+				var t := "%s %s/%d" % [b.label, _plank_text(b.state), b.state.max_planks]
+				_canvas.draw_rect(Rect2(sp + Vector2(-46, -14), Vector2(92, 20)), Color(0, 0, 0, 0.55))
+				_text(sp + Vector2(-46, 1), t, 13, col, 92, HORIZONTAL_ALIGNMENT_CENTER)
+		"reservist":
+			var r := job.bonus("sight_zombies")
+			var me := p.plane_pos()
+			for z in game.zombies:
+				if not is_instance_valid(z) or z.plane_pos().distance_to(me) > r:
+					continue
+				var wp := World.to3(z.plane_pos(), 1.0)
+				var sp := cam.unproject_position(wp)
+				if cam.is_position_behind(wp) or not Rect2(Vector2.ZERO, vs).has_point(sp):
+					continue
+				var a := 0.55 + 0.3 * sin(_time * 5.0)
+				_canvas.draw_arc(sp, 11.0, 0, TAU, 16, Color(1, 0.25, 0.2, a), 2.0)
+				_canvas.draw_circle(sp, 3.5, Color(1, 0.3, 0.25, a))
+
+
+## A plus sign (적십자) centred on [param c].
+func _cross(c: Vector2, r: float, col: Color) -> void:
+	_canvas.draw_circle(c, r + 4.0, Color(1, 1, 1, 0.85))
+	_canvas.draw_rect(Rect2(c + Vector2(-r * 0.32, -r * 0.85), Vector2(r * 0.64, r * 1.7)), col)
+	_canvas.draw_rect(Rect2(c + Vector2(-r * 0.85, -r * 0.32), Vector2(r * 1.7, r * 0.64)), col)
+
+
+## The results screen's "직업 활약" cell: the job's own count, in its words.
+func role_result(s: Survivor) -> String:
+	match s.profession.id:
+		"nurse": return "치료 %d" % s.stats.role_done
+		"courier": return "물자 %d" % s.stats.items_found
+		"carpenter": return "판자 %d" % s.stats.role_done
+		"reservist": return "사격 처치 %d" % s.stats.role_done
+	return "-"
+
+
 ## "처음 보는 적" card: name, what it does, how to deal with it. Right
 ## edge under the barricade panel, so the middle of the screen (the player
 ## and what is coming at them) stays clear.
@@ -1417,8 +1634,11 @@ func _draw_order(vs: Vector2, pk: Dictionary) -> void:
 ## or reach by radio. Downed ones blink with their bleed-out time.
 func _draw_mates(vs: Vector2) -> void:
 	var cam := game.camera
+	var p := game.player
+	var hurt := _hurt_mates(p.profession.bonus("sight_hurt")) if RoleDuty.treats_anyone(p.profession) else ([] as Array[Survivor])
 	for s in game.survivors:
-		if s == game.player or s.stats.is_dead or not game.coop.can_locate(game.player, s):
+		# A 간호사 always finds a hurt teammate in range, radio or not.
+		if s == p or s.stats.is_dead or not (game.coop.can_locate(p, s) or hurt.has(s)):
 			continue
 		var wp := World.to3(s.plane_pos(), 1.0)
 		var sp := cam.unproject_position(wp)
@@ -1427,6 +1647,9 @@ func _draw_mates(vs: Vector2) -> void:
 		if s.stats.is_downed:
 			var col := Color(1, 0.35, 0.35, 0.6 + 0.4 * sin(_time * 8.0))
 			_draw_marker(vs, s.plane_pos(), "%s 쓰러짐 %d초" % [s.display_name, int(ceil(s.stats.bleed_left))], col)
+		elif hurt.has(s):
+			var tag := "감염" if s.stats.infected else "%d%%" % int(round(s.stats.hp / maxf(s.stats.max_hp, 1.0) * 100.0))
+			_draw_marker(vs, s.plane_pos(), "+ %s %s" % [s.display_name, tag], Color("ff7ab8") if s.stats.infected else Color("ff5a5a"))
 		else:
 			_draw_marker(vs, s.plane_pos(), s.display_name, Color(s.vest_color.lightened(0.3), 0.75))
 
@@ -1501,15 +1724,15 @@ func _draw_results(vs: Vector2) -> void:
 	_text(Vector2(r.position.x, r.position.y + 80), "버틴 밤 %d / %d · 거인 처치 %d" % [clampi(nights, 0, game.cycle.nights_to_win), game.cycle.nights_to_win, game.boss_kills],
 		16, Color(1, 1, 1, 0.7), r.size.x, HORIZONTAL_ALIGNMENT_CENTER)
 	_draw_journey_strip(Rect2(r.position.x + 60, r.position.y + 96, r.size.x - 120, 40))
-	var cols := [["처치", 350], ["부활", 430], ["구출", 510], ["파밍", 590], ["제작", 670]]
+	var cols := [["처치", 330], ["부활", 400], ["구출", 470], ["파밍", 540], ["제작", 610], ["직업 활약", 665]]
 	var y := r.position.y + 170
 	for c in cols:
 		_text(Vector2(r.position.x + float(c[1]), y), c[0], 15, Color(1, 1, 1, 0.6))
-	# MVP: most kills + 3×revives + 3×rescues + items found + 2×crafted.
+	# MVP: most kills + 3×revives + 3×rescues + items found + 2×crafted + 2×job work.
 	var best: Survivor = null
 	var best_score := -1
 	for s in game.survivors:
-		var score := s.stats.kills + s.stats.revives_given * 3 + s.stats.rescues * 3 + s.stats.items_found + s.stats.items_crafted * 2
+		var score := s.stats.kills + s.stats.revives_given * 3 + s.stats.rescues * 3 + s.stats.items_found + s.stats.items_crafted * 2 + s.stats.role_done * 2
 		if score > best_score:
 			best_score = score
 			best = s
@@ -1526,6 +1749,7 @@ func _draw_results(vs: Vector2) -> void:
 		var vals := [s.stats.kills, s.stats.revives_given, s.stats.rescues, s.stats.items_found, s.stats.items_crafted]
 		for k in vals.size():
 			_text(Vector2(r.position.x + float(cols[k][1]), y), str(vals[k]), 20)
+		_text(Vector2(r.position.x + float(cols[5][1]), y), role_result(s), 16, Color("ffd24a"))
 	# What the character learned.
 	var xr := game.xp_report
 	if not xr.is_empty() and game.profile:
