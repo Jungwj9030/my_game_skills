@@ -15,6 +15,20 @@ func test_spawns_fit_inside_window() -> void:
 		assert_float(float(e["time"])).is_less(50.0)
 
 
+func test_lead_keeps_the_start_of_the_night_quiet() -> void:
+	var p := WavePlan.build({"normal": 10}, 90.0, 0.5, 20.0)
+	assert_float(float(p.entries[0]["time"])).is_equal(20.0)
+	for e in p.entries:
+		assert_float(float(e["time"])).is_greater_equal(20.0)
+		assert_float(float(e["time"])).is_less(65.0)
+
+
+func test_lead_is_clamped_so_the_window_fits_before_dawn() -> void:
+	var p := WavePlan.build({"normal": 4}, 40.0, 0.75, 30.0)
+	assert_float(float(p.entries[0]["time"])).is_equal(10.0)
+	assert_float(float(p.entries[-1]["time"])).is_less(40.0)
+
+
 func test_pop_due_returns_only_past_entries() -> void:
 	var p := WavePlan.build({"normal": 4}, 40.0, 1.0)
 	assert_int(p.pop_due(0.0).size()).is_equal(1)

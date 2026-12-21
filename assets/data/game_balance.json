@@ -5,6 +5,8 @@
     "pose_blend_rate": 18.0
   },
   "cycle": {
+    "_note_calm": "night_calm_seconds = 해가 진 직후 무리가 오기 전 고요(초). 작업대·마지막 판자 시간. 무리는 그 뒤부터 night_spawn_fraction 동안 온다.",
+    "night_calm_seconds": 20.0,
     "day_seconds": 130.0,
     "dusk_warning_seconds": 30.0,
     "night_seconds": 90.0,
@@ -1173,7 +1175,7 @@
       "bonus_by": {
         "nurse": 1
       },
-      "seconds": 2.0,
+      "seconds": 1.5,
       "desc": "약 1개 (간호사는 2개)"
     },
     "plate": {
@@ -1185,7 +1187,7 @@
       "makes": {
         "planks": 1
       },
-      "seconds": 2.5,
+      "seconds": 1.8,
       "desc": "판자 1개 대신 쓸 철판"
     },
     "adrenaline": {
@@ -1198,7 +1200,7 @@
       "makes": {
         "adrenaline": 1
       },
-      "seconds": 3.0,
+      "seconds": 2.0,
       "desc": "쓰러지면 자동으로 놓아 혼자 일어난다"
     },
     "shells": {
@@ -1211,7 +1213,7 @@
       "makes": {
         "ammo": 3
       },
-      "seconds": 2.5,
+      "seconds": 1.8,
       "desc": "총알 3발"
     },
     "bolts": {
@@ -1224,7 +1226,7 @@
       "makes": {
         "bolts": 5
       },
-      "seconds": 2.0,
+      "seconds": 1.5,
       "desc": "석궁 화살 5개"
     },
     "trap": {
@@ -1235,7 +1237,7 @@
         "planks": 1
       },
       "trap": "nail",
-      "seconds": 3.0,
+      "seconds": 2.0,
       "desc": "문·창문 밖에 깔아 다치게 하고 느리게"
     },
     "wire": {
@@ -1246,7 +1248,7 @@
         "cloth": 1
       },
       "trap": "wire",
-      "seconds": 3.0,
+      "seconds": 2.0,
       "desc": "많이 버티고 아주 느리게, 피해는 적게"
     },
     "molotov": {
@@ -1259,7 +1261,7 @@
       "makes": {
         "molotov": 1
       },
-      "seconds": 2.0,
+      "seconds": 1.5,
       "desc": "{k:throw_molotov} 키로 던진다. 바닥이 불탄다(우리도 뜨겁다)"
     },
     "decoy": {
@@ -1272,7 +1274,7 @@
       "makes": {
         "decoy": 2
       },
-      "seconds": 2.0,
+      "seconds": 1.5,
       "desc": "{k:throw_decoy} 키로 던진다. 좀비를 그쪽으로 끈다"
     },
     "spear": {
@@ -1283,7 +1285,7 @@
         "scrap": 1
       },
       "weapon": "spear",
-      "seconds": 2.5,
+      "seconds": 1.8,
       "desc": ""
     },
     "nail_bat": {
@@ -1294,7 +1296,7 @@
         "scrap": 2
       },
       "weapon": "nail_bat",
-      "seconds": 2.5,
+      "seconds": 1.8,
       "desc": ""
     },
     "pipe": {
@@ -1304,7 +1306,7 @@
         "scrap": 4
       },
       "weapon": "pipe",
-      "seconds": 3.0,
+      "seconds": 2.0,
       "desc": ""
     },
     "sledge": {
@@ -1315,7 +1317,7 @@
         "planks": 1
       },
       "weapon": "sledge",
-      "seconds": 4.0,
+      "seconds": 2.8,
       "desc": "",
       "blueprint": true
     },
@@ -1328,7 +1330,7 @@
         "scrap": 3
       },
       "weapon": "chainsaw",
-      "seconds": 5.0,
+      "seconds": 3.5,
       "desc": "",
       "blueprint": true
     },
@@ -1340,7 +1342,7 @@
         "parts": 2
       },
       "weapon": "pipe_gun",
-      "seconds": 4.0,
+      "seconds": 2.8,
       "desc": "",
       "blueprint": true
     },
@@ -1353,7 +1355,7 @@
         "cloth": 1
       },
       "weapon": "crossbow",
-      "seconds": 4.0,
+      "seconds": 2.8,
       "desc": "",
       "blueprint": true
     },
@@ -1366,7 +1368,7 @@
         "scrap": 2
       },
       "weapon": "flamethrower",
-      "seconds": 5.0,
+      "seconds": 3.5,
       "desc": "",
       "blueprint": true
     },
@@ -1378,7 +1380,7 @@
         "scrap": 1
       },
       "weapon": "padded",
-      "seconds": 3.0,
+      "seconds": 2.0,
       "desc": "",
       "blueprint": true
     },
@@ -1390,7 +1392,7 @@
         "planks": 2
       },
       "furniture": "bed",
-      "seconds": 4.0,
+      "seconds": 2.8,
       "desc": "오늘 밤 묵을 건물에 놓는다. 거기서 자고 일어나면 체력 35% 회복"
     },
     "generator": {
@@ -1401,7 +1403,7 @@
         "scrap": 3
       },
       "furniture": "generator",
-      "seconds": 5.0,
+      "seconds": 3.5,
       "desc": "밤에 {k:power} 키로 켠다(기름 1). 건물이 환해지고 바리케이드에 전기가 흐르지만, 소리가 좀비를 부른다"
     },
     "bench": {
@@ -1413,7 +1415,7 @@
         "parts": 1
       },
       "furniture": "bench",
-      "seconds": 4.0,
+      "seconds": 2.8,
       "desc": "거기서 밤을 보내면 아침에 모두의 무기 내구도 50% 회복"
     }
   },
@@ -2557,6 +2559,7 @@
     "dusk_go": "해가 진다! {shelter}(으)로 돌아가자",
     "dusk_board": "{opening}에 판자가 없다. 앞에서 {k:interact} 키를 길게 눌러 막자",
     "dusk_ready": "밤 준비: 판자를 더 대고 작업대에서 함정을 만들자",
+    "night_calm": "무리가 오기까지 {calm}초. 지금 작업대에서 만들고 판자를 대자",
     "day_goal": "{goal}",
     "day_free": "물자를 모으고 은신처를 다지자"
   },

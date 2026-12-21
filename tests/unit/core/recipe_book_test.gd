@@ -99,3 +99,27 @@ func test_balance_file_has_many_weapons_with_noise() -> void:
 			guns += 1
 	assert_int(melee).is_greater_equal(7)
 	assert_int(guns).is_greater_equal(6)
+
+
+func test_shown_hides_unearned_blueprints() -> void:
+	var b := RecipeBook.from_defs({"a": {}, "gun": {"blueprint": true}, "c": {}})
+	assert_array(b.shown([])).is_equal(["a", "c"])
+	assert_array(b.shown(["gun"])).is_equal(["a", "gun", "c"])
+
+
+func test_step_choice_walks_only_what_can_be_made() -> void:
+	var shown := ["a", "b", "c", "d"]
+	assert_str(RecipeBook.step_choice("a", 1, shown, ["a", "c"])).is_equal("c")
+	assert_str(RecipeBook.step_choice("c", 1, shown, ["a", "c"])).is_equal("a")
+	assert_str(RecipeBook.step_choice("a", -1, shown, ["a", "c"])).is_equal("c")
+
+
+func test_step_choice_from_an_unready_recipe_goes_to_the_next_ready_one() -> void:
+	var shown := ["a", "b", "c", "d"]
+	assert_str(RecipeBook.step_choice("b", 1, shown, ["a", "d"])).is_equal("d")
+	assert_str(RecipeBook.step_choice("b", -1, shown, ["a", "d"])).is_equal("a")
+
+
+func test_step_choice_falls_back_to_everything_when_nothing_is_ready() -> void:
+	assert_str(RecipeBook.step_choice("b", 1, ["a", "b", "c"], [])).is_equal("c")
+	assert_str(RecipeBook.step_choice("x", 1, [], [])).is_equal("x")

@@ -2,16 +2,19 @@ class_name WavePlan
 extends RefCounted
 ## Turns a night's zombie counts into a timed spawn schedule.
 ##
-## Spawns are spread evenly over the first [member spawn_fraction] of the
-## night, and zombie types are interleaved so tougher ones arrive mixed in.
+## Spawns are spread evenly over [member spawn_fraction] of the night, starting
+## after a quiet lead (the calm right after sunset, for the workbench and the
+## last planks), and zombie types are interleaved so tougher ones arrive mixed in.
 
 ## Each entry: {"time": float seconds into the night, "type": String}.
 var entries: Array[Dictionary] = []
 
 
 ## Builds the schedule for [param counts] (type → count) over a night of
-## [param night_seconds], spawning during [param spawn_fraction] of it.
-static func build(counts: Dictionary, night_seconds: float, spawn_fraction: float) -> WavePlan:
+## [param night_seconds], spawning during [param spawn_fraction] of it. The
+## first spawn comes [param lead] seconds into the night (clamped so the whole
+## window still fits before dawn).
+static func build(counts: Dictionary, night_seconds: float, spawn_fraction: float, lead: float = 0.0) -> WavePlan:
 	var plan := WavePlan.new()
 	var remaining: Dictionary = {}
 	var total := 0
@@ -23,6 +26,7 @@ static func build(counts: Dictionary, night_seconds: float, spawn_fraction: floa
 	if total == 0:
 		return plan
 	var window := maxf(night_seconds * clampf(spawn_fraction, 0.0, 1.0), 0.0)
+	var start := clampf(lead, 0.0, maxf(night_seconds - window, 0.0))
 	var step := window / float(total)
 	var types: Array = remaining.keys()
 	types.sort()
@@ -34,7 +38,7 @@ static func build(counts: Dictionary, night_seconds: float, spawn_fraction: floa
 		if int(remaining[t]) <= 0:
 			continue
 		remaining[t] = int(remaining[t]) - 1
-		plan.entries.append({"time": step * n, "type": t})
+		plan.entries.append({"time": start + step * n, "type": t})
 		n += 1
 	return plan
 
