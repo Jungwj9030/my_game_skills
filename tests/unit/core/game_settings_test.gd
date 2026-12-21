@@ -131,3 +131,10 @@ func test_rebinds_survive_a_save_round_trip_in_the_new_layout() -> void:
 	var s := GameSettings.new()
 	s.set_key("roll", KEY_Z)
 	assert_int(GameSettings.from_dict(s.to_dict()).key_for("roll")).is_equal(KEY_Z)
+
+
+func test_task_panel_toggle_is_k_and_m_still_works() -> void:
+	# "지금 할 일·오늘의 목표" panel: K by default (Q is the call wheel); the old M stays as a second key.
+	var s := GameSettings.from_dict({})
+	assert_int(s.key_for("toggle_goals")).is_equal(KEY_K)
+	assert_array(s.extra_keys("toggle_goals")).contains([KEY_M])

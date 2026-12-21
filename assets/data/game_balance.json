@@ -2500,7 +2500,8 @@
     },
     "meet_note": "처음 보는 좀비(도감 codex.zombies)를 meet_radius 안에서 처음 만나면 이름·특징·대처법 카드를 한 번 띄운다(tips_seen에 meet_종류로 기록).",
     "meet_radius": 13.0,
-    "meet_seconds": 8.0,
+    "meet_seconds": 6.0,
+    "tip_seconds": 7.0,
     "meet_after_seconds": 6.0
   },
   "now_task": {
