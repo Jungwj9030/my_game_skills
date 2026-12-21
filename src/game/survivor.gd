@@ -136,6 +136,8 @@ var _fire_flash := 0.0
 ## damage, a scream. Rolling ({k:roll}) puts it out at once. Friends get
 ## only whether it burns.
 var on_fire := 0.0
+## Seconds until the 화염방사기 may leave another patch of ground fire.
+var _patch_cd := 0.0
 var _fire_puff := 0.0
 var _fire_cry := 0.0
 var _fire_label: Label3D
@@ -552,6 +554,7 @@ func _physics_process(delta: float) -> void:
 	_tick_swing(delta)
 	_recoil = maxf(_recoil - delta, 0.0)
 	_fire_flash = maxf(_fire_flash - delta, 0.0)
+	_patch_cd = maxf(_patch_cd - delta, 0.0)
 	if on_fire > 0.0:
 		_tick_on_fire(delta)
 	_roll_cd = maxf(_roll_cd - delta, 0.0)
@@ -1328,7 +1331,7 @@ func take_fire(amount: float) -> void:
 	if not stats.is_downed and _roll_t <= 0.0:
 		if on_fire <= 0.0:
 			_fire_cry = 0.0
-		on_fire = maxf(on_fire, game.balance.f("fire.survivor_burn_seconds", 2.5))
+		on_fire = maxf(on_fire, game.balance.f("fire.survivor_burn_seconds", 2.5) * game.fire_mul())
 	if not is_bot and _fire_flash > 0.0:
 		game.on_burned(self)
 
@@ -1503,6 +1506,11 @@ func _shoot() -> void:
 	var dir := aim_dir.normalized()
 	var me := plane_pos()
 	var wid := loadout.in_slot("gun")
+	if is_bot and weapon_stat("cone_degrees", "", 0.0) > 0.0 \
+			and _teammate_in_flames(me, dir, deg_to_rad(weapon_stat("cone_degrees", "", 0.0))):
+		# A bot holds fire while a teammate stands in the flames' way.
+		_cooldown = 0.2
+		return
 	if not _use_ammo("gun"):
 		weapon = "melee"
 		game.sfx.play("empty", global_position)
@@ -1536,19 +1544,52 @@ func _shoot() -> void:
 	game.make_noise(me, weapon_stat("noise_radius", "", 0.0), weapon_stat("noise", "", 0.0), self)
 
 
-## 화염방사기: burns every zombie in a cone of [param cone] radians.
+## The 화염방사기's reach today (rain shortens it, see [method Game.fire_mul]).
+func _flame_reach() -> float:
+	return weapon_stat("range", "", 5.0) * lerpf(1.0, game.fire_mul(), 0.5)
+
+
+## True when another standing survivor is inside the flames' cone.
+func _teammate_in_flames(me: Vector2, dir: Vector2, cone: float) -> bool:
+	var reach := _flame_reach()
+	for s in game.survivors:
+		if s == self or s.stats.is_downed:
+			continue
+		var to := s.plane_pos() - me
+		if to.length() <= reach + RADIUS and absf(dir.angle_to(to)) <= cone * 0.5 + 0.1:
+			return true
+	return false
+
+
+## 화염방사기: burns every zombie in a cone of [param cone] radians, and any
+## teammate in it too (weaker, "fire.friendly_mul"), and leaves fire on the
+## ground where the jet ends.
 func _spray_fire(me: Vector2, dir: Vector2, dmg: float, cone: float) -> void:
-	var reach := weapon_stat("range", "", 5.0)
+	var reach := _flame_reach()
+	var wm := game.fire_mul()
 	game.fx.flame_jet(World.to3(me + dir * 0.7, 1.1), World.to3(dir), reach)
 	game.sfx.play("flame", global_position, -6.0 if is_bot else -2.0, 0.1)
 	_recoil = 0.05
+	var ignite := weapon_stat("ignite_seconds", "", 0.0) * wm
 	for z: Zombie in game.zombies.duplicate():
 		var to := z.plane_pos() - me
 		if to.length() <= reach + z.radius and absf(dir.angle_to(to)) <= cone * 0.5:
-			var killed := z.burn(dmg, weapon_stat("ignite_seconds", "", 0.0), self)
+			var killed := z.burn(dmg, ignite, self)
 			game.personal(self, "hit", [killed])
 			if killed:
 				_on_hit(true)
+	var ff := game.balance.f("fire.friendly_mul", 0.25)
+	for s in game.survivors:
+		if s == self or s.stats.is_downed:
+			continue
+		var to2 := s.plane_pos() - me
+		if to2.length() <= reach + RADIUS and absf(dir.angle_to(to2)) <= cone * 0.5:
+			s.take_fire(dmg * ff)
+	if _patch_cd <= 0.0:
+		_patch_cd = game.balance.f("fire.ground_every", 0.3)
+		var at := me + dir * reach * game.rng.randf_range(0.65, 0.95)
+		game.add_fire_patch(at, game.balance.f("fire.ground_radius", 0.9),
+			game.balance.f("fire.ground_seconds", 2.5) * wm, self)
 
 
 func _fire_ray(me: Vector2, dir: Vector2, dmg: float, force: float = 1.0) -> void:

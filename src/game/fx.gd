@@ -72,6 +72,8 @@ var _smoke: Puffs
 ## A warm light over the latest flamethrower jet, flickering while it sprays.
 var _fire_light: OmniLight3D
 var _fire_light_life := 0.0
+## Fire left on the ground: {"p": Vector3, "r", "t", "puff"}.
+var _ground_fires: Array[Dictionary] = []
 
 
 ## A ring buffer of camera-facing soft puffs (one MultiMesh). Each puff flies
@@ -610,6 +612,39 @@ func flame_jet(pos: Vector3, dir: Vector3, reach: float) -> void:
 	_fire_light_life = 0.14
 
 
+## Fire burning on the ground at [param pos] (radius [param r]) for
+## [param seconds] (화염방사기 leftovers): low licking flames and a scorch mark.
+func ground_fire(pos: Vector3, r: float, seconds: float) -> void:
+	if relay.is_valid():
+		relay.call("ground_fire", [pos, r, seconds])
+	for g in _ground_fires:
+		if (g["p"] as Vector3).distance_to(pos) < r * 0.6:
+			g["t"] = maxf(float(g["t"]), seconds)
+			return
+	if _ground_fires.size() >= 32:
+		_ground_fires.pop_front()
+	_ground_fires.append({"p": Vector3(pos.x, 0.1, pos.z), "r": r, "t": seconds, "puff": 0.0})
+	stain(Vector3(pos.x, 0, pos.z), r * 0.8, Color("181210"))
+
+
+func _tick_ground_fires(delta: float) -> void:
+	for g in _ground_fires:
+		g["t"] = float(g["t"]) - delta
+		g["puff"] = float(g["puff"]) - delta
+		if float(g["puff"]) > 0.0:
+			continue
+		g["puff"] = 0.06
+		# Dies down over its last second.
+		var k := clampf(float(g["t"]), 0.25, 1.0)
+		var r := float(g["r"])
+		var off := Vector3(_rng.randf_range(-r, r), 0.0, _rng.randf_range(-r, r)) * 0.8
+		_fire.emit(g["p"] + off, Vector3(_rng.randf_range(-0.3, 0.3), _rng.randf_range(1.2, 2.2), _rng.randf_range(-0.3, 0.3)),
+			_rng.randf_range(0.35, 0.6), 0.25 * k, _rng.randf_range(0.6, 0.95) * k)
+		if _rng.randf() < 0.2:
+			_smoke.emit(g["p"] + off + Vector3(0, 0.6, 0), Vector3(0, 1.4, 0), _rng.randf_range(1.0, 1.5), 0.3, 1.1 * k)
+	_ground_fires = _ground_fires.filter(func(g: Dictionary) -> bool: return float(g["t"]) > 0.0)
+
+
 ## Firework sparks (폭죽 미끼).
 func sparks(pos: Vector3) -> void:
 	if relay.is_valid():
@@ -828,6 +863,7 @@ func _process(delta: float) -> void:
 			_pmm.set_instance_transform(k, Transform3D(Basis.from_scale(Vector3(s * 1.6, 0.25, s * 1.6)), p))
 			continue
 		_pmm.set_instance_transform(k, Transform3D(Basis.from_scale(Vector3.ONE * s), p))
+	_tick_ground_fires(delta)
 	_fire.tick(delta)
 	_smoke.tick(delta)
 	if _fire_light_life > 0.0:
