@@ -693,6 +693,66 @@
         34.0
       ],
       "facing": "east"
+    },
+    {
+      "kind": "neon_sign",
+      "pos": [
+        50.5,
+        32.5
+      ],
+      "text": "주유소",
+      "color": "ffc02a",
+      "neon": "steady"
+    },
+    {
+      "kind": "neon_sign",
+      "pos": [
+        30.0,
+        31.0
+      ],
+      "text": "휴게소",
+      "color": "4fd8ff",
+      "neon": "buzz"
+    },
+    {
+      "kind": "neon_sign",
+      "pos": [
+        26.0,
+        40.5
+      ],
+      "text": "식당",
+      "color": "ff3a3a",
+      "neon": "blink"
+    },
+    {
+      "kind": "air_sign",
+      "pos": [
+        25.25,
+        33.5
+      ],
+      "text": "커피",
+      "color": "ff8a2a",
+      "neon": "steady"
+    },
+    {
+      "kind": "air_sign",
+      "pos": [
+        42.75,
+        45.75
+      ],
+      "text": "핫바",
+      "color": "ff4a3a",
+      "neon": "steady"
+    },
+    {
+      "kind": "neon_sign",
+      "pos": [
+        53.0,
+        41.0
+      ],
+      "text": "수면실",
+      "color": "b06aff",
+      "neon": "half"
     }
   ],
   "roads": {

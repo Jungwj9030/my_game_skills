@@ -20,14 +20,15 @@ const QUALITY_NAMES := {"low": "낮음", "medium": "보통", "high": "높음"}
 ## What each graphics level turns on. flashlight_shadows: "none", "mine"
 ## (only my own flashlight casts shadows) or "all". aa: "fxaa" or "smaa" edge
 ## smoothing; bounce: light bouncing off walls and ground (SSIL);
-## contact_shadows: crisp shadows where feet and props touch the ground.
+## contact_shadows: crisp shadows where feet and props touch the ground;
+## neon_lights: neon signs colour the street around them.
 const PRESETS := {
 	"low": {"ssao": false, "mist": false, "smoke": false, "glow": false, "moon_shadows": false,
-		"flashlight_shadows": "none", "shadow_size": 2048, "aa": "fxaa", "bounce": false, "contact_shadows": false},
+		"flashlight_shadows": "none", "shadow_size": 2048, "aa": "fxaa", "bounce": false, "contact_shadows": false, "neon_lights": false},
 	"medium": {"ssao": false, "mist": true, "smoke": true, "glow": true, "moon_shadows": true,
-		"flashlight_shadows": "mine", "shadow_size": 4096, "aa": "smaa", "bounce": false, "contact_shadows": true},
+		"flashlight_shadows": "mine", "shadow_size": 4096, "aa": "smaa", "bounce": false, "contact_shadows": true, "neon_lights": true},
 	"high": {"ssao": true, "mist": true, "smoke": true, "glow": true, "moon_shadows": true,
-		"flashlight_shadows": "all", "shadow_size": 4096, "aa": "smaa", "bounce": true, "contact_shadows": true},
+		"flashlight_shadows": "all", "shadow_size": 4096, "aa": "smaa", "bounce": true, "contact_shadows": true, "neon_lights": true},
 }
 ## Frame-rate caps offered in the menu (0 = no cap).
 const FPS_CAPS := [0, 30, 60, 120, 144]

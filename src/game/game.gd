@@ -1363,6 +1363,9 @@ func apply_settings() -> void:
 	var p := settings.preset()
 	if look:
 		look.apply_preset(p)
+	if world and world.neon:
+		# The Compatibility renderer allows few lights per mesh; the lamps need them.
+		world.neon.set_lights(bool(p.get("neon_lights", true)) and RenderingServer.get_current_rendering_method() != "gl_compatibility")
 	RenderingServer.directional_shadow_atlas_set_size(int(p.get("shadow_size", 4096)), true)
 	# Smooth the stair-stepped edges of roofs, poles and wires (FXAA is the
 	# cheap one for slow PCs, SMAA keeps the low-poly edges crisp).
@@ -1417,6 +1420,8 @@ func _update_lighting() -> void:
 	var lamp := balance.f("lighting.%s.energy" % _lamp_kind(), 7.0) * street * level
 	for i in _street_lights.size():
 		_street_lights[i].light_energy = lamp * (flicker if i == 3 else 1.0)
+	if world.neon:
+		world.neon.update(level, street, k, _run_time)
 	var gen_light := balance.f("shelter_kit.generator.light", 2.8)
 	_safehouse_light.light_energy = (gen_light if kit.is_powered(world.safehouse.name) else unpowered) if lights_on else 0.0
 	_safehouse_light.light_color = Color("ffe2b0") if kit.is_powered(world.safehouse.name) else Color("d8f0ff")

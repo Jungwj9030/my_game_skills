@@ -17,6 +17,11 @@ const LAYER_BARRICADE := 8
 ## Shut steel shutters of locked buildings ([ShutterGate]): block everyone.
 const LAYER_GATE := 16
 
+## How each enterable building's sign burns ([NeonPattern] mode) and whether
+## it lights the street.
+const SHELTER_NEON := {"mart": ["chase", true], "hospital": ["steady", true], "police": ["steady", false],
+	"fire": ["buzz", false], "garage": ["half", false], "office": ["buzz", false], "warehouse": ["dead", false]}
+
 var size := Vector2(75, 50)
 var safehouse_rect := Rect2()
 var safehouse_name := ""
@@ -54,6 +59,8 @@ var indoor := false
 var entrance_tags: Array[Label3D] = []
 var _entrance_mat: StandardMaterial3D
 var _decor: WorldDecor
+## Signs that light up at night; null without visuals.
+var neon: NeonSigns
 ## Searches added to every loot spot this run ([RunTwist] "loot_delta",
 ## carried in the map by [MapShuffle]).
 var loot_delta := 0
@@ -88,6 +95,9 @@ func build(map: Dictionary, balance: Balance, rng: RandomNumberGenerator, font: 
 	loot_delta = int(map.get("loot_delta", 0))
 	indoor = bool(map.get("indoor", false))
 	_decor = WorldDecor.new(self)
+	if visuals:
+		neon = NeonSigns.new(self, balance.dict("neon"))
+		add_child(neon)
 	var s: Array = map.get("size", [75, 50])
 	size = Vector2(s[0], s[1])
 	var sh: Dictionary = map.get("safehouse", {})
@@ -384,8 +394,14 @@ func _build_shelter(d: Dictionary, is_safehouse: bool, balance: Balance, rng: Ra
 		var sign_col := Color(str(d.get("sign_color", "2b4a8a")))
 		box(Vector3(0.15, 2.4, 0.15), to3(Vector2(r.get_center().x - r.size.x * 0.2, sign_z), 1.2), Color("444444"))
 		box(Vector3(0.15, 2.4, 0.15), to3(Vector2(r.get_center().x + r.size.x * 0.2, sign_z), 1.2), Color("444444"))
-		box(Vector3(r.size.x * 0.5, 0.9, 0.12), to3(Vector2(r.get_center().x, sign_z), 2.3), sign_col)
-		if _font:
+		if not is_safehouse:
+			# Lit by the city's last power; the hideout keeps its sign dark.
+			var how: Array = SHELTER_NEON.get(sh.kind, ["steady", false])
+			neon.add(sh.name, to3(Vector2(r.get_center().x, sign_z), 2.3), Vector2(r.size.x * 0.5, 0.95),
+				NeonSigns.hue(sign_col), {"mode": how[0], "light": how[1], "px": 72})
+		else:
+			box(Vector3(r.size.x * 0.5, 0.9, 0.12), to3(Vector2(r.get_center().x, sign_z), 2.3), sign_col)
+		if _font and is_safehouse:
 			sign_label(sh.name, to3(Vector2(r.get_center().x, sign_z + 0.08), 2.3), 72, Color("f0e6c8"))
 		if not is_safehouse:
 			var first := get_child_count()
@@ -742,8 +758,12 @@ func _draw_building(r: Rect2, h: float, b: Dictionary) -> void:
 				box(Vector3(0.36, 0.36, 0.02), Vector3(wx + 0.1, y - 0.7, fz + 0.34), Color("9a9a96"), 0.6)
 			y += 1.6
 		wx += 1.6
-	box(Vector3(r.size.x * 0.9, 0.7, 0.12), Vector3(r.get_center().x, h - 0.45, fz + 0.04), sign_col, 0.5)
-	if _font:
+	if shop:
+		neon.add(str(b.get("name", "")), Vector3(r.get_center().x, h - 0.45, fz + 0.04), Vector2(r.size.x * 0.9, 0.75),
+			NeonSigns.hue(sign_col), {"mode": str(b.get("neon", "steady")), "light": true, "px": 56})
+	else:
+		box(Vector3(r.size.x * 0.9, 0.7, 0.12), Vector3(r.get_center().x, h - 0.45, fz + 0.04), sign_col, 0.5)
+	if _font and not shop:
 		sign_label(str(b.get("name", "")), Vector3(r.get_center().x, h - 0.45, fz + 0.12), 56, Color.WHITE)
 	if kind == "apartment":
 		KoreaProps.apartment(self, r, h, b)
