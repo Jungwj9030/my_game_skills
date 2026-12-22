@@ -540,6 +540,66 @@
       ],
       "length": 5.0,
       "text": "피난선 승선 대기 — 승선권을 준비하세요"
+    },
+    {
+      "kind": "neon_sign",
+      "pos": [
+        17.375,
+        29.0
+      ],
+      "text": "횟집",
+      "color": "4fa8ff",
+      "neon": "blink"
+    },
+    {
+      "kind": "neon_sign",
+      "pos": [
+        57.25,
+        29.0
+      ],
+      "text": "대게",
+      "color": "ff3a3a",
+      "neon": "chase"
+    },
+    {
+      "kind": "neon_sign",
+      "pos": [
+        29.5,
+        26.0
+      ],
+      "text": "밀면",
+      "color": "ffb02a",
+      "neon": "buzz"
+    },
+    {
+      "kind": "neon_sign",
+      "pos": [
+        17.375,
+        38.0
+      ],
+      "text": "노래주점",
+      "color": "ff3aa8",
+      "neon": "half"
+    },
+    {
+      "kind": "neon_sign",
+      "pos": [
+        57.0,
+        34.5
+      ],
+      "text": "여관",
+      "color": "ff5a2a",
+      "neon": "buzz"
+    },
+    {
+      "kind": "air_sign",
+      "pos": [
+        26.5,
+        37.5
+      ],
+      "text": "꼼장어",
+      "color": "ff8a2a",
+      "neon": "steady"
     }
   ],
   "roads": {

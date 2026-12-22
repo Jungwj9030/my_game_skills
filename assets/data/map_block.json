@@ -433,6 +433,76 @@
         22.5,
         46.5
       ]
+    },
+    {
+      "kind": "neon_sign",
+      "pos": [
+        24.875,
+        15.0
+      ],
+      "text": "노래방",
+      "color": "ff3aa8",
+      "neon": "chase"
+    },
+    {
+      "kind": "neon_sign",
+      "pos": [
+        51.25,
+        15.0
+      ],
+      "text": "모텔",
+      "color": "ff2a3a",
+      "neon": "blink"
+    },
+    {
+      "kind": "neon_sign",
+      "pos": [
+        25.0,
+        27.875
+      ],
+      "text": "당구장",
+      "color": "3aff7a",
+      "neon": "buzz"
+    },
+    {
+      "kind": "neon_sign",
+      "pos": [
+        51.5,
+        28.0
+      ],
+      "text": "만화방",
+      "color": "4fd8ff",
+      "neon": "half"
+    },
+    {
+      "kind": "neon_sign",
+      "pos": [
+        30.75,
+        43.25
+      ],
+      "text": "여관",
+      "color": "ff5a2a",
+      "neon": "buzz"
+    },
+    {
+      "kind": "air_sign",
+      "pos": [
+        37.25,
+        10.0
+      ],
+      "text": "치킨",
+      "color": "ff8a2a",
+      "neon": "steady"
+    },
+    {
+      "kind": "air_sign",
+      "pos": [
+        37.375,
+        46.25
+      ],
+      "text": "해장국",
+      "color": "ff4a3a",
+      "neon": "steady"
     }
   ],
   "roads": {

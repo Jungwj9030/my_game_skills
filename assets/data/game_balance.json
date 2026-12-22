@@ -14,6 +14,19 @@
     "night_ambient": 0.26,
     "dusk_ambient": 0.1
   },
+  "neon": {
+    "_note": "네온 간판(화면만, 좀비와 무관). glow = 네온관 밝기, letter = 글자 밝기, halo = 간판 둘레에 번지는 빛, light_energy/light_range = 간판이 거리에 뿌리는 색 불빛 밝기·반경(m), max_lights = 한 지역에서 거리를 비추는 간판 수(성능), blink_on/off = 일부러 깜빡이는 간판의 켜짐·꺼짐(초), chase_step = 테두리 전구가 번갈아 켜지는 간격(초), buzz_every = 고장 난 간판이 지지직거리는 주기(초). 1초에 3번 넘게는 깜빡이지 않는다. 정전 판에는 꺼진다.",
+    "glow": 1.5,
+    "letter": 1.25,
+    "halo": 0.6,
+    "light_energy": 6.0,
+    "light_range": 7.0,
+    "max_lights": 14,
+    "blink_on": 1.6,
+    "blink_off": 0.7,
+    "chase_step": 0.5,
+    "buzz_every": 5.0
+  },
   "cycle": {
     "_note_calm": "night_calm_seconds = 해가 진 직후 무리가 오기 전 고요(초). 작업대·마지막 판자 시간. 무리는 그 뒤부터 night_spawn_fraction 동안 온다.",
     "night_calm_seconds": 20.0,

@@ -36,11 +36,14 @@ const FOOTPRINTS := {
 	"window_banner": {"size": [1.4, 0.1], "solid": false},
 	"roof_sos": {"size": [3.0, 2.0], "solid": false},
 	"jangdok": {"size": [1.6, 1.2], "solid": false},
+	"neon_sign": {"size": [0.9, 0.3], "solid": false},
+	"air_sign": {"size": [0.7, 0.7], "solid": false},
 }
-## Default signs on a 상가 front, top floor first (each: text, colour).
+## Default signs on a 상가 front, top floor first (each: text, colour, and how
+## its neon burns, see [NeonPattern]).
 const SANGGA_SIGNS := [
-	["할렐루야교회", "6a2a8a"], ["수학·영어 학원", "1f5fa8"], ["PC방", "2a2a30"], ["노래연습장", "c8326a"],
-	["호프·치킨", "e07a1a"], ["부동산", "2f7a4a"], ["미용실", "d84a8a"], ["약국", "2f9a5a"],
+	["할렐루야교회", "6a2a8a", "steady"], ["수학·영어 학원", "1f5fa8", "dead"], ["PC방", "2a2a30", "blink"], ["노래연습장", "c8326a", "chase"],
+	["호프·치킨", "e07a1a", "half"], ["부동산", "2f7a4a", "dead"], ["미용실", "d84a8a", "buzz"], ["약국", "2f9a5a", "steady"],
 ]
 const FACING := {"south": 0.0, "north": PI, "east": PI * 0.5, "west": -PI * 0.5}
 
@@ -110,6 +113,10 @@ static func build(w: World, d: Dictionary) -> void:
 			_roof_sos(w, n, d)
 		"jangdok":
 			_jangdok(w, n)
+		"neon_sign":
+			_neon_sign(w, p, d)
+		"air_sign":
+			_air_sign(w, p, d)
 
 
 ## Building [param b] of kind "sangga" over [param r], [param h] tall.
@@ -139,23 +146,16 @@ static func building(w: World, r: Rect2, h: float, b: Dictionary) -> void:
 			var sc := Color(str(sg[1]))
 			var sw := r.size.x * 0.44
 			var sx: float = c.x + side * r.size.x * 0.24
-			w.mat_box(Vector3(sw, 0.62, 0.12), Vector3(sx, y - 0.2, fz + 0.08), w.mat(sc, 0.5, sc.darkened(0.55)))
-			w.sign_label(str(sg[0]), Vector3(sx, y - 0.2, fz + 0.15), 46, Color.WHITE)
-	# Vertical side sign (세로 간판) down one corner.
-	var vs := Color(str(b.get("vertical_color", "c8281e")))
-	w.mat_box(Vector3(0.12, h * 0.55, 0.5), Vector3(r.end.x + 0.08, h * 0.55, fz - 0.4), w.mat(vs, 0.5, vs.darkened(0.4)))
-	if w._font:
-		var vt := Label3D.new()
-		vt.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
-		vt.text = "\n".join(str(b.get("vertical", "상가")).split(""))
-		vt.font = w._font
-		vt.font_size = 40
-		vt.pixel_size = 0.01
-		vt.outline_size = 8
-		vt.outline_modulate = Color(0, 0, 0, 0.6)
-		vt.position = Vector3(r.end.x + 0.15, h * 0.55, fz - 0.4)
-		vt.rotation.y = PI * 0.5
-		w.add_child(vt)
+			w.neon.add(str(sg[0]), Vector3(sx, y - 0.2, fz + 0.08), Vector2(sw, 0.66), NeonSigns.hue(sc),
+				{"mode": str(sg[2]) if sg.size() > 2 else "steady", "light": k2 == 2})
+	# Vertical sign (세로 간판) sticking out past one corner, facing the street.
+	var name_v := str(b.get("vertical", "상가"))
+	var vh := name_v.length() * 0.62 + 0.3
+	var vp := Vector3(r.end.x + 0.42, maxf(h - vh * 0.5, vh * 0.5 + 0.9), fz - 0.1)
+	for dy in [-0.35, 0.35]:
+		w.box(Vector3(0.5, 0.06, 0.06), Vector3(r.end.x + 0.1, vp.y + vh * dy, fz - 0.2), Color("3a3c40"), 0.4)
+	w.neon.add(name_v, vp, Vector2(0.74, vh), NeonSigns.hue(Color(str(b.get("vertical_color", "c8281e")))),
+		{"mode": str(b.get("vertical_neon", "blink")), "vertical": true, "px": 54, "light": true})
 	if bool(b.get("cross", true)):
 		var n := _pivot(w, Vector2(r.position.x + 1.2, r.end.y - 1.0), "south", h + 0.2)
 		_neon_cross(w, n, 1.5)
@@ -315,10 +315,29 @@ static func _subway(w: World, n: Node3D, d: Dictionary) -> void:
 
 
 static func _neon_cross(w: World, n: Node3D, s: float) -> void:
-	var red := Color("ff2a30")
 	_b(w, n, Vector3(0.06, 1.6 * s, 0.06), Vector3(0, 0.8 * s, -0.08), Color("3a3c40"), 0.4)
-	_glow(w, n, Vector3(0.18 * s, 1.5 * s, 0.1), Vector3(0, 1.75 * s, 0), red)
-	_glow(w, n, Vector3(0.9 * s, 0.18 * s, 0.1), Vector3(0, 2.1 * s, 0), red)
+	var o := n.position
+	w.neon.add_shape([[Vector3(0.18 * s, 1.5 * s, 0.1), o + Vector3(0, 1.75 * s, 0)],
+		[Vector3(0.9 * s, 0.18 * s, 0.1), o + Vector3(0, 2.1 * s, 0)]], Color("ff2a30"), {"light": true})
+
+
+## 세로 간판 on its own post by the pavement: {"text", "color", "neon"}.
+static func _neon_sign(w: World, p: Vector2, d: Dictionary) -> void:
+	var text := str(d.get("text", "모텔"))
+	var h := text.length() * 0.62 + 0.3
+	var y := float(d.get("lift", 1.3)) + h * 0.5
+	w.box(Vector3(0.1, y + h * 0.5, 0.1), World.to3(p + Vector2(0, -0.14), (y + h * 0.5) * 0.5), Color("3a3c40"), 0.4)
+	w.box(Vector3(0.5, 0.12, 0.4), World.to3(p + Vector2(0, -0.1), 0.06), Color("4a4c50"))
+	w.neon.add(text, World.to3(p, y), Vector2(0.74, h), Color(str(d.get("color", "ff2a50"))),
+		{"mode": str(d.get("neon", "steady")), "vertical": true, "px": 54, "light": bool(d.get("light", true))})
+
+
+## 에어간판: the inflated, lit tube shops stand outside: {"text", "color", "neon"}.
+static func _air_sign(w: World, p: Vector2, d: Dictionary) -> void:
+	var text := str(d.get("text", "영업중"))
+	w.box(Vector3(0.7, 0.2, 0.7), World.to3(p, 0.1), Color("2a2a2e"), 0.5)
+	w.neon.add_air(text, World.to3(p, 0.1), text.length() * 0.5 + 0.6, Color(str(d.get("color", "ff8a2a"))),
+		{"mode": str(d.get("neon", "steady")), "px": 44, "light": bool(d.get("light", true))})
 
 
 static func _shelter_sign(w: World, n: Node3D, d: Dictionary) -> void:
