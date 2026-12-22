@@ -46,6 +46,9 @@ var threat := 0.0
 ## Set by [Game]: 0 … 1, the local player's fear ([FearMeter]): colour drains
 ## and contrast hardens as it rises.
 var fear := 0.0
+## Set by [Game] from "lighting": sky light at full night, and what sunset adds.
+var night_ambient := 0.26
+var dusk_ambient := 0.1
 var _bolt := 0.0
 var _bolt_in := 9.0
 var _rng := RandomNumberGenerator.new()
@@ -171,7 +174,7 @@ func update(k: float, dusk: float, fog_mul: float, indoor: bool, focus: Vector3,
 	moon.shadow_enabled = k > 0.6 and bool(preset.get("moon_shadows", true))
 	# Night is dark where no lamp reaches: low sky light, so flashlights,
 	# street lamps and fires carry the scene.
-	env.ambient_light_energy = lerpf(0.46, 0.18, k)
+	env.ambient_light_energy = lerpf(0.46, night_ambient, k) + dusk_ambient * dusk
 	env.background_color = pal["bg"]
 	env.fog_light_color = pal["fog"]
 	var haze := Look.haze(fog_mul)
@@ -197,6 +200,15 @@ func update(k: float, dusk: float, fog_mul: float, indoor: bool, focus: Vector3,
 	for i in _fires.size():
 		var f := _fires[i]
 		f.light_energy = (1.2 + 0.6 * k) * (0.75 + 0.25 * sin(_t * 11.0 + i * 2.1) * sin(_t * 7.3 + i))
+
+
+## How strongly lamps and flashlights shine (0 off … 1 full) at [param k]
+## (0 = day … 1 = night): they come on at [param from], while the sun still
+## fades, and reach full at [param full], so sunset has no dark gap.
+static func lamp_level(k: float, from: float, full: float) -> float:
+	if k < from:
+		return 0.0
+	return clampf(lerpf(0.4, 1.0, (k - from) / maxf(full - from, 0.001)), 0.0, 1.0)
 
 
 ## Visible haze for a region × weather fog multiplier: thick fog stays thick,

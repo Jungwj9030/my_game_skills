@@ -78,3 +78,22 @@ func test_shuffled_maps_stay_valid() -> void:
 					assert_bool(sh.rect.has_point(b.inner_point())).override_failure_message(tag).is_true()
 					for rect in w.building_rects:
 						assert_bool(rect.grow(0.3).has_point(b.outer_point())).override_failure_message("%s: %s blocked" % [tag, b.label]).is_false()
+
+
+## Lamps stand in the open whatever the shuffle does (a post inside a wall
+## would light nothing), and every region has plenty of them.
+func test_street_lamps_stand_clear_of_walls() -> void:
+	var bal := Balance.load_file()
+	for r in bal.dict("journey").get("regions", []):
+		for sd in 12:
+			var lr := RandomNumberGenerator.new()
+			lr.seed = sd
+			var map := MapShuffle.apply(World.load_map(str(r["map"])), bal.dict("map_shuffle"), lr)
+			var w: World = auto_free(World.new())
+			w.build(map, bal, lr, null, false)
+			assert_int(w.streetlights.size()).is_greater_equal(16)
+			for p in w.streetlights:
+				for rect in w.building_rects:
+					assert_bool(rect.has_point(p)).override_failure_message("%s seed %d: lamp %s in %s" % [r["id"], sd, p, rect]).is_false()
+				for sh in w.shelters:
+					assert_bool(sh.rect.has_point(p)).override_failure_message("%s seed %d: lamp %s in %s" % [r["id"], sd, p, sh.name]).is_false()

@@ -903,6 +903,8 @@ func _setup_environment() -> void:
 	look = Look.new()
 	add_child(look)
 	look.setup(world, settings.preset())
+	look.night_ambient = balance.f("lighting.night_ambient", look.night_ambient)
+	look.dusk_ambient = balance.f("lighting.dusk_ambient", look.dusk_ambient)
 	look.flashed.connect(func() -> void:
 		get_tree().create_timer(0.5).timeout.connect(func() -> void: sfx.play_ui("thunder", -3.0)))
 	_env = look.env
@@ -927,7 +929,7 @@ func _setup_environment() -> void:
 	for p in world.streetlights:
 		var l := OmniLight3D.new()
 		l.light_color = Color("ffb35c")
-		l.omni_range = 9.0
+		l.omni_range = balance.f("lighting.%s.range" % _lamp_kind(), 12.0)
 		l.omni_attenuation = 1.2
 		l.position = World.to3(p + Vector2(0.7, 0), 3.3)
 		add_child(l)
@@ -1384,6 +1386,12 @@ func relabel(text: String) -> String:
 	return ControlsSheet.fill(Lang.t(text), key_label)
 
 
+## The "lighting" entry of this region's lamps: street lamps, or the
+## subway's ceiling lights.
+func _lamp_kind() -> String:
+	return "ceiling_light" if world.indoor else "street_lamp"
+
+
 func _update_lighting() -> void:
 	# 0 = full day, 1 = full night; dusk blends over its warning window.
 	var k := 0.0
@@ -1399,13 +1407,16 @@ func _update_lighting() -> void:
 	if _wet != wet_to:
 		_wet = move_toward(_wet, wet_to, get_process_delta_time() * 0.08)
 		world.set_wet(_wet)
-	var lights_on := k > 0.5 or world.indoor
+	var level := 1.0 if world.indoor else Look.lamp_level(k,
+		balance.f("lighting.lights_from", 0.2), balance.f("lighting.lights_full", 0.5))
+	var lights_on := level > 0.0
 	var flicker := 0.4 + 0.6 * float(int(_run_time * 7.0) % 9 != 0)
 	# A blackout (정전) leaves only what a generator powers.
 	var street := twist.f("subway_lights" if world.indoor else "street_lights", twist.f("street_lights"))
 	var unpowered := twist.f("indoor_lights")
+	var lamp := balance.f("lighting.%s.energy" % _lamp_kind(), 7.0) * street * level
 	for i in _street_lights.size():
-		_street_lights[i].light_energy = (2.2 * street * (flicker if i == 3 else 1.0)) if lights_on else 0.0
+		_street_lights[i].light_energy = lamp * (flicker if i == 3 else 1.0)
 	var gen_light := balance.f("shelter_kit.generator.light", 2.8)
 	_safehouse_light.light_energy = (gen_light if kit.is_powered(world.safehouse.name) else unpowered) if lights_on else 0.0
 	_safehouse_light.light_color = Color("ffe2b0") if kit.is_powered(world.safehouse.name) else Color("d8f0ff")
@@ -1417,7 +1428,7 @@ func _update_lighting() -> void:
 		_night_windows_on = windows_on
 		world.set_night_lights(windows_on)
 	for s in survivors:
-		s.set_flashlight(lights_on and s.flashlight_on and not s.stats.is_downed)
+		s.set_flashlight(lights_on and s.flashlight_on and not s.stats.is_downed, level)
 	# At night the edges close in, more so while something hunts nearby.
 	var threat := _night_threat() if k > 0.5 else 0.0
 	look.threat = lerpf(look.threat, threat, 0.05)
