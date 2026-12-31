@@ -4,6 +4,7 @@ description: "Takes a reference (a reel, video, article, prompt pack or another 
 argument-hint: "[link, or what to improve]"
 user-invocable: true
 allowed-tools: Read, Glob, Grep, Write, Edit, AskUserQuestion, WebFetch, Bash(bash "*/.claude/skills/improve-from-reference/../../hooks/yaml-helper.sh" resolve_config *), Bash(timeout 900 godot --headless *), Bash(git status*), Bash(git diff*)
+model: sonnet
 ---
 
 !`bash "${CLAUDE_SKILL_DIR}/../../hooks/yaml-helper.sh" resolve_config --keys automation`
@@ -48,6 +49,8 @@ allowed-tools: Read, Glob, Grep, Write, Edit, AskUserQuestion, WebFetch, Bash(ba
 timeout 900 godot --headless --path . -- --idle --timescale=4 --seed=1 --quit-at=770
 ```
 
+- 마지막 `RUN` 줄에서 읽는다: `won`(승패), `team`에서 `downed`를 뺀 수(살아남은 인원),
+  `night`(끝난 밤). `t`는 끝난 시점이 아니라 `--quit-at` 값이다.
 - 가만히 있어도 자주 이기면 그것이 **첫 번째 개선 대상**이다. 새 기능보다 먼저다.
   봇의 피해량을 낮추고, 줄어든 만큼 내 행동의 힘을 올린다.
 - 목표 승률은 brief의 Challenge를 따른다. 없으면 가만히 있기 0~10%, 자동 플레이 50~90%를
