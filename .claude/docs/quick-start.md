@@ -152,6 +152,7 @@ Ask yourself: "What department would handle this in a real studio?"
 | `/retrospective` | Runs sprint/milestone retrospective |
 | `/bug-report` | Structured bug report creation |
 | `/playtest-report` | Creates or analyzes playtest feedback |
+| `/improve-from-reference` | Improves the existing game from a reel, video or other game, measured before and after |
 | `/cut` | Proposes cuts and a polish list to finish the game; dates for a game to sell |
 | `/onboard` | Generates onboarding docs for a role |
 | `/release-checklist` | Validates pre-release checklist |
@@ -312,7 +313,7 @@ project.yaml                       -- Machine-readable project config (engine, m
 .claude/
   settings.json                    -- Claude Code hooks and project settings
   agents/                          -- 49 agent definitions (YAML frontmatter)
-  skills/                          -- 75 slash command definitions (YAML frontmatter)
+  skills/                          -- 76 slash command definitions (YAML frontmatter)
   hooks/                           -- 15 event hooks (.sh, wired by settings.json) + yaml-helper.sh, update-check.sh
   rules/                           -- 14 path-specific rule files
   docs/

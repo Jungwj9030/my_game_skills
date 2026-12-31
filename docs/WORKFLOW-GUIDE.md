@@ -3,7 +3,7 @@
 > **How to go from zero to a shipped game using the Agent Architecture.**
 >
 > This guide walks you through every phase of game development using the
-> 49-agent system, 75 slash commands, and 15 automated hooks. It assumes you
+> 49-agent system, 76 slash commands, and 15 automated hooks. It assumes you
 > have Claude Code installed and are working from the project root.
 >
 > The pipeline has 7 phases. At `rigor: standard` and `full`, each phase has
@@ -1602,7 +1602,7 @@ conflicts go to `producer`.
 
 ## Appendix B: Slash Command Quick-Reference
 
-### All 75 Commands by Category
+### All 76 Commands by Category
 
 #### Onboarding and Navigation (7)
 
@@ -1688,7 +1688,7 @@ conflicts go to `producer`.
 | `/test-flakiness` | Detect non-deterministic tests from CI logs | 5-6 |
 | `/skill-test` | Validate skill files for structural and behavioral correctness | Any |
 
-#### Production Management (7)
+#### Production Management (8)
 
 | Command | Purpose | Phase |
 |---------|---------|-------|
@@ -1697,6 +1697,7 @@ conflicts go to `producer`.
 | `/bug-report` | Structured bug report creation | 5+ |
 | `/bug-triage` | Re-evaluate open bugs for priority, severity, and owner | 5+ |
 | `/playtest-report` | Structured playtest session report | 4-6 |
+| `/improve-from-reference` | Improve the existing game from a reel, video or other game, measured before and after | 4-6 |
 | `/cut` | Cuts and a polish list to finish the game; a freeze date for a game to sell | 5-6 |
 | `/onboard` | Onboard a new team member | Any |
 
